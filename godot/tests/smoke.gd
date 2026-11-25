@@ -122,7 +122,16 @@ func check_scene():
 	var tap := InputEventMouseButton.new()
 	tap.pressed = true
 	tap.button_index = MOUSE_BUTTON_LEFT
-	tap.position = Vector2(256, 240)
+	tap.position = Vector2(375, 175)
+	scene._unhandled_input(tap)
+	verify(scene.selected == 0, "Forge roof did not open the building panel")
+	tap.position = Vector2(445, 105)
+	scene._unhandled_input(tap)
+	verify(scene.game.message == "Не хватает золота", "Forge HUD did not execute the action")
+	tap.position = Vector2(135, 175)
+	scene._unhandled_input(tap)
+	verify(scene.selected == 1, "House roof did not open the building panel")
+	tap.position = Vector2(256, 175)
 	scene._unhandled_input(tap)
 	for i in range(8):
 		scene._process(0.15)

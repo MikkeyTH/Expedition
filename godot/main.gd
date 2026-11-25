@@ -1,7 +1,7 @@
 extends Node2D
 
 const Model = preload("res://expedition_model.gd")
-const Art = preload("res://pixel_art.gd")
+const ATLAS = preload("res://art/expedition_atlas.png")
 const TILE := 32
 const MAP_ORIGIN := Vector2i(16, 64)
 const MAP_SIZE := Vector2i(15, 13)
@@ -24,28 +24,37 @@ var movement: Tween
 var camera_cell := Vector2i.ZERO
 var font = ThemeDB.fallback_font
 var buttons := {}
-var sprites: Array[ImageTexture] = []
+var selected := -1
+var clock := 0.0
+var impact_at := Vector2i.ZERO
+var impact_time := -1.0
+var impact_color := Color.WHITE
+var enemy_motion := {}
+const BUILDINGS := [
+	[Vector2i(10, 4), FORGE, "Кузница"],
+	[Vector2i(2, 4), Vector2i(3, 7), "Дом"],
+	[Vector2i(2, 9), Vector2i(3, 12), "Склад"],
+	[Vector2i(10, 9), WORKSHOP, "Мастерская"],
+]
+const HUD_KEYS := [KEY_ENTER, KEY_M, KEY_H, KEY_R, KEY_SPACE]
+const HUD_NAMES := ["Лестница или новая вылазка", "Продолжить данж", "Выпить зелье", "Эвакуация", "Пропустить ход"]
 
 func _ready():
-	sprites = Art.build_sprites()
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	game.rng.randomize()
 	game.load_game()
 	game.settle_town()
 	hero_display = Vector2(town_hero if game.base else game.hero)
-	for action in [["Вылазка", KEY_ENTER], ["Эвакуация", KEY_R], ["Ждать", KEY_SPACE], ["Кузница", KEY_U], ["Зелье", KEY_H], ["Продолжить данж", KEY_M]]:
+	for i in range(HUD_KEYS.size()):
+		var key: int = HUD_KEYS[i]
 		var button := Button.new()
-		button.text = action[0]
-		button.position = Vector2(16 + buttons.size() % 2 * 244, 605 + floori(buttons.size() / 2.0) * 54)
-		if action[1] == KEY_M:
-			button.position = Vector2(260, 605)
-		if action[1] == KEY_H:
-			button.position = Vector2(260, 659)
-		button.size = Vector2(232, 48)
-		button.add_theme_font_size_override("font_size", 24)
+		button.position = Vector2(24 + i * 51, 646)
+		button.size = Vector2(46, 46)
+		button.flat = true
+		button.tooltip_text = HUD_NAMES[i]
 		button.focus_mode = Control.FOCUS_NONE
-		button.pressed.connect(command.bind(action[1]))
-		buttons[action[1]] = button
+		button.pressed.connect(command.bind(key))
+		buttons[key] = button
 		add_child(button)
 	refresh()
 
@@ -54,14 +63,11 @@ func refresh():
 		clampi(game.hero.x - MAP_SIZE.x / 2, 0, Model.W - MAP_SIZE.x),
 		clampi(game.hero.y - MAP_SIZE.y / 2, 0, Model.H - MAP_SIZE.y)
 	)
-	buttons[KEY_ENTER].text = "Новая вылазка" if game.base else "Лестница / выход"
-	buttons[KEY_R].visible = not game.base
-	buttons[KEY_SPACE].visible = not game.base
-	buttons[KEY_U].visible = game.base
 	buttons[KEY_M].visible = game.base and not game.saved_dungeon.is_empty()
-	buttons[KEY_H].visible = not game.base
-	buttons[KEY_H].text = "Зелье · %d" % game.potions
+	for key in [KEY_H, KEY_R, KEY_SPACE]:
+		buttons[key].visible = not game.base
 	buttons[KEY_H].disabled = game.potions == 0 or game.hp == game.max_hp()
+	buttons[KEY_R].disabled = game.scroll == 0
 	queue_redraw()
 
 func command(key):
@@ -69,11 +75,15 @@ func command(key):
 	var before: Vector2i = game.hero
 	var previous_floor: int = game.floor_no
 	var was_base: bool = game.base
+	var previous_hp: int = game.hp
 	game.act(key)
+	if not game.base and game.hp != previous_hp:
+		show_impact(game.hero, Color("ed826f") if game.hp < previous_hp else Color("9fd7ab"))
 	if game.base != was_base or previous_floor != game.floor_no:
 		if movement:
 			movement.kill()
 		town_hero = TOWN_START
+		selected = -1
 		hero_display = Vector2(town_hero if game.base else game.hero)
 	elif before != game.hero:
 		slide()
@@ -100,6 +110,26 @@ func _unhandled_input(event):
 	if not Rect2(Vector2.ZERO, Vector2(MAP_SIZE * TILE)).has_point(point):
 		return
 	var target := Vector2i((point / TILE).floor())
+	if game.base:
+		if selected >= 0 and Rect2(24, 68, 464, 70).has_point(event.position):
+			if Rect2(419, 77, 58, 51).has_point(event.position):
+				building_action()
+			return
+		for i in range(BUILDINGS.size()):
+			if building_bounds(i).has_point(event.position):
+				route.clear()
+				selected = i
+				queue_redraw()
+				return
+		if Rect2(230, 397, 56, 46).has_point(event.position):
+			route.clear()
+			selected = 4
+			queue_redraw()
+			return
+		selected = -1
+		if Rect2(224, 155, 64, 85).has_point(event.position):
+			target = GATE
+		queue_redraw()
 	if not game.base:
 		target += camera_cell
 	route.clear()
@@ -147,15 +177,40 @@ func town_floor(pos: Vector2i) -> bool:
 			return false
 	return true
 
+func building_bounds(index: int) -> Rect2:
+	var corner: Vector2i = BUILDINGS[index][0]
+	return Rect2(Vector2(MAP_ORIGIN + corner * TILE) - Vector2(8, 33), Vector2(112, 96))
+
 func town_action(pos: Vector2i):
-	match pos:
-		GATE: command(KEY_ENTER if game.saved_dungeon.is_empty() else KEY_M)
-		FORGE: command(KEY_U)
-		WORKSHOP: game.order_town_job("sword" if game.workshop else "workshop")
-		QUARRY: game.order_town_job("quarry")
+	if pos == GATE:
+		command(KEY_ENTER if game.saved_dungeon.is_empty() else KEY_M)
+		return
+	for i in range(BUILDINGS.size()):
+		if pos == BUILDINGS[i][1]:
+			selected = i
+	if pos == QUARRY:
+		selected = 4
 	queue_redraw()
 
+func building_action():
+	match selected:
+		0:
+			if game.gold < 10:
+				game.message = "Не хватает золота"
+			else:
+				command(KEY_U)
+		3: game.order_town_job("sword" if game.workshop else "workshop")
+		4: game.order_town_job("quarry")
+	queue_redraw()
+
+func show_impact(pos: Vector2i, color: Color):
+	impact_at = pos
+	impact_time = clock
+	impact_color = color
+
 func _process(delta):
+	clock += delta
+	queue_redraw()
 	town_seconds += delta
 	if town_seconds >= 1.0:
 		town_seconds -= 1.0
@@ -180,7 +235,21 @@ func _process(delta):
 			break
 	var before: Vector2i = game.hero
 	var next: Vector2i = route.pop_front()
+	var target_enemy: bool = game.enemies.has(next)
+	var previous_hp: int = game.hp
+	var previous_positions := {}
+	for pos in game.enemies:
+		previous_positions[game.enemies[pos].id] = pos
 	game.step(next - before)
+	enemy_motion.clear()
+	for pos in game.enemies:
+		var id: int = game.enemies[pos].id
+		if previous_positions.has(id) and previous_positions[id] != pos:
+			enemy_motion[pos] = [previous_positions[id], clock]
+	if target_enemy:
+		show_impact(next, Color("ffd69c"))
+	elif previous_hp > game.hp:
+		show_impact(game.hero, Color("ed826f"))
 	if before != game.hero and not game.base:
 		slide()
 	if game.base:
@@ -204,71 +273,113 @@ func label_at(point: Vector2, value: String, size: int = 20):
 func tile_position(pos: Vector2i) -> Vector2:
 	return Vector2(MAP_ORIGIN + (pos - camera_cell) * TILE)
 
+func tile(point: Vector2, index: int, row := 0, size := Vector2(32, 32)):
+	draw_texture_rect_region(ATLAS, Rect2(point.round(), size), Rect2(index * 32, row, 32, 32))
+
 func pixel_sprite(point: Vector2, kind: int):
-	var at := point.round()
-	draw_texture(sprites[kind], at)
-	if kind == 4:
-		var blade := Color("95d4c7") if game.weapon >= 8 else Color("e4e8dd")
-		draw_rect(Rect2(at + Vector2(25, 8), Vector2(3, 16)), blade)
-		draw_rect(Rect2(at + Vector2(28, 11), Vector2(2, 13)), blade.darkened(0.35))
-		draw_rect(Rect2(at + Vector2(22, 23), Vector2(9, 2)), Color("e3ae61"))
-		draw_rect(Rect2(at + Vector2(25, 25), Vector2(2, 4)), Color("69503b"))
+	var phase := sin(clock * (16.0 if movement and movement.is_running() and kind == 4 else 4.0) + kind)
+	var bob := roundf(phase * (2.0 if kind == 4 else 1.0))
+	draw_rect(Rect2(point + Vector2(6, 29), Vector2(22, 3)), Color("15162095"))
+	tile(point + Vector2(0, bob), kind + 4, 132)
+
+func panel(bounds: Rect2):
+	draw_rect(bounds, Color("181924f5"))
+	draw_rect(bounds, Color("655365"), false, 2)
+	draw_line(bounds.position + Vector2(4, 3), bounds.position + Vector2(bounds.size.x - 4, 3), Color("b08470"))
 
 func _draw():
-	draw_rect(Rect2(0, 0, 512, 720), Color("191e28"))
-	label_at(Vector2(16, 37), "EXPEDITION", 28)
+	draw_rect(Rect2(0, 0, 512, 720), Color("12141d"))
+	label_at(Vector2(23, 39), "ЭКСПЕДИЦИЯ", 23)
+	draw_line(Vector2(190, 32), Vector2(235, 32), Color("735a63"), 2)
+	label_at(Vector2(246, 39), "УБЕЖИЩЕ" if game.base else "ЯРУС %02d" % game.floor_no, 18)
 	if game.base:
 		draw_town()
 	else:
 		draw_dungeon()
-	label_at(Vector2(16, 515), "Ур. %d  ·  HP %d/%d  ·  Урон %d" % [game.level, game.hp, game.max_hp(), game.weapon])
-	var resources := "%d зол.  ·  %d дер.  ·  %d кам." % [game.gold, game.wood, game.stone]
+	draw_rect(Rect2(16, 64, 480, 416), Color("8b6570"), false, 2)
+	panel(Rect2(16, 491, 480, 208))
+	pixel_sprite(Vector2(24, 503), 4)
+	label_at(Vector2(66, 519), "Ур. %d   Урон %d" % [game.level, game.weapon], 19)
+	draw_rect(Rect2(66, 530, 179, 8), Color("3d2636"))
+	draw_rect(Rect2(66, 530, 179.0 * game.hp / game.max_hp(), 8), Color("c86d70"))
+	label_at(Vector2(254, 539), "%d/%d" % [game.hp, game.max_hp()], 17)
+	var resources := "%d зол.   %d дер.   %d кам." % [game.gold, game.wood, game.stone]
 	if not game.base:
-		resources = "Этаж %d  ·  Добыча %d зол. / %d дер. / %d кам." % [game.floor_no, game.pending, game.pending_wood, game.pending_stone]
-	label_at(Vector2(16, 543), resources)
+		resources = "Добыча   %d зол.   %d дер.   %d кам." % [game.pending, game.pending_wood, game.pending_stone]
+	label_at(Vector2(26, 571), resources, 20)
 	var notice: String = game.message
 	if game.base and not game.town_job.is_empty():
 		notice = "Житель занят · осталось %d сек." % maxi(0, game.town_job.end - int(Time.get_unix_time_from_system()))
 	if game.last_save_error != OK:
 		notice = "Ошибка записи сохранения"
-	label_at(Vector2(16, 579), notice)
+	label_at(Vector2(26, 600), notice, 18)
+	draw_line(Vector2(26, 629), Vector2(486, 629), Color("534553"))
+	for i in range(HUD_KEYS.size()):
+		var key: int = HUD_KEYS[i]
+		if not buttons[key].visible:
+			continue
+		var at: Vector2 = buttons[key].position
+		panel(Rect2(at, buttons[key].size))
+		tile(at + Vector2(7, 6), i, 206)
+		if key == KEY_H:
+			label_at(at + Vector2(33, 42), str(game.potions), 12)
+		if key == KEY_R:
+			label_at(at + Vector2(33, 42), str(game.scroll), 12)
 
 func draw_town():
 	for y in range(MAP_SIZE.y):
 		for x in range(MAP_SIZE.x):
 			var at := Vector2(MAP_ORIGIN + Vector2i(x, y) * TILE)
-			var road := x == 7 or y == 6
-			draw_rect(Rect2(at, Vector2(32, 32)), Color("7c6c51") if road else Color("39513d"))
-			for i in range(5):
-				draw_rect(Rect2(at + Vector2((x * 11 + y * 7 + i * 13) % 29, (x * 5 + y * 17 + i * 7) % 29), Vector2(3, 2)), Color("908167") if road else Color("50654a"))
-	for building in [[2, 4, "Дом", "74614c"], [10, 4, "Кузница", "915844"], [2, 9, "Склад", "676c52"], [10, 9, "Мастерская" if game.workshop else "Участок мастерской", "526c6b"]]:
-		var at := Vector2(MAP_ORIGIN) + Vector2(building[0], building[1]) * TILE
-		if building[0] == 10 and building[1] == 9 and not game.workshop:
-			draw_rect(Rect2(at, Vector2(96, 68)), Color("827150"))
-			for post in [Vector2(6, 4), Vector2(81, 4), Vector2(6, 57), Vector2(81, 57)]:
-				draw_rect(Rect2(at + post, Vector2(8, 8)), Color("bb965b"))
-			label_at(at + Vector2(0, 92), building[2], 17)
-			continue
-		draw_rect(Rect2(at, Vector2(96, 68)), Color("997450"))
-		for row in range(5):
-			draw_rect(Rect2(at + Vector2(0, 21 + row * 9), Vector2(96, 2)), Color("755842"))
-		var roof := Color(building[3])
-		draw_rect(Rect2(at - Vector2(4, 12), Vector2(104, 30)), roof)
-		for row in range(4):
-			draw_rect(Rect2(at + Vector2(-4, -10 + row * 7), Vector2(104, 2)), roof.darkened(0.25))
-		draw_rect(Rect2(at + Vector2(37, 39), Vector2(23, 29)), Color("3b3330"))
-		draw_rect(Rect2(at + Vector2(12, 32), Vector2(13, 14)), Color("f5d17b"))
-		draw_rect(Rect2(at + Vector2(70, 32), Vector2(13, 14)), Color("f5d17b"))
-		draw_rect(Rect2(at + Vector2(49, 51), Vector2(3, 3)), Color("f5d17b"))
-		label_at(at + Vector2(0, 92), building[2], 17)
-	draw_rect(Rect2(208, 155, 96, 81), Color("4f5967"))
-	draw_rect(Rect2(231, 182, 50, 54), Color("222933"))
-	label_at(Vector2(198, 260), "Подземелье", 18)
-	var quarry_point := Vector2(MAP_ORIGIN + QUARRY * TILE)
-	draw_rect(Rect2(quarry_point + Vector2(2, 4), Vector2(27, 22)), Color("6c8883") if game.quarry_at else Color("666768"))
-	label_at(quarry_point + Vector2(-40, 55), "Каменоломня", 17)
+			var road := x in [6, 7, 8] or y in [7, 12]
+			tile(at, (6 if road else 4) + posmod(x + y * 3, 2))
+			if not road and (y == 0 or x in [0, 14]) and (x + 2 * y) % 3 != 0:
+				tile(at, 1, 132)
+			elif not road and (x * 3 + y * 5) % 8 == 1:
+				tile(at, 1, 170)
+	for i in range(BUILDINGS.size()):
+		var bounds := building_bounds(i)
+		if i == 3 and not game.workshop:
+			draw_rect(Rect2(bounds.position + Vector2(9, 41), Vector2(94, 43)), Color("55474a"))
+			for post in [Vector2(7, 41), Vector2(80, 41), Vector2(7, 64), Vector2(80, 64)]:
+				tile(bounds.position + post, 11, 132)
+		else:
+			draw_texture_rect_region(ATLAS, bounds, Rect2(i * 112, 40, 112, 92))
+		if i == selected:
+			draw_rect(bounds, Color("e8b982"), false, 2)
+	tile(Vector2(224, 155), 0, 132, Vector2(64, 76))
+	torch(Vector2(204, 197), 0.0)
+	torch(Vector2(280, 197), 2.0)
+	tile(Vector2(230, 397), 9, 132, Vector2(56, 46))
+	tile(Vector2(321, 281), 11, 132)
+	tile(Vector2(389, 275), 0, 170)
+	tile(Vector2(62, 400), 2, 170)
+	tile(Vector2(117, 305), 3, 170)
+	pixel_sprite(Vector2(351, 275), 0)
 	pixel_sprite(Vector2(MAP_ORIGIN) + hero_display * TILE, 4)
-	pixel_sprite(Vector2(350, 275), 0)
+	if selected >= 0:
+		draw_building_panel()
+
+func draw_building_panel():
+	panel(Rect2(24, 68, 464, 70))
+	var title: String = BUILDINGS[selected][2] if selected < 4 else "Каменоломня"
+	var detail := [
+		"Улучшить оружие · 10 золота",
+		"Здесь герой отдыхает между вылазками",
+		"Сюда поступает добыча после возвращения",
+		"Заказать меч · 2 дер., 3 кам., 5 зол." if game.workshop else "Построить · 5 дерева, 5 камня",
+		"Добывает камень в минуту" if game.quarry_at else "Построить · 8 дерева, 5 золота",
+	]
+	label_at(Vector2(38, 96), title, 23)
+	label_at(Vector2(38, 121), detail[selected], 17)
+	if selected in [0, 3, 4] and not (selected == 4 and game.quarry_at):
+		panel(Rect2(419, 77, 58, 51))
+		tile(Vector2(431, 86), 5 if selected == 0 else 7 if selected == 3 and game.workshop else 6, 206)
+
+func torch(at: Vector2, phase: float):
+	var beat := sin(clock * 9.0 + phase)
+	draw_circle(at + Vector2(16, 12), 19 + beat * 2, Color(0.98, 0.52, 0.24, 0.13))
+	tile(at + Vector2(0, roundf(beat)), 3, 132)
+	draw_rect(Rect2(at + Vector2(16, 5 - fposmod(clock * 13.0 + phase, 8.0)), Vector2(2, 2)), Color("fed58a"))
 
 func draw_dungeon():
 	draw_rect(Rect2(MAP_ORIGIN, MAP_SIZE * TILE), Color("11151d"))
@@ -279,26 +390,41 @@ func draw_dungeon():
 				continue
 			var at := tile_position(pos)
 			var lit: bool = game.visible(pos)
+			var variation := posmod(pos.x * 7 + pos.y * 13, 2)
 			if not game.tiles.has(pos):
-				draw_rect(Rect2(at, Vector2(32, 32)), Color("353b48") if lit else Color("222632"))
-				for row in range(2):
-					draw_rect(Rect2(at + Vector2(2, 3 + row * 14), Vector2(28, 11)), Color("49505b") if lit else Color("2c323d"))
+				tile(at, 2 + variation + (8 if game.floor_no == 2 else 12 if game.floor_no == 3 else 0))
+				if lit and posmod(pos.x * 13 + pos.y * 9, 17) == 2:
+					torch(at, pos.x + pos.y)
+				if not lit:
+					draw_rect(Rect2(at, Vector2(32, 32)), Color("110f1b9a"))
 				continue
-			draw_rect(Rect2(at, Vector2(32, 32)), Color("58584c") if lit else Color("2d3032"))
-			draw_rect(Rect2(at + Vector2(2, 3), Vector2(27, 2)), Color("706e5d") if lit else Color("3b3d3d"))
+			tile(at, variation + (8 if game.floor_no == 2 else 12 if game.floor_no == 3 else 0))
+			if not lit:
+				draw_rect(Rect2(at, Vector2(32, 32)), Color("110f1b9a"))
 			if pos == game.exit_pos or pos == game.stairs:
-				for i in range(5):
-					draw_rect(Rect2(at + Vector2(6, 5 + i * 5), Vector2(20, 3)), Color("76a194"))
+				tile(at, 10, 132)
 			if lit and game.loot.has(pos):
-				draw_rect(Rect2(at + Vector2(8, 12), Vector2(16, 13)), Color("a67539"))
-				draw_rect(Rect2(at + Vector2(10, 15), Vector2(12, 3)), Color("ecc46b"))
+				tile(at + Vector2(0, roundf(sin(clock * 4 + pos.x))), 2, 132)
 			if lit and game.enemies.has(pos):
 				var kind: int = game.enemies[pos].kind
-				pixel_sprite(at, kind)
+				var sprite_at := at
+				if enemy_motion.has(pos):
+					var trace: Array = enemy_motion[pos]
+					sprite_at = tile_position(trace[0]).lerp(at, clampf((clock - trace[1]) / 0.10, 0, 1))
+				pixel_sprite(sprite_at, kind)
 				if kind == 3:
 					draw_rect(Rect2(at + Vector2(6, 3), Vector2(20, 3)), Color("e1a962"))
-	pixel_sprite(Vector2(MAP_ORIGIN) + (hero_display - Vector2(camera_cell)) * TILE, 4)
-	var mini := Vector2(404, 8)
+	var hero_at := Vector2(MAP_ORIGIN) + (hero_display - Vector2(camera_cell)) * TILE
+	if impact_color == Color("ffd69c") and clock - impact_time < 0.12:
+		hero_at += Vector2(impact_at - game.hero).normalized() * (1.0 - (clock - impact_time) / 0.12) * 7.0
+	pixel_sprite(hero_at, 4)
+	var elapsed := clock - impact_time
+	if elapsed < 0.28 and game.visible(impact_at):
+		var hit := tile_position(impact_at) + Vector2(16, 16)
+		for i in range(7):
+			var offset := Vector2.from_angle(i * TAU / 7) * (5 + elapsed * 65)
+			draw_rect(Rect2((hit + offset).round(), Vector2(3, 3)), impact_color)
+	var mini := Vector2(404, 2)
 	draw_rect(Rect2(mini, Vector2(Model.W * 3 + 4, Model.H * 3 + 4)), Color("11151d"))
 	for pos in game.seen:
 		if not game.tiles.has(pos):
