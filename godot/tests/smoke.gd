@@ -119,9 +119,21 @@ func check_scene():
 	var scene = load("res://main.tscn").instantiate()
 	scene.game.save_path = "user://scene-smoke.dat"
 	root.add_child(scene)
+	verify(scene.choosing, "Starting class preview did not open")
 	var tap := InputEventMouseButton.new()
 	tap.pressed = true
 	tap.button_index = MOUSE_BUTTON_LEFT
+	tap.position = Vector2(90, 303)
+	scene._unhandled_input(tap)
+	tap.position = Vector2(200, 520)
+	scene._unhandled_input(tap)
+	verify(scene.game.hero_class == 1 and not scene.choosing, "Ranger choice did not save")
+	scene.command(KEY_G)
+	verify(scene.outdoors, "Surface did not open")
+	scene.game.gather("wood")
+	scene.game.gather("wood")
+	verify(scene.game.wood == 2, "Surface resource payout duplicated")
+	scene.command(KEY_G)
 	tap.position = Vector2(375, 175)
 	scene._unhandled_input(tap)
 	verify(scene.selected == 0, "Forge roof did not open the building panel")
@@ -148,6 +160,10 @@ func check_scene():
 	for i in range(8):
 		scene._process(0.15)
 	verify(scene.game.hero == Vector2i(5, 2), "Map tap did not follow the multi-tile route")
+	scene.game.hero = Vector2i(2, 2)
+	scene.game.enemies = {Vector2i(5, 2): {"id": 4, "kind": 1, "damage": 2, "hp": 20}}
+	scene.game.attack(Vector2i(5, 2), true)
+	verify(scene.game.combat.size() == 2 and scene.game.combat[0].style == 1 and scene.game.combat[1].hero_hit, "Ranged attack and enemy projectile were not recorded separately")
 	scene.command(KEY_R)
 	verify(scene.game.base and scene.hero_display == Vector2(scene.TOWN_START), "Evacuation did not restore the town hero")
 	scene.queue_free()

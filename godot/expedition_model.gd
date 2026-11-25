@@ -30,6 +30,12 @@ var workshop := false
 var quarry_at := 0
 var town_job := {}
 var saved_dungeon := {}
+const CLASSES := ["Страж", "Следопыт", "Маг"]
+const ATTACK_RANGE := [1, 5, 4]
+var hero_class := -1
+var timber_at := 0
+var surface_ready := {"wood": 0, "stone": 0}
+var combat: Array[Dictionary] = []
 var message = "Добро пожаловать"
 func save_game() -> Error:
 	var state := {
@@ -40,7 +46,8 @@ func save_game() -> Error:
 		"wood": wood, "stone": stone, "pending_wood": pending_wood,
 		"pending_stone": pending_stone, "workshop": workshop,
 		"quarry_at": quarry_at, "town_job": town_job, "potions": potions,
-		"saved_dungeon": saved_dungeon,
+		"saved_dungeon": saved_dungeon, "hero_class": hero_class, "timber_at": timber_at,
+		"surface_ready": surface_ready,
 	}
 	var temporary := save_path + ".tmp"
 	var file := FileAccess.open(temporary, FileAccess.WRITE)
@@ -94,6 +101,12 @@ func restore(state: Dictionary) -> bool:
 		for key in ["id", "hp", "kind", "damage"]:
 			if typeof(enemy.get(key)) != TYPE_INT:
 				return false
+	hero_class = clampi(int(state.get("hero_class", -1)), -1, 2)
+	timber_at = maxi(0, int(state.get("timber_at", 0)))
+	var saved_surface = state.get("surface_ready", {})
+	if saved_surface is Dictionary:
+		for resource in surface_ready:
+			surface_ready[resource] = maxi(0, int(saved_surface.get(resource, 0)))
 	level = state.level
 	xp = state.xp
 	gold = state.gold
@@ -125,6 +138,29 @@ func restore(state: Dictionary) -> bool:
 			saved_dungeon = dungeon
 	message = "Поселение" if base else "Вылазка восстановлена"
 	return true
+
+func choose_class(index: int) -> void:
+	if base and index >= 0 and index < CLASSES.size():
+		hero_class = index
+		if timber_at == 0:
+			timber_at = int(Time.get_unix_time_from_system())
+		save_game()
+
+func gather(resource: String) -> void:
+	var now := int(Time.get_unix_time_from_system())
+	if not base or not surface_ready.has(resource):
+		return
+	if now < surface_ready[resource]:
+		message = "Ресурс восстановится через %d сек." % (surface_ready[resource] - now)
+		return
+	surface_ready[resource] = now + 35
+	if resource == "wood":
+		wood += 2
+		message = "Добыто дерево ×2"
+	else:
+		stone += 2
+		message = "Добыт камень ×2"
+	save_game()
 
 func max_hp():
 	return 30 + (level-1)*5
@@ -233,17 +269,8 @@ func step(d:Vector2i):
 	var p=hero+d
 	if not legal(hero, p): return
 	if enemies.has(p):
-		enemies[p].hp-=weapon
-		if enemies[p].hp <= 0:
-			var kind: int = enemies[p].kind
-			enemies.erase(p)
-			pending += 15 if kind == 3 else 3 * floor_no
-			xp += 8 if kind == 3 else 2
-			while xp >= level * 6:
-				xp -= level * 6
-				level += 1
-				hp = mini(max_hp(), hp + 5)
-			message = "Мини-босс побеждён" if kind == 3 else "Враг побеждён"
+		attack(p)
+		return
 	else:
 		hero=p
 		if loot.has(p):
@@ -257,7 +284,34 @@ func step(d:Vector2i):
 					2: pending_stone += drop.count
 			loot.erase(p)
 	turn()
-func turn():
+func can_shoot(target: Vector2i) -> bool:
+	if base or hero_class < 1 or not enemies.has(target) or not visible(target):
+		return false
+	var delta: Vector2i = target - hero
+	return maxi(absi(delta.x), absi(delta.y)) <= ATTACK_RANGE[hero_class]
+
+func attack(target: Vector2i, ranged := false) -> void:
+	if not enemies.has(target) or (not can_shoot(target) if ranged else not legal(hero, target)):
+		return
+	combat.clear()
+	var damage := int(weapon) if not ranged else maxi(2, weapon - 1)
+	combat.append({"from": hero, "to": target, "damage": damage, "style": hero_class if ranged else 0, "hero_hit": false})
+	enemies[target].hp -= damage
+	if enemies[target].hp <= 0:
+		var kind: int = enemies[target].kind
+		enemies.erase(target)
+		pending += 15 if kind == 3 else 3 * floor_no
+		xp += 8 if kind == 3 else 2
+		while xp >= level * 6:
+			xp -= level * 6
+			level += 1
+			hp = mini(max_hp(), hp + 5)
+		message = "Мини-босс побеждён" if kind == 3 else "Враг побеждён"
+	turn(false)
+
+func turn(reset_combat := true):
+	if reset_combat:
+		combat.clear()
 	var order: Array = enemies.keys()
 	order.sort_custom(func(a, b): return enemies[a].id < enemies[b].id)
 	var ids := {}
@@ -269,7 +323,8 @@ func turn():
 		var e=enemies[p]
 		var dist=hero.distance_to(p)
 		if (dist<=1.5 and legal(p, hero)) or (e.kind==1 and dist<=4 and visible(p)):
-			hp-=e.damage
+			combat.append({"from": p, "to": hero, "damage": e.damage, "style": 2 if dist > 1.5 else 0, "hero_hit": true})
+			hp -= e.damage
 		elif dist <= (6 if e.kind == 2 else 7):
 			var delta=hero-p
 			var q=p+Vector2i(signi(delta.x),signi(delta.y))
@@ -279,6 +334,7 @@ func turn():
 	update_seen()
 	save_game()
 func act(k):
+	combat.clear()
 	if base:
 		if k==KEY_ENTER: start_run()
 		if k==KEY_M and not saved_dungeon.is_empty(): start_run(true)
@@ -343,6 +399,11 @@ func order_town_job(kind: String, now := int(Time.get_unix_time_from_system())) 
 
 func settle_town(now := int(Time.get_unix_time_from_system())) -> bool:
 	var changed := false
+	if timber_at > 0 and now >= timber_at + 55:
+		var quantity := floori((now - timber_at) / 55.0)
+		wood += quantity
+		timber_at += quantity * 55
+		changed = true
 	if not town_job.is_empty() and now >= town_job.end:
 		match town_job.kind:
 			"workshop":
