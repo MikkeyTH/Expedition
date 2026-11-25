@@ -1,0 +1,148 @@
+extends SceneTree
+
+const Model = preload("res://expedition_model.gd")
+var failures := 0
+
+func verify(condition: bool, description: String):
+	if not condition:
+		failures += 1
+		push_error(description)
+
+func _initialize():
+	var model := Model.new()
+	model.save_path = "user://smoke.dat"
+	for seed_value in range(100):
+		model.generate(seed_value)
+		var reachable := {model.exit_pos: true}
+		var queue: Array[Vector2i] = [model.exit_pos]
+		var index := 0
+		while index < queue.size():
+			var at := queue[index]
+			index += 1
+			for delta in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
+				var next: Vector2i = at + delta
+				if model.tiles.has(next) and not reachable.has(next):
+					reachable[next] = true
+					queue.append(next)
+		verify(reachable.has(model.stairs) and reachable.size() == model.tiles.size(), "Unreachable tiles: %d" % seed_value)
+		model.generate(seed_value)
+		verify(reachable.size() == model.tiles.size() and model.tiles.keys().all(func(pos): return reachable.has(pos)), "Seed changed the layout")
+	model.hero = Vector2i(1, 1)
+	model.tiles = {model.hero: true, Vector2i(2, 2): true}
+	verify(not model.legal(model.hero, Vector2i(2, 2)), "Blocked diagonal opened")
+	verify(not model.visible(Vector2i(2, 2)), "Sight passed a blocked diagonal")
+	for i in range(3):
+		model.act(KEY_ENTER)
+		verify(not model.base, "Expedition did not open")
+		model.pending = 6
+		model.hp = 17
+		verify(model.save_game() == OK, "Expedition save failed")
+		var restored := Model.new()
+		restored.save_path = model.save_path
+		restored.load_game()
+		verify(not restored.base and restored.pending == 6 and restored.hp == 17 and restored.tiles == model.tiles, "Expedition lost on reload")
+		restored.act(KEY_R)
+		verify(restored.base and restored.gold == (i + 1) * 6, "Evacuation lost or duplicated gold")
+		restored.act(KEY_R)
+		verify(restored.gold == (i + 1) * 6, "Repeated evacuation duplicated gold")
+		var reloaded := Model.new()
+		reloaded.save_path = model.save_path
+		reloaded.load_game()
+		reloaded.act(KEY_M)
+		verify(not reloaded.base and reloaded.pending == 0 and reloaded.loot == restored.loot, "Returning to dungeon regenerated loot")
+		model = restored
+	model.act(KEY_ENTER)
+	model.hp = 1
+	model.pending = 10
+	model.hero = Vector2i(2, 2)
+	var enemy_pos := Vector2i(3, 2)
+	model.tiles[enemy_pos] = true
+	model.enemies = {enemy_pos: {"id": 1, "hp": 3, "damage": 2, "kind": 0}}
+	model.turn()
+	verify(model.base and model.gold == 18 and model.pending == 0, "Death lost banked gold or retained pending loot")
+	var early := Vector2i(4, 2)
+	var late := Vector2i(3, 2)
+	model.base = false
+	model.hp = model.max_hp()
+	model.tiles = {}
+	for x in range(2, 9):
+		model.tiles[Vector2i(x, 2)] = true
+	model.enemies = {
+		early: {"id": 0, "hp": 8, "damage": 2, "kind": 0},
+		late: {"id": 1, "hp": 8, "damage": 3, "kind": 0}
+	}
+	model.hero = Vector2i(8, 2)
+	model.turn()
+	verify(model.enemies.has(Vector2i(5, 2)) and model.enemies.has(early) and not model.enemies.has(late), "Enemy order changed or an enemy moved twice")
+
+	model.base = true
+	model.gold = 20
+	model.wood = 20
+	model.stone = 10
+	model.order_town_job("workshop", 100)
+	verify(model.wood == 15 and model.stone == 5 and not model.workshop, "Workshop charged incorrectly")
+	var town := Model.new()
+	town.save_path = model.save_path
+	town.load_game()
+	verify(not town.settle_town(120), "Workshop advanced too soon")
+	verify(town.settle_town(130) and town.workshop and not town.settle_town(130), "Workshop duplicated or lost")
+	town.order_town_job("quarry", 130)
+	verify(town.settle_town(295) and town.stone == 7 and not town.settle_town(295), "Offline quarry payout changed or duplicated")
+	town.order_town_job("sword", 295)
+	var damage: int = town.weapon
+	verify(town.settle_town(320) and town.weapon == damage + 1 and not town.settle_town(320), "Sword order did not apply exactly once")
+	var blocked := FileAccess.open(model.save_path + ".tmp", FileAccess.WRITE)
+	blocked.close()
+	DirAccess.remove_absolute(model.save_path + ".tmp")
+	DirAccess.make_dir_absolute(model.save_path + ".tmp")
+	town.gold = 0
+	verify(town.save_game() != OK, "Failed write reported success")
+	DirAccess.remove_absolute(model.save_path + ".tmp")
+	var restored_town := Model.new()
+	restored_town.save_path = model.save_path
+	restored_town.load_game()
+	verify(restored_town.gold == 10 and restored_town.weapon == damage + 1, "Failed write damaged committed state")
+
+	var corrupt := FileAccess.open(model.save_path, FileAccess.WRITE)
+	corrupt.store_var({"version": 1, "invalid": true})
+	corrupt.close()
+	var fresh := Model.new()
+	fresh.save_path = model.save_path
+	fresh.load_game()
+	verify(fresh.base and fresh.gold == 0 and fresh.message == "Сохранение повреждено", "Corrupt save was not rejected")
+	DirAccess.remove_absolute(model.save_path)
+	if failures == 0:
+		print("PASS Godot model: 100 seeds, diagonals, three cycles, resume, death, stable enemy turns, offline town, failed write, corrupt save")
+	call_deferred("check_scene")
+
+func check_scene():
+	var scene = load("res://main.tscn").instantiate()
+	scene.game.save_path = "user://scene-smoke.dat"
+	root.add_child(scene)
+	var tap := InputEventMouseButton.new()
+	tap.pressed = true
+	tap.button_index = MOUSE_BUTTON_LEFT
+	tap.position = Vector2(256, 240)
+	scene._unhandled_input(tap)
+	for i in range(8):
+		scene._process(0.15)
+	verify(not scene.game.base and scene.game.hero == scene.game.exit_pos, "Town gate tap did not start a run")
+	scene.game.enemies.clear()
+	scene.game.tiles = {}
+	scene.game.seen = {}
+	for x in range(2, 6):
+		var pos := Vector2i(x, 2)
+		scene.game.tiles[pos] = true
+		scene.game.seen[pos] = true
+	tap.position = Vector2(192, 144)
+	scene._unhandled_input(tap)
+	for i in range(8):
+		scene._process(0.15)
+	verify(scene.game.hero == Vector2i(5, 2), "Map tap did not follow the multi-tile route")
+	scene.command(KEY_R)
+	verify(scene.game.base and scene.hero_display == Vector2(scene.TOWN_START), "Evacuation did not restore the town hero")
+	scene.queue_free()
+	DirAccess.remove_absolute(scene.game.save_path)
+	if failures == 0:
+		print("PASS Godot scene: simulated town gate tap, multi-tile movement, evacuation")
+	quit(int(failures > 0))

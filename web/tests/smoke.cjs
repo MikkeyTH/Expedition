@@ -1,0 +1,90 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const {join} = require('node:path');
+
+const html = fs.readFileSync(join(__dirname, '../index.html'), 'utf8');
+const script = html.split('<script>')[1].split('</script>')[0];
+const saves = new Map();
+let now = 10_000;
+function open() {
+  const elements = new Map();
+  const canvas = {fillRect() {}, fillText() {}};
+  const callbacks = new Map();
+  let nextTimer = 0;
+  const context = vm.createContext({
+    document: {
+      getElementById(id) {
+        if (!elements.has(id)) elements.set(id, {
+          width: id === 'mini' ? 108 : 480,
+          height: id === 'mini' ? 84 : 352,
+          getContext: () => canvas,
+          getBoundingClientRect: () => ({left: 0, top: 0, width: 360, height: 264}),
+        });
+        return elements.get(id);
+      },
+      querySelector() { return this.getElementById('map'); },
+    },
+    localStorage: {getItem: key => saves.get(key), setItem: (key, value) => saves.set(key, value)},
+    Date: {now: () => now},
+    performance: {now: () => now},
+    addEventListener() {},
+    requestAnimationFrame() {},
+    setInterval() {},
+    setTimeout(callback) { callbacks.set(++nextTimer, callback); return nextTimer; },
+    clearTimeout: id => callbacks.delete(id),
+  });
+  const evaluate = code => vm.runInContext(code, context);
+  evaluate(script);
+  return {evaluate, flush() {
+    while (callbacks.size) {
+      const [id, f] = callbacks.entries().next().value;
+      callbacks.delete(id);
+      now += 115;
+      f();
+    }
+  }};
+}
+
+let page = open();
+const run = src => page.evaluate(src);
+assert.match(run("$('stats').textContent"), /HP 28\/28/);
+assert.equal(run("$('mini').hidden"), true);
+run("C.onclick({clientX:180,clientY:36})");
+page.flush();
+assert.equal(run('base'), false);
+assert.equal(run("$('mini').hidden"), false);
+run("enemies=[];loot=[];tiles=new Set(['2,2','3,2','4,2','5,2']);seen=new Set(tiles);draw()");
+run("C.onclick({clientX:132,clientY:60})");
+page.flush();
+assert.equal(run('p.x'), 5);
+assert.equal(run("legal(p,6,3)"), false);
+run("pending.gold=9;hp=16;save()");
+page = open();
+assert.equal(run('base'), false);
+assert.equal(run('hp'), 16);
+assert.equal(run('p.x'), 5);
+run("$('evac').onclick();$('evac').onclick()");
+assert.equal(run('profile.gold'), 9);
+page = open();
+run("$('resume').onclick()");
+assert.equal(run('base'), false);
+assert.equal(run('tiles.size'), 4);
+assert.equal(run('pending.gold'), 0);
+run('home(true);start();pending.gold=5;home(false)');
+assert.equal(run('profile.gold'), 9);
+run("profile.wood=20;profile.stone=20;order('workshop',{wood:5,stone:5},30)");
+assert.equal(run('profile.wood'), 15);
+now += 31_000;
+page = open();
+assert.equal(run('profile.workshop'), true);
+assert.equal(run('profile.job'), null);
+run("order('quarry',{wood:8,gold:5},45)");
+now += 46_000;
+page = open();
+now += 120_000;
+run('settleTown();settleTown()');
+assert.equal(run('profile.stone'), 17);
+page = open();
+assert.equal(run('profile.stone'), 17);
+console.log('PASS web: scaled map tap, route, mini-map, reload, evacuation, death, offline queue and no duplicate output');

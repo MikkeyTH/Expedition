@@ -1,23 +1,335 @@
-<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Expedition</title><style>body{background:#181c24;color:#eee0bf;font:16px system-ui;margin:8px;text-align:center}canvas{width:min(100%,480px);image-rendering:pixelated;background:#111;touch-action:none}button{background:#343d49;color:#fff;border:1px solid #65707b;border-radius:5px;min-height:44px;padding:8px;margin:2px;font:inherit}#pad{display:grid;grid-template-columns:repeat(3,64px);justify-content:center}#log{min-height:24px}#stats{font-size:14px}</style><h2>Expedition · Alpha 32</h2><div id="stats"></div><canvas id="map" width="480" height="352"></canvas><div id="log"></div><div id="actions"><button id="enter">Вылазка / выход</button><button id="heal">Зелье</button><button id="evac">Эвакуация</button><button id="upgrade">Кузница</button><button id="build">Мастерская</button></div><div id="pad"></div><script>
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Expedition</title><style>body{background:#181c24;color:#eee0bf;font:16px system-ui;margin:8px;text-align:center}canvas{width:min(100%,480px);image-rendering:pixelated;background:#111;touch-action:none}button{background:#343d49;color:#fff;border:1px solid #65707b;border-radius:5px;min-height:44px;padding:8px;margin:2px;font:inherit}main{max-width:480px;margin:auto}#map{display:block;margin:8px auto}#mini{width:104px;height:80px;border:1px solid #65707b}#status{display:flex;align-items:center;gap:12px;text-align:left}button[hidden],canvas[hidden]{display:none}#log{min-height:24px}#stats{font-size:14px}#actions{display:flex;flex-wrap:wrap;justify-content:center}h1{font-size:23px;margin:10px 0}button:disabled{opacity:.55}button:focus-visible{outline:2px solid #ecd091;outline-offset:2px}</style></head><body><main><h1>Expedition</h1><div id="status"><canvas id="mini" width="108" height="84" aria-label="Мини-карта"></canvas><div id="stats"></div></div><canvas id="map" width="480" height="352"></canvas><div id="log" aria-live="polite"></div><div id="actions"><button id="enter">Вылазка / выход</button><button id="resume">Продолжить данж</button><button id="heal">Зелье</button><button id="evac">Эвакуация</button><button id="upgrade">Кузница</button><button id="build">Мастерская</button><button id="quarry">Каменоломня</button><button id="craft">Заказать меч</button><button id="wait">Ждать</button></div></main><script>
 'use strict';
 const W=27,H=21,T=32,C=document.querySelector('#map'),g=C.getContext('2d');g.imageSmoothingEnabled=false;
 const $=id=>document.getElementById(id),rnd=n=>Math.floor(Math.random()*n),key=(x,y)=>x+','+y,dist=(a,b)=>Math.max(Math.abs(a.x-b.x),Math.abs(a.y-b.y));
-let profile={level:1,xp:0,gold:0,wood:0,stone:0,weapon:1,workshop:false};try{Object.assign(profile,JSON.parse(localStorage.getItem('expedition-web-v1')||'{}'))}catch{}
+let profile={level:1,xp:0,gold:0,wood:0,stone:0,weapon:1,workshop:false,quarry:false,job:null};try{Object.assign(profile,JSON.parse(localStorage.getItem('expedition-web-v1')||'{}'))}catch{}
+const town={forge:{x:3,y:3},home:{x:11,y:3},stock:{x:3,y:8},workshop:{x:11,y:8},gate:{x:7,y:1},quarry:{x:7,y:9}};
+let townHero={x:7,y:6},route=[],routeFrame=0,animation=null,savedDungeon=null;
 let base=true,depth=1,hp=28,potions=2,scroll=1,pending={gold:0,wood:0,stone:0},p={x:2,y:2},tiles=new Set,seen=new Set,enemies=[],loot=[],stairs={x:24,y:18},ox=0,oy=0,msg='Безопасное поселение';
-const maxhp=()=>28+4*(profile.level-1),save=()=>{try{localStorage.setItem('expedition-web-v1',JSON.stringify(profile))}catch{}};
+const maxhp=()=>28+4*(profile.level-1);
+function save(){
+  const expedition=base?null:{
+    depth,hp,potions,scroll,pending,p,tiles:[...tiles],seen:[...seen],enemies,loot
+  };
+  try{
+    localStorage.setItem('expedition-web-v2',JSON.stringify({version:2,profile,expedition,savedDungeon}));
+  }catch{
+    saveUnavailable=true;
+  }
+}
+let saveUnavailable=false;
+function restore(){
+  try{
+    const data=JSON.parse(localStorage.getItem('expedition-web-v2')||'null');
+    if(data?.version!==2||!data.profile)return;
+    Object.assign(profile,data.profile);
+    savedDungeon=data.savedDungeon||null;
+    const run=data.expedition;
+    if(!run||!Array.isArray(run.tiles)||!Array.isArray(run.seen)||!Array.isArray(run.enemies)||!Array.isArray(run.loot))return;
+    if(!run.p||!run.tiles.includes(key(run.p.x,run.p.y))||run.hp<1||run.depth<1||run.depth>3)return;
+    ({depth,hp,potions,scroll,pending,p,enemies,loot}=run);
+    tiles=new Set(run.tiles);
+    seen=new Set(run.seen);
+    base=false;
+    msg='Вылазка восстановлена';
+  }catch{}
+}
 function floor(x,y){return tiles.has(key(x,y))}
 function carve(x,y){if(x>0&&y>0&&x<W-1&&y<H-1)tiles.add(key(x,y))}
 function gen(){tiles.clear();seen.clear();enemies=[];loot=[];p={x:2,y:2};let last={...p};for(let i=0;i<12;i++){let c=i===0?p:i===11?stairs:{x:3+rnd(W-6),y:3+rnd(H-6)};for(let y=c.y-2;y<=c.y+2;y++)for(let x=c.x-2;x<=c.x+2;x++)carve(x,y);while(last.x!==c.x){last.x+=Math.sign(c.x-last.x);carve(last.x,last.y)}while(last.y!==c.y){last.y+=Math.sign(c.y-last.y);carve(last.x,last.y)}}let cells=[...tiles].map(k=>{let [x,y]=k.split(',').map(Number);return{x,y}}).filter(q=>dist(q,p)>5&&dist(q,stairs)>0);function take(){return cells.splice(rnd(cells.length),1)[0]}for(let i=0;i<6+depth*2&&cells.length;i++){let q=take(),type=i%3;enemies.push({...q,type,hp:5+depth*2+profile.level,damage:1+depth+Math.floor(profile.level/3)})}if(depth===3&&cells.length)enemies.push({...take(),type:3,hp:28+profile.level*2,damage:5});for(let i=0;i<10&&cells.length;i++)loot.push({...take(),type:['gold','wood','stone','potion'][rnd(4)],n:1+rnd(4)});observe()}
-function visible(q){if(dist(q,p)>6)return false;let n=dist(q,p);for(let i=1;i<n;i++)if(!floor(Math.round(p.x+(q.x-p.x)*i/n),Math.round(p.y+(q.y-p.y)*i/n)))return false;return true}
+function visible(q){
+  const n=dist(q,p);
+  if(n>6)return false;
+  let last=p;
+  for(let i=1;i<=n;i++){
+    const x=Math.round(p.x+(q.x-p.x)*i/n);
+    const y=Math.round(p.y+(q.y-p.y)*i/n);
+    if(x!==last.x&&y!==last.y&&!floor(x,last.y)&&!floor(last.x,y))return false;
+    if(i<n&&!floor(x,y))return false;
+    last={x,y};
+  }
+  return true;
+}
 function observe(){for(let y=0;y<H;y++)for(let x=0;x<W;x++)if(visible({x,y}))seen.add(key(x,y))}
-function start(){base=false;depth=1;hp=maxhp();potions=2;scroll=1;pending={gold:0,wood:0,stone:0};gen();msg='Вылазка началась';draw()}
-function home(ok){if(ok)for(let k in pending)profile[k]+=pending[k];pending={gold:0,wood:0,stone:0};base=true;hp=maxhp();save();msg=ok?'Добыча сохранена':'Гибель: новая добыча потеряна';draw()}
+function start(resume=false){
+  cancelRoute();
+  base=false;
+  depth=1;
+  hp=maxhp();
+  potions=2;
+  scroll=1;
+  pending={gold:0,wood:0,stone:0};
+  if(resume&&savedDungeon){
+    ({depth,enemies,loot}=savedDungeon);
+    tiles=new Set(savedDungeon.tiles);
+    seen=new Set(savedDungeon.seen);
+    p={x:2,y:2};
+    observe();
+  }else{
+    gen();
+  }
+  savedDungeon=null;
+  msg='Вылазка началась';
+  save();
+  draw();
+}
+function home(ok,completed=false){
+  cancelRoute();
+  townHero={x:7,y:6};
+  if(ok&&!completed)savedDungeon={depth,tiles:[...tiles],seen:[...seen],enemies,loot};
+  if(ok)for(const k in pending)profile[k]+=pending[k];
+  pending={gold:0,wood:0,stone:0};
+  base=true;
+  hp=maxhp();
+  save();
+  msg=ok?'Добыча сохранена':'Гибель: новая добыча потеряна';
+  draw();
+}
 function legal(a,x,y){return floor(x,y)&&(!(x!==a.x&&y!==a.y)||floor(x,a.y)||floor(a.x,y))}
-function turn(){for(let e of enemies){let d=dist(e,p);if(d<=1&&legal(e,p.x,p.y)||e.type===2&&d<=4&&visible(e)){hp-=e.damage;if(hp<=0){home(false);return}}else if(d<=7){let x=e.x+Math.sign(p.x-e.x),y=e.y+Math.sign(p.y-e.y);if(legal(e,x,y)&&!enemies.some(q=>q.x===x&&q.y===y)&&!(x===p.x&&y===p.y)){e.x=x;e.y=y}}}observe();draw()}
-function move(dx,dy){if(base)return;if(!dx&&!dy){turn();return}let x=p.x+dx,y=p.y+dy;if(!legal(p,x,y))return;let e=enemies.find(q=>q.x===x&&q.y===y);if(e){e.hp-=3+profile.weapon+Math.floor(profile.level/2)+rnd(3);if(e.hp<=0){enemies=enemies.filter(q=>q!==e);pending.gold+=e.type===3?15:2;profile.xp+=e.type===3?24:4;while(profile.xp>=profile.level*12){profile.xp-=profile.level*12;profile.level++;hp=Math.min(maxhp(),hp+4)}save();msg='Враг побеждён'}}else{p={x,y};let l=loot.find(q=>q.x===x&&q.y===y);if(l){if(l.type==='potion')potions++;else pending[l.type]+=l.n;loot=loot.filter(q=>q!==l);msg='Добыча найдена'}}turn()}
-function interact(){if(base){start();return}if(p.x===2&&p.y===2){home(true);return}if(dist(p,stairs)===0){if(depth===3){if(enemies.some(e=>e.type===3)){msg='Сначала победите босса';draw();return}home(true)}else{depth++;gen();draw()}}}
+function turn(){for(let e of enemies){let d=dist(e,p);if(d<=1&&legal(e,p.x,p.y)||e.type===2&&d<=4&&visible(e)){hp-=e.damage;if(hp<=0){home(false);return}}else if(d<=7){let x=e.x+Math.sign(p.x-e.x),y=e.y+Math.sign(p.y-e.y);if(legal(e,x,y)&&!enemies.some(q=>q.x===x&&q.y===y)&&!(x===p.x&&y===p.y)){e.x=x;e.y=y}}}observe();save();draw()}
+function move(dx,dy){if(base)return;if(!dx&&!dy){turn();return}let x=p.x+dx,y=p.y+dy;if(!legal(p,x,y))return;let e=enemies.find(q=>q.x===x&&q.y===y);if(e){e.hp-=3+profile.weapon+Math.floor(profile.level/2)+rnd(3);if(e.hp<=0){enemies=enemies.filter(q=>q!==e);pending.gold+=e.type===3?15:2;profile.xp+=e.type===3?24:4;while(profile.xp>=profile.level*12){profile.xp-=profile.level*12;profile.level++;hp=Math.min(maxhp(),hp+4)}msg='Враг побеждён'}}else{const from=p;p={x,y};animate(from,p);let l=loot.find(q=>q.x===x&&q.y===y);if(l){if(l.type==='potion')potions++;else pending[l.type]+=l.n;loot=loot.filter(q=>q!==l);msg='Добыча найдена'}}turn()}
+function interact(){if(base){start();return}if(p.x===2&&p.y===2){home(true);return}if(dist(p,stairs)===0){if(depth===3){if(enemies.some(e=>e.type===3)){msg='Сначала победите босса';draw();return}home(true,true)}else{cancelRoute();depth++;gen();save();draw()}}}
+function cancelRoute(){
+  clearTimeout(routeFrame);
+  route=[];
+  animation=null;
+}
+function animate(from,to){
+  const movement={from,to,start:performance.now()};
+  animation=movement;
+  function frame(now){
+    if(animation!==movement)return;
+    if(now-movement.start>=100)animation=null;
+    draw();
+    if(animation===movement)requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+}
+function drawHero(at,xOffset=0,yOffset=0){
+  const t=animation?Math.max(0,Math.min(1,(performance.now()-animation.start)/100)):1;
+  const x=animation?animation.from.x+(at.x-animation.from.x)*t:at.x;
+  const y=animation?animation.from.y+(at.y-animation.from.y)*t:at.y;
+  sprite(Math.round((x-xOffset)*T),Math.round((y-yOffset)*T),4);
+}
+function townFloor(x,y){
+  return x>0&&x<14&&y>0&&y<10&&
+    !Object.values(town).slice(0,4).some(b=>y>=b.y-2&&y<b.y&&Math.abs(x-b.x)<=1);
+}
+function pathTo(from,target,canStep){
+  const points=[from];
+  const parents=new Map([[key(from.x,from.y),null]]);
+  for(let i=0;i<points.length;i++){
+    const at=points[i];
+    if(dist(at,target)===0){
+      const result=[];
+      for(let node=at;parents.get(key(node.x,node.y));node=parents.get(key(node.x,node.y)))result.push(node);
+      return result.reverse();
+    }
+    for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
+      const next={x:at.x+dx,y:at.y+dy};
+      const id=key(next.x,next.y);
+      if(parents.has(id)||!canStep(at,next))continue;
+      parents.set(id,at);
+      points.push(next);
+    }
+  }
+  return [];
+}
+function travel(target){
+  cancelRoute();
+  const inTown=base;
+  const origin=base?townHero:p;
+  if(dist(origin,target)===0){if(base)townAction(target);else interact();return}
+  const diagonal=(at,next)=>at.x===next.x||at.y===next.y||townFloor(next.x,at.y)||townFloor(at.x,next.y);
+  route=pathTo(origin,target,(at,next)=>{
+    if(inTown)return townFloor(next.x,next.y)&&diagonal(at,next);
+    const occupied=enemies.some(e=>dist(e,next)===0);
+    return legal(at,next.x,next.y)&&(seen.has(key(next.x,next.y))||dist(origin,next)===1)&&(!occupied||dist(next,target)===0);
+  });
+  if(!route.length){msg='Нет открытого пути';draw();return}
+  function advance(){
+    if(!route.length||base!==inTown)return;
+    const next=route.shift();
+    if(inTown){
+      const from=townHero;
+      townHero=next;
+      animate(from,next);
+      draw();
+      if(!route.length)townAction(next);
+    }else{
+      const before=p;
+      const danger=enemies.some(e=>visible(e));
+      move(next.x-p.x,next.y-p.y);
+      if(base||p===before||(!danger&&enemies.some(e=>visible(e))))route=[];
+      if(danger&&route.length)route=[];
+    }
+    if(route.length)routeFrame=setTimeout(advance,115);
+  }
+  advance();
+}
+function townAction(at){
+  if(dist(at,town.gate)===0){start(Boolean(savedDungeon));return}
+  if(dist(at,town.forge)===0)msg='Кузница · улучшение за '+profile.weapon*10+' золота';
+  if(dist(at,town.home)===0)msg='Дом · здесь экспедиция восстанавливает силы';
+  if(dist(at,town.stock)===0)msg='Склад · добыча после эвакуации хранится здесь';
+  if(dist(at,town.workshop)===0)msg=profile.workshop?'Мастерская · житель может изготовить меч':'Участок мастерской · 5 дерева и 5 камня';
+  if(dist(at,town.quarry)===0)msg=profile.quarry?'Каменоломня · 1 камень в минуту':'Участок каменоломни · 8 дерева и 5 золота';
+  draw();
+}
+function settleTown(){
+  const now=Date.now();
+  let changed=false;
+  if(profile.job&&now>=profile.job.until){
+    if(profile.job.type==='workshop'){profile.workshop=true;msg='Мастерская построена'}
+    if(profile.job.type==='quarry'){profile.quarry=profile.job.until;msg='Каменоломня построена'}
+    if(profile.job.type==='sword'){profile.weapon++;msg='Кузнец изготовил меч'}
+    profile.job=null;
+    changed=true;
+  }
+  if(typeof profile.quarry==='number'&&now>=profile.quarry+60000){
+    const count=Math.floor((now-profile.quarry)/60000);
+    profile.stone+=count;
+    profile.quarry+=count*60000;
+    changed=true;
+  }
+  if(changed)save();
+  return changed;
+}
+function order(type,cost,seconds){
+  if(!base)return;
+  settleTown();
+  if(profile.job){msg='Житель уже занят';draw();return}
+  if(Object.entries(cost).some(([k,v])=>profile[k]<v)){
+    msg='Нужно: '+Object.entries(cost).map(([k,v])=>v+' '+({wood:'дерева',stone:'камня',gold:'золота'}[k])).join(', ');
+    draw();
+    return;
+  }
+  for(const [k,v] of Object.entries(cost))profile[k]-=v;
+  profile.job={type,until:Date.now()+seconds*1000};
+  save();
+  draw();
+}
+function miniMap(){
+  const mini=$('mini');
+  mini.hidden=base;
+  if(base)return;
+  const ctx=mini.getContext('2d');
+  ctx.fillStyle='#10151c';
+  ctx.fillRect(0,0,mini.width,mini.height);
+  for(const id of seen){
+    const [x,y]=id.split(',').map(Number);
+    if(!floor(x,y))continue;
+    ctx.fillStyle=visible({x,y})?'#928e75':'#53554d';
+    if(dist({x,y},stairs)===0||x===2&&y===2)ctx.fillStyle='#6db8ad';
+    ctx.fillRect(x*4,y*4,4,4);
+  }
+  ctx.fillStyle='#fff0b0';
+  ctx.fillRect(p.x*4,p.y*4,4,4);
+}
+function drawTown(){
+  for(let y=0;y<11;y++)for(let x=0;x<15;x++){
+    const road=x===7||y===6||y===3||y===8;
+    rect(x*T,y*T,T,T,road?((x+y)%2?'#72654b':'#786b50'):((x+y)%2?'#344c36':'#3b543b'));
+    for(let i=0;i<5;i++){
+      const a=(x*11+y*7+i*13)%29,b=(x*5+y*17+i*7)%29;
+      rect(x*T+a,y*T+b,3,2,road?'#8b795a':'#536344');
+    }
+    if(x===0||x===14||y===0||y===10){
+      rect(x*T+12,y*T+13,8,16,'#51392b');
+      rect(x*T+2,y*T+4,28,16,'#243c31');
+      rect(x*T+7,y*T+1,18,16,'#40614a');
+    }
+  }
+  for(const [id,name,color] of [['forge','Кузница','#7d4a3a'],['home','Дом','#537973'],['stock','Склад','#81704e'],['workshop',profile.workshop?'Мастерская':'Участок','#805b45']]){
+    const {x,y}=town[id],a=x*T,b=y*T;
+    if(id==='workshop'&&!profile.workshop){
+      rect(a-36,b-49,104,46,'#796647');
+      for(let i=0;i<6;i++)rect(a-32+i*17,b-49,5,5,'#ba995e');
+    }else{
+      rect(a-28,b-49,88,47,'#927354');
+      for(let i=0;i<4;i++)rect(a-28,b-42+i*9,88,2,'#735640');
+      rect(a-36,b-63,104,33,color);
+      for(let i=0;i<5;i++)rect(a-36,b-61+i*6,104,2,'#332b3260');
+      rect(a+8,b-26,16,24,'#3d312b');
+      rect(a-16,b-25,13,12,'#f2ca78');
+      rect(a+34,b-25,13,12,'#f2ca78');
+    }
+    townLabel(name,a+16,b+28);
+  }
+  rect(7*T+2,10,28,42,'#384151');
+  rect(7*T+9,17,14,35,'#171e28');
+  townLabel('Подземелье',7*T+16,57);
+  rect(7*T-18,9*T-11,67,33,'#5f6866');
+  rect(7*T-10,9*T-16,26,20,'#798484');
+  townLabel(profile.quarry?'Каменоломня':'Каменный участок',7*T+16,9*T+28);
+  sprite(12*T,6*T,1);
+  drawHero(townHero);
+}
+function townLabel(name,x,y){
+  g.font='bold 12px system-ui';
+  g.fillStyle='#f8edd3';
+  g.textAlign='center';
+  g.fillText(name,x,y);
+  g.textAlign='left';
+}
 function rect(x,y,w,h,c){g.fillStyle=c;g.fillRect(x,y,w,h)}
-function sprite(x,y,type){let colors=['#658b4b','#54b7a0','#9867ae','#c24b40','#d6b16b'];let c=colors[type];rect(x+8,y+5,16,8,c);rect(x+5,y+13,22,12,c);rect(x+8,y+25,6,5,'#392e2a');rect(x+18,y+25,6,5,'#392e2a');rect(x+11,y+9,3,3,'#f8e9b0');rect(x+19,y+9,3,3,'#f8e9b0');if(type===4){rect(x+24,y+10,3,17,'#d9e4e9');rect(x+21,y+23,9,3,'#956a39')}}
-function draw(){rect(0,0,480,352,'#10151c');if(base){for(let y=0;y<11;y++)for(let x=0;x<15;x++){rect(x*T,y*T,T,T,(x+y)%2?'#344c36':'#3b543b');rect(x*T+4,y*T+9,3,2,'#536344')}for(let [x,y,n] of [[2,2,'Кузница'],[9,2,'Дом'],[2,7,'Склад'],[9,7,profile.workshop?'Мастерская':'Участок']]){rect(x*T,y*T,96,64,'#67452e');rect(x*T-4,y*T-8,104,24,'#895d46');rect(x*T+38,y*T+32,20,32,'#29251f');g.fillStyle='#fff';g.font='12px sans-serif';g.fillText(n,x*T,y*T+80)}sprite(7*T,5*T,4)}else{ox=Math.max(0,Math.min(W-15,p.x-7));oy=Math.max(0,Math.min(H-11,p.y-5));for(let y=0;y<11;y++)for(let x=0;x<15;x++){let q={x:x+ox,y:y+oy},a=x*T,b=y*T;if(!seen.has(key(q.x,q.y)))continue;let v=visible(q);rect(a,b,T,T,floor(q.x,q.y)?'#54564c':'#303741');rect(a+1,b+1,30,2,'#686b60');rect(a+12,b+16,12,1,'#41453d');if(!floor(q.x,q.y)){rect(a+2,b+3,28,12,'#4a5059');rect(a+2,b+17,28,12,'#3b414b')}if((q.x===2&&q.y===2)||dist(q,stairs)===0)for(let i=0;i<5;i++)rect(a+5,b+5+i*4,22,3,'#a1a38b');if(v){let l=loot.find(z=>dist(z,q)===0);if(l){rect(a+9,b+13,14,12,'#ad7c38');rect(a+11,b+14,10,3,'#e6c25c')}let e=enemies.find(z=>dist(z,q)===0);if(e)sprite(a,b,e.type)}else rect(a,b,T,T,'#11151caa')}sprite((p.x-ox)*T,(p.y-oy)*T,4)}$('stats').textContent='Ур. '+profile.level+' · HP '+hp+'/'+maxhp()+' · Золото '+profile.gold+' · Дерево '+profile.wood+' · Камень '+profile.stone+(base?'':' · Этаж '+depth+' · Добыча '+pending.gold+' / '+pending.wood+' / '+pending.stone+' · Зелья '+potions+' · Свиток '+scroll);$('log').textContent=msg}
-$('enter').onclick=interact;$('heal').onclick=()=>{if(!base&&potions>0&&hp<maxhp()){potions--;hp=Math.min(maxhp(),hp+14);turn()}};$('evac').onclick=()=>{if(!base&&scroll){scroll=0;home(true)}};$('upgrade').onclick=()=>{if(base&&profile.gold>=profile.weapon*10){profile.gold-=profile.weapon*10;profile.weapon++;save();msg='Оружие улучшено';draw()}};$('build').onclick=()=>{if(base&&!profile.workshop&&profile.wood>=5&&profile.stone>=5){profile.wood-=5;profile.stone-=5;profile.workshop=true;save();msg='Мастерская построена';draw()}};for(let y=-1;y<=1;y++)for(let x=-1;x<=1;x++){let b=document.createElement('button');b.textContent=['↖','↑','↗','←','·','→','↙','↓','↘'][(y+1)*3+x+1];b.onclick=()=>move(x,y);$('pad').append(b)}C.onclick=e=>{if(base)return;let r=C.getBoundingClientRect(),x=Math.floor((e.clientX-r.left)*480/r.width/T)+ox,y=Math.floor((e.clientY-r.top)*352/r.height/T)+oy;if(dist(p,{x,y})===0)interact();else if(dist(p,{x,y})===1)move(x-p.x,y-p.y)};addEventListener('keydown',e=>{let d={w:[0,-1],a:[-1,0],s:[0,1],d:[1,0],q:[-1,-1],e:[1,-1],z:[-1,1],c:[1,1],ArrowUp:[0,-1],ArrowDown:[0,1],ArrowLeft:[-1,0],ArrowRight:[1,0],' ':[0,0]}[e.key];if(d){e.preventDefault();move(...d)}else if(e.key==='Enter')interact()});hp=maxhp();draw();
-</script></html>
+const figures=[
+  ['.....hhhhh......','....hhHHHhh.....','...hhHHHHHhh....','...hHfEfEfHh....','....HfffffH.....','....hfffffh.....','...hhaaaaahh....','..hhacccaahhh...','..hfacccaaafh...','..hfaaaaaaafh...','...haaacaah.....','....aaaaaa......','....bbb.bb......','...bbb..bbb.....'],
+  ['................','................','......hhh.......','....hhHHHhh.....','...hHHHHHHHh....','..hHHHHHHHHHh...','..hHEHHHEHHHh...','.hHHHHHHHHHHHh..','.hHHHHfHHHHHHh..','.hhhhHHHHHHhhh..','..hhhhhhhhhhh...','................','................','................'],
+  ['.....hhhhh......','....hHHHHhh.....','...hHHHHHHhh....','...hHfEfEfHh....','....HfffffH.....','....hfffffh.....','..hhhaaaaahhh...','..hfacccaahfh...','..hfacacaahfh...','...haaaaaah.....','...haaacaah.....','...haaacaah.....','...bbb.bbbb.....','..bbbb.bbbbb....'],
+  ['..h.........h...','..hh..hhh..hh...','...hhhhhhhhhh...','...hHfEfEfHh....','...HHfffffHH....','..hhhfffffhhh...','.hhhaaaaaaahhh..','.hfacccccccafh..','.hfaaaacaaaafh..','.hfaaaaaaaafh...','..haaaaaaaah....','...aaaaaaa......','...bbbbb.bb.....','..bbbb..bbbb....'],
+  ['.....hhhhh......','....hHHHHhh.....','....HHHHHHh.....','....HfEfEfH.....','.....fffff......','.....hfffh......','...hhaaaaahh....','..hhacccaahhh...','..hfacccaaafh...','..hfaaaaaaafh...','...haaacaah.....','....aaaaaa......','....bbb.bb......','...bbb..bbb.....']
+];
+const palettes=[
+  {h:'#35482f',H:'#688749',f:'#a7aa65',E:'#f3dc78',a:'#53623e',c:'#85905d'},
+  {h:'#276758',H:'#64a58b',f:'#b6d6a2',E:'#e8edbb'},
+  {h:'#493653',H:'#8d6196',f:'#b18a8d',E:'#f3d9af',a:'#684975',c:'#bb91bc'},
+  {h:'#573131',H:'#b66046',f:'#d68d5e',E:'#fff0a1',a:'#8b423b',c:'#d28652'},
+  {h:'#493b3a',H:'#d2ab65',f:'#dfae7b',E:'#fff0c3',a:'#536875',c:'#8aa0a3'}
+];
+function sprite(x,y,type){
+  const art=figures[type], colors=palettes[type];
+  rect(x+5,y+28,22,3,'#171b2255');
+  for(let row=0;row<art.length;row++)for(let col=0;col<16;col++){
+    const part=art[row][col];
+    if(part==='.')continue;
+    rect(x+col*2,y+row*2+2,2,2,part==='b'?'#382e2c':colors[part]);
+  }
+  if(type===2){
+    rect(x+25,y+9,2,19,'#633f32');rect(x+24,y+6,4,5,'#d593e0');
+  }
+  if(type===3){
+    rect(x+27,y+12,2,18,'#724439');rect(x+25,y+10,7,9,'#cfc7b7');
+  }
+  if(type===4){
+    const strong=profile.weapon>=4;
+    rect(x+25,y+8,3,16,strong?'#94d7c9':'#e4e8dd');
+    rect(x+28,y+11,2,13,strong?'#548e93':'#82909a');
+    rect(x+22,y+23,9,2,'#e3ae61');rect(x+25,y+25,2,4,'#69503b');
+  }
+}
+function draw(){rect(0,0,480,352,'#10151c');if(base){drawTown()}else{ox=Math.max(0,Math.min(W-15,p.x-7));oy=Math.max(0,Math.min(H-11,p.y-5));for(let y=0;y<11;y++)for(let x=0;x<15;x++){let q={x:x+ox,y:y+oy},a=x*T,b=y*T;if(!seen.has(key(q.x,q.y)))continue;let v=visible(q);rect(a,b,T,T,floor(q.x,q.y)?'#54564c':'#303741');rect(a+1,b+1,30,2,'#686b60');rect(a+12,b+16,12,1,'#41453d');if(!floor(q.x,q.y)){rect(a+2,b+3,28,12,'#4a5059');rect(a+2,b+17,28,12,'#3b414b')}if((q.x===2&&q.y===2)||dist(q,stairs)===0)for(let i=0;i<5;i++)rect(a+5,b+5+i*4,22,3,'#a1a38b');if(v){let l=loot.find(z=>dist(z,q)===0);if(l){rect(a+9,b+13,14,12,'#ad7c38');rect(a+11,b+14,10,3,'#e6c25c')}let e=enemies.find(z=>dist(z,q)===0);if(e)sprite(a,b,e.type)}else rect(a,b,T,T,'#11151caa')}drawHero(p,ox,oy)}$('stats').textContent='Ур. '+profile.level+' · HP '+hp+'/'+maxhp()+' · Золото '+profile.gold+' · Дерево '+profile.wood+' · Камень '+profile.stone+(base?'':' · Этаж '+depth+' · Добыча '+pending.gold+' / '+pending.wood+' / '+pending.stone+' · Зелья '+potions+' · Свиток '+scroll);miniMap();$('log').textContent=saveUnavailable?'Ошибка записи сохранения':base&&profile.job?'Житель занят · осталось '+Math.max(0,Math.ceil((profile.job.until-Date.now())/1000))+' сек.':msg;
+for(const id of ['upgrade','build','quarry','craft'])$(id).hidden=!base;
+$('build').hidden=!base||profile.workshop;
+$('quarry').hidden=!base||Boolean(profile.quarry);
+$('craft').hidden=!base||!profile.workshop;
+for(const id of ['heal','evac','wait'])$(id).hidden=base;
+$('heal').disabled=potions<=0||hp>=maxhp();
+$('evac').disabled=scroll<=0;
+$('heal').textContent='Зелье · '+potions;
+$('enter').textContent=base?'Новая вылазка':'Лестница / выход';
+$('resume').hidden=!base||!savedDungeon;
+}
+$('enter').onclick=()=>{cancelRoute();interact()};$('resume').onclick=()=>{if(base&&savedDungeon)start(true)};$('heal').onclick=()=>{if(!base&&potions>0&&hp<maxhp()){cancelRoute();potions--;hp=Math.min(maxhp(),hp+14);turn()}};$('evac').onclick=()=>{if(!base&&scroll){scroll=0;home(true)}};$('upgrade').onclick=()=>{if(base&&profile.gold>=profile.weapon*10){profile.gold-=profile.weapon*10;profile.weapon++;save();msg='Оружие улучшено';draw()}};$('build').onclick=()=>{if(!profile.workshop)order('workshop',{wood:5,stone:5},30)};
+$('quarry').onclick=()=>{if(!profile.quarry)order('quarry',{wood:8,gold:5},45)};
+$('craft').onclick=()=>{if(profile.workshop)order('sword',{wood:2,stone:3,gold:5},25)};
+$('wait').onclick=()=>{cancelRoute();move(0,0)};
+C.onclick=e=>{
+  const r=C.getBoundingClientRect();
+  const x=Math.floor((e.clientX-r.left)*C.width/r.width/T)+(base?0:ox);
+  const y=Math.floor((e.clientY-r.top)*C.height/r.height/T)+(base?0:oy);
+  travel({x,y});
+};
+setInterval(()=>{const changed=settleTown();if(base&&(changed||profile.job))draw()},1000);
+addEventListener('keydown',e=>{if(e.repeat||e.target?.tagName==='BUTTON'&&(e.key==='Enter'||e.key===' '))return;let d={w:[0,-1],a:[-1,0],s:[0,1],d:[1,0],q:[-1,-1],e:[1,-1],z:[-1,1],c:[1,1],ArrowUp:[0,-1],ArrowDown:[0,1],ArrowLeft:[-1,0],ArrowRight:[1,0],' ':[0,0]}[e.key];if(d){e.preventDefault();cancelRoute();move(...d)}else if(e.key==='Enter')interact()});restore();settleTown();if(base)hp=maxhp();draw();
+</script></body></html>
