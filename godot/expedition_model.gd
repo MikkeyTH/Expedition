@@ -23,11 +23,15 @@ var scroll = 1
 var potions := 2
 var knives := 2
 var ground := {}
+var floors := {}
+const PERK_NAMES := ["Удар", "Живучесть", "Защита", "Точность", "Лекарь", "Доспех", "Трофеи", "Закалка", "Дозор"]
+const PERK_INFO := ["+1 урон", "+5 HP", "−1 входящий урон", "+1 дальний урон", "+6 от зелья", "−1 входящий урон", "+2 золота за победу", "+6 HP", "+1 дальность"]
+const CHASE_DIRS := [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT, Vector2i(1, 1), Vector2i(1, -1), Vector2i(-1, 1), Vector2i(-1, -1)]
 var doors := {}
 var equipment: Array = [false, false]
 var worn: Array = [false, false]
 var gear := [0, 0]
-var perks := [0, 0, 0]
+var perks := [0, 0, 0, 0, 0, 0, 0, 0, 0]
 var plots := {}
 var ore := 0
 var production := {}
@@ -65,7 +69,7 @@ func save_game() -> Error:
 		"saved_dungeon": saved_dungeon, "hero_class": hero_class, "timber_at": timber_at,
 		"knives": knives, "ground": ground,
 		"doors": doors, "equipment": equipment, "worn": worn, "gear": gear,
-		"perks": perks, "plots": plots, "ore": ore, "production": production,
+		"perks": perks, "floors": floors, "plots": plots, "ore": ore, "production": production,
 	}
 	var temporary := save_path + ".tmp"
 	var file := FileAccess.open(temporary, FileAccess.WRITE)
@@ -123,7 +127,11 @@ func restore(state: Dictionary) -> bool:
 	equipment = state.get("equipment", [false, false])
 	worn = state.get("worn", equipment.duplicate())
 	gear = state.get("gear", [0, 0])
-	perks = state.get("perks", [0, 0, 0])
+	var prior_perks = state.get("perks", [])
+	if prior_perks is Array:
+		for i in range(mini(prior_perks.size(), perks.size())):
+			perks[i] = maxi(0, int(prior_perks[i]))
+	floors = state.get("floors", {}) if state.get("floors") is Dictionary else {}
 	plots = state.get("plots", {})
 	ore = maxi(0, int(state.get("ore", 0)))
 	production = state.get("production", {})
@@ -184,7 +192,7 @@ func attack_power() -> int:
 	return int(weapon) + int((level - 1) / 3) + int(perks[0]) + (2 if (equipment if base else worn)[0] else 0)
 
 func max_hp():
-	return 30 + (level-1)*5 + int(perks[1]) * 5 + (6 if hero_class == 0 else 0)
+	return 30 + (level-1)*5 + int(perks[1]) * 5 + (6 if hero_class == 0 else 0) + 6 * int(perks[7])
 func carve(p:Vector2i):
 	if p.x>0 and p.x<W-1 and p.y>0 and p.y<H-1: tiles[p]=true
 func generate(seed_value = null):
@@ -251,7 +259,7 @@ func validate_doors():
 			doors.erase(pos)
 
 func visible(pos: Vector2i) -> bool:
-	if hero.distance_to(pos) > 5:
+	if hero.distance_to(pos) > 6:
 		return false
 	var count := maxi(absi(pos.x - hero.x), absi(pos.y - hero.y))
 	var previous: Vector2i = hero
@@ -265,14 +273,15 @@ func visible(pos: Vector2i) -> bool:
 	return true
 
 func update_seen():
-	for y in range(maxi(0, hero.y - 5), mini(H, hero.y + 6)):
-		for x in range(maxi(0, hero.x - 5), mini(W, hero.x + 6)):
+	for y in range(maxi(0, hero.y - 6), mini(H, hero.y + 7)):
+		for x in range(maxi(0, hero.x - 6), mini(W, hero.x + 7)):
 			var pos := Vector2i(x, y)
 			if visible(pos):
 				seen[pos] = true
 func start_run(resume := false):
 	base = false
 	floor_no = 1
+	floors = {}
 	pending = 0
 	pending_wood = 0
 	pending_stone = 0
@@ -284,6 +293,7 @@ func start_run(resume := false):
 	hp = max_hp()
 	if resume and not saved_dungeon.is_empty():
 		floor_no = saved_dungeon.floor_no
+		floors = saved_dungeon.get("floors", {})
 		tiles = saved_dungeon.tiles
 		seen = saved_dungeon.seen
 		enemies = saved_dungeon.enemies
@@ -305,7 +315,7 @@ func return_base(success: bool, completed := false):
 	if success and not completed:
 		saved_dungeon = {
 			"floor_no": floor_no, "tiles": tiles, "seen": seen,
-			"enemies": enemies, "loot": loot, "ground": ground, "potions": potions, "knives": knives, "doors": doors, "gear": gear,
+			"enemies": enemies, "loot": loot, "ground": ground, "potions": potions, "knives": knives, "doors": doors, "gear": gear, "floors": floors,
 		}
 	if success:
 		equipment = worn.duplicate()
@@ -340,30 +350,36 @@ func step(d:Vector2i):
 		attack(p)
 		return
 	else:
-		hero=p
+		hero = p
+		var obtained: PackedStringArray = []
 		if loot.has(p):
 			var drop = loot[p]
-			if drop is int:
-				pending += drop
-			else:
-				match drop.kind:
-					0: pending += drop.count
-					1: pending_wood += drop.count
-					2: pending_stone += drop.count
+			var kind: int = 0 if drop is int else drop.kind
+			var count: int = drop if drop is int else drop.count
+			match kind:
+				0: pending += count
+				1: pending_wood += count
+				2: pending_stone += count
+			obtained.append("%s ×%d" % [["Золото", "Дерево", "Камень"][kind], count])
 			loot.erase(p)
 		if ground.has(p):
 			potions += ground[p].get(0, 0)
 			knives += ground[p].get(1, 0)
 			for i in range(2):
 				gear[i] += ground[p].get(i + 2, 0)
+			for i in range(ITEM_NAMES.size()):
+				var quantity: int = ground[p].get(i, 0)
+				if quantity > 0:
+					obtained.append("%s ×%d" % [ITEM_NAMES[i], quantity])
 			ground.erase(p)
-			message = "Предмет подобран"
+		if not obtained.is_empty():
+			message = "Подобрано: " + ", ".join(obtained)
 	turn()
 func can_shoot(target: Vector2i) -> bool:
 	if base or hero_class not in [1, 2] or not enemies.has(target) or not visible(target):
 		return false
 	var delta: Vector2i = target - hero
-	return maxi(absi(delta.x), absi(delta.y)) <= ATTACK_RANGE[hero_class]
+	return maxi(absi(delta.x), absi(delta.y)) <= ATTACK_RANGE[hero_class] + int(perks[8])
 
 func item_count(item: int) -> int:
 	return potions if item == 0 else knives if item == 1 else int(gear[item - 2]) if item in [2, 3] else 0
@@ -419,20 +435,42 @@ func attack(target: Vector2i, ranged := false, thrown := 0) -> void:
 	if not enemies.has(target) or (thrown == 0 and (not can_shoot(target) if ranged else not legal(hero, target))):
 		return
 	combat.clear()
-	var damage: int = thrown if thrown else attack_power() - (1 if ranged else 0) + (1 if ranged and hero_class == 1 else 2 if not ranged and hero_class == 3 else 0)
+	var damage: int = thrown if thrown else attack_power() - (1 if ranged else 0) + (1 if ranged and hero_class == 1 else 2 if not ranged and hero_class == 3 else 0) + (int(perks[3]) if ranged else 0)
 	combat.append({"from": hero, "to": target, "damage": damage, "style": 1 if thrown else hero_class if ranged else 0, "hero_hit": false})
 	enemies[target].hp -= damage
 	if enemies[target].hp <= 0:
 		var kind: int = enemies[target].kind
 		enemies.erase(target)
-		pending += 15 if kind == 3 else 3 * floor_no
+		pending += (15 if kind == 3 else 3 * floor_no) + 2 * int(perks[6])
 		xp += 8 if kind == 3 else 2
-		while xp >= level * 6:
-			xp -= level * 6
+		while xp >= xp_goal():
+			xp -= xp_goal()
 			level += 1
 			hp = mini(max_hp(), hp + 5)
 		message = "Мини-босс побеждён" if kind == 3 else "Враг побеждён"
 	turn(false)
+
+func chase_step(start: Vector2i) -> Vector2i:
+	var frontier: Array[Vector2i] = [start]
+	var parent := {start: start}
+	var index := 0
+	var best := start
+	while index < frontier.size():
+		var at := frontier[index]
+		index += 1
+		if at.distance_squared_to(hero) < best.distance_squared_to(hero):
+			best = at
+		if at == hero:
+			break
+		for direction in CHASE_DIRS:
+			var next: Vector2i = at + direction
+			if parent.has(next) or not legal(at, next) or (next != hero and enemies.has(next)):
+				continue
+			parent[next] = at
+			frontier.append(next)
+	while parent[best] != start:
+		best = parent[best]
+	return best
 
 func turn(reset_combat := true):
 	if reset_combat:
@@ -447,6 +485,9 @@ func turn(reset_combat := true):
 			continue
 		var e=enemies[p]
 		var dist=hero.distance_to(p)
+		var detected := visible(p)
+		if detected:
+			e.alert = true
 		var caster: bool = e.kind == 1
 		var ranged: bool = caster and dist <= 5 and visible(p)
 		var retreat: Vector2i = p + (p - Vector2i(hero)).sign()
@@ -454,15 +495,17 @@ func turn(reset_combat := true):
 			enemies.erase(p)
 			enemies[retreat] = e
 		elif ranged or (not caster and dist <= 1.5 and legal(p, hero)):
-			var damage := maxi(1, e.damage - (1 if worn[1] else 0) - int(perks[2]) - (1 if hero_class == 5 else 0))
+			var damage := maxi(1, e.damage - (1 if worn[1] else 0) - int(perks[2]) - (1 if hero_class == 5 else 0) - int(perks[5]))
 			combat.append({"from": p, "to": hero, "damage": damage, "style": 2 if caster else 0, "hero_hit": true})
 			hp -= damage
-		elif dist <= 7:
-			var delta: Vector2i = hero - p
-			var q: Vector2i = p + delta.sign()
-			if legal(p, q) and not enemies.has(q) and q != hero and doors.get(q, true):
-				enemies.erase(p)
-				enemies[q] = e
+		elif e.get("alert", false):
+			var q := chase_step(p)
+			if q != p and q != hero:
+				if doors.has(q) and not doors[q]:
+					doors[q] = true
+				else:
+					enemies.erase(p)
+					enemies[q] = e
 		if hp<=0: return_base(false); return
 	update_seen()
 	save_game()
@@ -483,26 +526,47 @@ func act(k):
 	else:
 		var dirs={KEY_W:Vector2i(0,-1),KEY_S:Vector2i(0,1),KEY_A:Vector2i(-1,0),KEY_D:Vector2i(1,0),KEY_Q:Vector2i(-1,-1),KEY_E:Vector2i(1,-1),KEY_Z:Vector2i(-1,1),KEY_C:Vector2i(1,1),KEY_UP:Vector2i(0,-1),KEY_DOWN:Vector2i(0,1),KEY_LEFT:Vector2i(-1,0),KEY_RIGHT:Vector2i(1,0)}
 		if dirs.has(k): step(dirs[k])
-		elif k==KEY_R and scroll>0: scroll-=1; return_base(true)
 		elif k == KEY_SPACE:
 			turn()
 		elif k == KEY_H and potions > 0 and hp < max_hp():
 			potions -= 1
-			hp = mini(max_hp(), hp + 14)
+			hp = mini(max_hp(), hp + 14 + 6 * int(perks[4]))
 			message = "Зелье выпито"
 			turn()
-		elif k==KEY_ENTER:
-			if hero==exit_pos: return_base(true)
-			elif hero==stairs:
-				if floor_no == 3:
-					if enemies.values().any(func(enemy): return enemy.kind == 3):
-						message = "Сначала победите мини-босса"
-					else:
-						return_base(true, true)
+		elif k == KEY_ENTER:
+			if hero == exit_pos:
+				if floor_no == 1:
+					return_base(true)
 				else:
-					floor_no += 1
-					generate()
-					save_game()
+					enter_floor(floor_no - 1, true)
+			elif hero == stairs:
+				if floor_no < 3:
+					enter_floor(floor_no + 1, false)
+				else:
+					message = "Это последний ярус. Обратно — по лестнице вверх."
+
+func enter_floor(number: int, ascending: bool):
+	floors[floor_no] = {"tiles": tiles, "seen": seen, "loot": loot, "ground": ground, "doors": doors, "enemies": enemies}
+	floor_no = number
+	if floors.has(number):
+		var record: Dictionary = floors[number]
+		tiles = record.tiles
+		seen = record.seen
+		loot = record.loot
+		ground = record.ground
+		doors = record.doors
+		enemies = record.enemies
+		floors.erase(number)
+	else:
+		generate()
+	hero = stairs if ascending else exit_pos
+	update_seen()
+	message = "Подъём на ярус %d" % floor_no if ascending else "Спуск на ярус %d" % floor_no
+	save_game()
+
+func xp_goal() -> int:
+	return 8 * level + 1
+
 
 func order_town_job(kind: String, now := int(Time.get_unix_time_from_system())) -> void:
 	if not base:
@@ -569,15 +633,24 @@ func settle_town(now := int(Time.get_unix_time_from_system())) -> bool:
 	return changed
 
 func free_perks() -> int:
-	return maxi(0, int(level) - 1 - int(perks[0]) - int(perks[1]) - int(perks[2]) - (1 if hero_class == 5 else 0))
+	var spent := 0
+	for rank in perks:
+		spent += int(rank)
+	return maxi(0, int(level) - 1 - spent)
+
+func can_spend_perk(index: int) -> bool:
+	if index < 0 or index >= perks.size() or free_perks() <= 0:
+		return false
+	return index < 3 or (perks[index] == 0 and perks[index - 3] >= (2 if index < 6 else 1))
 
 func spend_perk(index: int):
-	if index < 0 or index > 2 or free_perks() <= 0:
+	if not can_spend_perk(index):
 		return
 	perks[index] += 1
-	if index == 1:
-		hp += 5
+	if index == 1 or index == 7:
+		hp += 5 if index == 1 else 6
 	save_game()
+
 
 func can_build_at(plot: Vector2i) -> bool:
 	if plot.x < 2 or plot.x > 12 or plot.y < 3 or plot.y > 11 or absi(plot.x - 7) <= 1:

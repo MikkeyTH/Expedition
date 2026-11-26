@@ -41,7 +41,8 @@ func _initialize():
 		restored.save_path = model.save_path
 		restored.load_game()
 		verify(not restored.base and restored.pending == 6 and restored.hp == 17 and restored.tiles == model.tiles, "Expedition lost on reload")
-		restored.act(KEY_R)
+		restored.hero = restored.exit_pos
+		restored.act(KEY_ENTER)
 		verify(restored.base and restored.gold == (i + 1) * 6, "Evacuation lost or duplicated gold")
 		restored.act(KEY_R)
 		verify(restored.gold == (i + 1) * 6, "Repeated evacuation duplicated gold")
@@ -65,6 +66,7 @@ func _initialize():
 	model.base = false
 	model.hp = model.max_hp()
 	model.tiles = {}
+	model.doors = {}
 	for x in range(2, 9):
 		model.tiles[Vector2i(x, 2)] = true
 	model.enemies = {
@@ -74,6 +76,16 @@ func _initialize():
 	model.hero = Vector2i(8, 2)
 	model.turn()
 	verify(model.enemies.has(Vector2i(5, 2)) and model.enemies.has(early) and not model.enemies.has(late), "Enemy order changed or an enemy moved twice")
+	model.tiles = {}
+	for x in range(2, 14):
+		model.tiles[Vector2i(x, 2)] = true
+	model.enemies = {Vector2i(3, 2): {"id": 1, "hp": 8, "damage": 2, "kind": 0}}
+	model.hero = Vector2i(7, 2)
+	model.turn()
+	verify(model.enemies.has(Vector2i(4, 2)), "Visible enemy did not start pursuing")
+	model.hero = Vector2i(13, 2)
+	model.turn()
+	verify(model.enemies.has(Vector2i(5, 2)), "Alert enemy stopped outside sight")
 
 	model.base = true
 	model.gold = 20
@@ -154,7 +166,7 @@ func check_scene():
 		var pos := Vector2i(x, 2)
 		scene.game.tiles[pos] = true
 		scene.game.seen[pos] = true
-	tap.position = Vector2(148, 124)
+	tap.position = Vector2(scene.MAP_ORIGIN) + (Vector2(5.5, 2.5) - scene.camera_cell) * scene.TILE * scene.dungeon_scale
 	scene._unhandled_input(tap)
 	for i in range(8):
 		scene._process(0.15)
@@ -174,7 +186,7 @@ func check_scene():
 	scene._unhandled_input(tap)
 	tap.position = Vector2(400, 435)
 	scene._unhandled_input(tap)
-	tap.position = Vector2(100, 124)
+	tap.position = Vector2(scene.MAP_ORIGIN) + (Vector2(3.5, 2.5) - scene.camera_cell) * scene.TILE * scene.dungeon_scale
 	scene._unhandled_input(tap)
 	verify(scene.game.knives == 1 and scene.game.ground[Vector2i(3, 2)][1] == 1, "Throwing did not place a knife on the selected tile")
 	var finger := InputEventScreenTouch.new()
@@ -194,6 +206,7 @@ func check_scene():
 	verify(scene.dungeon_scale == 3.0, "Zoom remained clamped to old gameplay limit")
 	scene.zoom_at(0.2, Vector2(150, 170))
 	verify(scene.dungeon_scale == 0.2, "Zoom-out remained clamped to old gameplay limit")
+	verify(scene.clamp_camera(Vector2(-23, -17)) == Vector2(-23, -17), "Camera cannot pan left and up")
 	scene.game.gear = [1, 1]
 	scene.game.enemies.clear()
 	verify(scene.game.item_action(3, "use", scene.game.hero) and scene.game.worn[1], "Armor did not equip")
@@ -204,7 +217,19 @@ func check_scene():
 	scene.game.enemies = {Vector2i(5, 2): {"id": 4, "kind": 1, "damage": 2, "hp": 20}}
 	scene.game.attack(Vector2i(5, 2), true)
 	verify(scene.game.combat.size() == 2 and scene.game.combat[0].style == 1 and scene.game.combat[1].hero_hit, "Ranged attack and enemy projectile were not recorded separately")
-	scene.command(KEY_R)
+	scene.game.combat.clear()
+	scene.effects_until = 0
+	scene.game.hero = scene.game.stairs
+	scene.command(KEY_ENTER)
+	verify(scene.game.floor_no == 2, "Downstairs did not enter floor 2")
+	var saved_again := Model.new()
+	saved_again.save_path = scene.game.save_path
+	saved_again.load_game()
+	verify(saved_again.floor_no == 2 and saved_again.floors.has(1), "Upper floor was not written to disk")
+	scene.command(KEY_ENTER)
+	verify(scene.game.floor_no == 1 and scene.game.hero == scene.game.stairs, "Upstairs did not return to previous exit")
+	scene.game.hero = scene.game.exit_pos
+	scene.command(KEY_ENTER)
 	verify(scene.game.base and scene.hero_display == Vector2(scene.TOWN_START), "Evacuation did not restore the town hero")
 	scene.queue_free()
 	DirAccess.remove_absolute(scene.game.save_path)
