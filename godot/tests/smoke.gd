@@ -15,6 +15,7 @@ func _initialize():
 	check_save_upgrade()
 	check_dungeon_features()
 	check_inventory_and_town()
+	check_progression()
 	var model := Model.new()
 	model.save_path = "user://smoke.dat"
 	DirAccess.remove_absolute(model.save_path)
@@ -183,6 +184,50 @@ func _initialize():
 	if failures == 0:
 		print("PASS Godot model: 100 seeds × 3 floors, loot, traps, fog memory, diagonals, three cycles, resume, death, stable enemy turns, offline town, failed write, corrupt save")
 	call_deferred("check_scene")
+
+func check_progression() -> void:
+	var game := Model.new()
+	game.save_path = "user://progression-smoke.dat"
+	verify(game.choose_class(0) and not game.choose_class(2), "Class lock or starter choice failed")
+	game.level = 3
+	verify(game.raise_attribute(0) and game.raise_attribute(4) and not game.raise_attribute(1), "Attribute point allocation failed")
+	game.start_run()
+	game.tiles = {}
+	game.doors = {}
+	game.chests = {}
+	game.traps = {}
+	game.enemies = {}
+	for x in range(2, 11):
+		game.tiles[Vector2i(x, 2)] = true
+	var melee := Vector2i(3, 2)
+	game.enemies[melee] = {"id": 1, "kind": 0, "hp": 100, "damage": 1}
+	verify(game.ability(0, melee) and game.power_cooldown == 3, "Strong strike cooldown failed")
+	verify(not game.ability(0, melee) and game.power_cooldown == 3, "Invalid action spent a turn")
+	game.enemies.clear()
+	for index in range(3):
+		game.turn()
+	verify(game.power_cooldown == 0, "Cooldown did not expire")
+	var target := Vector2i(5, 2)
+	game.ranged_style = 2
+	for index in range(5):
+		game.enemies = {target: {"id": 2, "kind": 0, "hp": 1, "damage": 1}}
+		game.attack(target, true)
+	verify(game.mastery[2] == 5 and game.spells.has("bolt") and game.class_available(2), "Staff actions did not unlock mastery and spell")
+	game.enemies = {target: {"id": 3, "kind": 0, "hp": 20, "damage": 1}}
+	var mana: int = game.mana
+	verify(game.ability(1, target) and game.mana == mana - 3, "Spell mana cost failed")
+	var restored := Model.new()
+	restored.save_path = game.save_path
+	restored.load_game()
+	verify(not restored.base and restored.mana == game.mana and restored.mastery == game.mastery and restored.attributes == game.attributes, "Progression state did not persist during a run")
+	for index in range(3):
+		restored.train(5)
+	verify(restored.ability(2, restored.hero) and restored.ward_turns == 2, "Ward did not activate")
+	verify(restored.ability(2, restored.hero) and restored.ward_turns == 2, "Ward refresh stacked or failed")
+	restored.return_base(false)
+	verify(restored.choose_class(2) and restored.spells.has("ward") and restored.mastery[2] >= 5, "Death or class swap lost permanent progress")
+	DirAccess.remove_absolute(game.save_path)
+	DirAccess.remove_absolute(game.save_path + ".bak")
 
 func check_inventory_and_town() -> void:
 	var game := Model.new()

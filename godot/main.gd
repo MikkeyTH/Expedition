@@ -60,14 +60,19 @@ var enemy_last := {}
 var effects: Array[Dictionary] = []
 var effects_until := 0.0
 var class_preview := -1
+var ability_open := false
+var pending_ability := -1
+var attribute_tab := false
+var redraw_elapsed := 0.0
+const Progression = preload("res://systems/progression.gd")
 var choosing := false
 const MENU_PLAY := Rect2(96, 366, 320, 62)
 const MENU_HERO := Rect2(96, 443, 320, 54)
 const MENU_SAVE := Rect2(96, 510, 320, 54)
 var save_notice := ""
 var perk_focus := 0
-const HUD_KEYS := [KEY_ENTER, KEY_M, KEY_H, KEY_SPACE, KEY_I, KEY_P, KEY_B, KEY_ESCAPE]
-const HUD_NAMES := ["Новая вылазка", "Продолжить данж", "Выпить зелье", "Пропустить ход", "Рюкзак", "Продолжить маршрут", "Планировка", "Главное меню"]
+const HUD_KEYS := [KEY_ENTER, KEY_M, KEY_H, KEY_SPACE, KEY_I, KEY_P, KEY_B, KEY_ESCAPE, KEY_F]
+const HUD_NAMES := ["Новая вылазка", "Продолжить данж", "Выпить зелье", "Пропустить ход", "Рюкзак", "Продолжить маршрут", "Планировка", "Главное меню", "Способности"]
 
 func _ready():
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
@@ -105,11 +110,12 @@ func refresh():
 	buttons[KEY_M].visible = game.base and not choosing and not game.saved_dungeon.is_empty()
 	buttons[KEY_ENTER].visible = game.base and not choosing
 	buttons[KEY_P].visible = not game.base and route_paused
+	buttons[KEY_F].visible = not game.base
 	for key in [KEY_H, KEY_SPACE]:
 		buttons[key].visible = not game.base
 	buttons[KEY_H].disabled = game.potions == 0 or game.hp == game.max_hp()
 	for key in buttons:
-		if main_menu or choosing:
+		if main_menu or choosing or inventory_open or ability_open:
 			buttons[key].visible = false
 	queue_redraw()
 
@@ -120,6 +126,8 @@ func place_hud():
 	for i in range(HUD_KEYS.size()):
 		buttons[HUD_KEYS[i]].position = HUD_ORIGIN + Vector2(18 + (i % 4) * 66, 304 + floori(i / 4.0) * 63)
 		buttons[HUD_KEYS[i]].size = Vector2(54, 54)
+	buttons[KEY_F].position = HUD_ORIGIN + Vector2(18, 424)
+	buttons[KEY_F].size = Vector2(252, 48)
 
 func world_rect() -> Rect2:
 	return Rect2(Vector2(MAP_ORIGIN), Vector2(640, 484))
@@ -136,6 +144,20 @@ func clamp_camera(value: Vector2) -> Vector2:
 	return value.clamp(Vector2(-32768, -32768), Vector2(32768, 32768))
 
 func command(key):
+	if key == KEY_ESCAPE and (ability_open or pending_ability >= 0):
+		ability_open = false
+		pending_ability = -1
+		refresh()
+		return
+	if key == KEY_F:
+		if not game.base and not main_menu and not choosing and not inventory_open and clock >= effects_until:
+			route.clear()
+			pending_ability = -1
+			ability_open = not ability_open
+			refresh()
+		return
+	if ability_open:
+		return
 	if key == KEY_ESCAPE:
 		if choosing:
 			choosing = false
@@ -166,7 +188,7 @@ func command(key):
 		route.clear()
 		inventory_open = not inventory_open
 		throw_item = -1
-		queue_redraw()
+		refresh()
 		return
 	if inventory_open:
 		return
@@ -218,18 +240,19 @@ func _unhandled_key_input(event):
 		command(event.keycode)
 
 func _input(event):
-	if game.base or inventory_open or main_menu or choosing:
+	if event is InputEventScreenTouch and not event.pressed:
+		touches.erase(event.index)
+		return
+	if game.base or inventory_open or ability_open or main_menu or choosing:
 		return
 	if event is InputEventScreenTouch:
-		if event.pressed:
+		if event.pressed and world_rect().has_point(event.position):
 			touches[event.index] = event.position
 			if touches.size() == 2:
 				var points := touches.values()
 				pinch_span = maxf(1.0, points[0].distance_to(points[1]))
 				pinch_scale = dungeon_scale
 				pinching = true
-		else:
-			touches.erase(event.index)
 	elif event is InputEventScreenDrag and touches.has(event.index):
 		touches[event.index] = event.position
 		if touches.size() == 2:
@@ -283,8 +306,26 @@ func _unhandled_input(event):
 		return
 	if inventory_open:
 		inventory_tap(event.position - overlay_offset())
+		refresh()
 		return
 	var overlay_point: Vector2 = event.position - overlay_offset()
+	if ability_open:
+		for i in range(4):
+			if ability_bounds(i).has_point(overlay_point):
+				ability_open = false
+				if i == 3:
+					game.cycle_ranged_style()
+				elif i == 2:
+					if game.ability(i, game.hero):
+						play_combat()
+				else:
+					pending_ability = i
+					game.message = "Выберите противника"
+				refresh()
+				return
+		ability_open = false
+		refresh()
+		return
 	if main_menu and not choosing:
 		if MENU_PLAY.has_point(overlay_point):
 			enter_menu_game(false)
@@ -304,7 +345,8 @@ func _unhandled_input(event):
 				class_preview = i
 				return
 		if class_preview >= 0 and Rect2(100, 542, 312, 54).has_point(overlay_point):
-			game.choose_class(class_preview)
+			if not game.choose_class(class_preview):
+				return
 			choosing = false
 			main_menu = false
 			refresh()
@@ -346,6 +388,14 @@ func _unhandled_input(event):
 			return
 	if not game.base:
 		target = Vector2i((point / (TILE * dungeon_scale) + camera_cell).floor())
+		if pending_ability >= 0:
+			if game.ability(pending_ability, target):
+				pending_ability = -1
+				play_combat()
+				refresh()
+			else:
+				game.message = "Способность недоступна для этой цели"
+			return
 		if throw_item >= 0:
 			if game.item_action(throw_item, "throw", target):
 				throw_item = -1
@@ -409,7 +459,19 @@ func find_path(target: Vector2i) -> Array[Vector2i]:
 				open.append(next)
 	return []
 
+func attribute_bounds(index: int) -> Rect2:
+	return Rect2(49, 227 + index * 34, 414, 32)
+
 func inventory_tap(at: Vector2):
+	if Rect2(47, 147, 183, 43).has_point(at):
+		attribute_tab = not attribute_tab
+		return
+	if attribute_tab and Rect2(28, 139, 456, 375).has_point(at) and not Rect2(427, 150, 45, 42).has_point(at):
+		for index in range(Progression.ATTRIBUTES.size()):
+			if attribute_bounds(index).has_point(at):
+				game.raise_attribute(index)
+				return
+		return
 	if not stats_open and not game.base and game.scroll > 0 and Rect2(45, 466, 420, 38).has_point(at):
 		inventory_open = false
 		command(KEY_R)
@@ -469,11 +531,20 @@ func item_icon(item: int) -> int:
 func draw_inventory():
 	
 	panel(Rect2(28, 139, 456, 375))
-	label_at(Vector2(47, 179), "Рюкзак", 28)
+	panel(Rect2(47, 147, 183, 43))
+	label_at(Vector2(56, 176), "Назад" if attribute_tab else "Характеристики", 18)
 	panel(Rect2(237, 151, 178, 36))
 	label_at(Vector2(248, 177), "Рюкзак" if stats_open else "Персонаж", 19)
 	panel(Rect2(427, 150, 45, 42))
 	tile(Vector2(433, 155), 8, 206)
+	if attribute_tab:
+		label_at(Vector2(49, 216), "Свободные очки: %d" % game.attribute_points(), 19)
+		for index in range(Progression.ATTRIBUTES.size()):
+			var bounds := attribute_bounds(index)
+			panel(bounds)
+			label_at(bounds.position + Vector2(8, 22), "%s %d · %s" % [Progression.ATTRIBUTES[index], game.attributes[index], Progression.ATTRIBUTE_TIPS[index]], 16)
+		label_at(Vector2(49, 489), "Мастерство: " + " / ".join(PackedStringArray(game.mastery.map(func(rank): return str(rank)))), 16)
+		return
 	if stats_open:
 		pixel_sprite(Vector2(47, 217), 4)
 		label_at(Vector2(93, 233), "Урон %d   HP %d/%d   Уровень %d" % [game.attack_power(), game.hp, game.max_hp(), game.level], 18)
@@ -566,14 +637,17 @@ func show_impact(pos: Vector2i, color: Color):
 
 func _process(delta):
 	clock += delta
+	redraw_elapsed += delta
 	effects = effects.filter(func(event): return clock - event.start < event.flight + 0.46)
-	queue_redraw()
+	if redraw_elapsed >= 1.0 / 30.0:
+		redraw_elapsed = fmod(redraw_elapsed, 1.0 / 30.0)
+		queue_redraw()
 	town_seconds += delta
 	if town_seconds >= 1.0:
 		town_seconds -= 1.0
 		if game.settle_town() or (game.base and not game.town_job.is_empty()):
 			queue_redraw()
-	if route.is_empty() or route_paused or inventory_open or main_menu or choosing:
+	if route.is_empty() or route_paused or inventory_open or main_menu or choosing or ability_open:
 		return
 	next_step -= delta
 	if next_step > 0 or (not game.base and clock < effects_until):
@@ -664,10 +738,12 @@ func _draw():
 	label_at(Vector2(20, 33), "УБЕЖИЩЕ" if game.base and not death_replay() else "ЯРУС %02d" % game.floor_no, 19)
 	draw_rect(world_rect(), Color("666260"), false, 2)
 	draw_hud()
-	if inventory_open or choosing or main_menu:
+	if inventory_open or choosing or main_menu or ability_open:
 		draw_rect(get_viewport_rect(), Color("10141ce8"))
 		draw_set_transform(overlay_offset())
-		if inventory_open:
+		if ability_open:
+			draw_abilities()
+		elif inventory_open:
 			draw_inventory()
 		elif choosing:
 			draw_classes()
@@ -686,7 +762,8 @@ func draw_hud():
 	var resources := "%d зол.  %d дер.  %d кам.  %d руды" % [game.gold, game.wood, game.stone, game.ore]
 	if not game.base:
 		resources = "%d зол.  %d дер.  %d кам." % [game.pending, game.pending_wood, game.pending_stone]
-	label_at(Vector2(18, 118), resources, 18)
+	label_at(Vector2(18, 102), "Мана %d / %d" % [game.mana, game.max_mana()], 16)
+	label_at(Vector2(18, 127), resources, 18)
 	label_at(Vector2(18, 154), "Опыт  %d / %d" % [game.xp, game.xp_goal()], 17)
 	draw_rect(Rect2(18, 167, 272, 5), Color("423947"))
 	draw_rect(Rect2(18, 167, 272.0 * game.xp / game.xp_goal(), 5), Color("c99b63"))
@@ -695,6 +772,8 @@ func draw_hud():
 		notice = "Работа · осталось %d сек." % maxi(0, game.town_job.end - int(Time.get_unix_time_from_system()))
 	if game.last_save_error != OK:
 		notice = "Ошибка записи сохранения"
+	if not game.base and (game.ward_turns > 0 or game.weakened_turns > 0):
+		label_at(Vector2(18, 258), "Оберег %d · ослабление %d" % [game.ward_turns, game.weakened_turns], 16)
 	if game.base:
 		label_at(Vector2(18, 258), "Стройки %d · заказы %d" % [game.construction_queue.size(), game.production_queue.size()], 17)
 	draw_multiline_string(font, Vector2(18, 211), notice, HORIZONTAL_ALIGNMENT_LEFT, 270, 17, 3, Color("e8d4ad"))
@@ -704,9 +783,29 @@ func draw_hud():
 			continue
 		var at: Vector2 = buttons[key].position
 		panel(Rect2(at, buttons[key].size))
+		if key == KEY_F:
+			label_at(at + Vector2(12, 30), "Способности", 19)
+			continue
 		tile(at + Vector2(11, 10), 1 if key in [KEY_P, KEY_M] else 10 if key == KEY_I else 5 if key == KEY_B else 4 if key in [KEY_ESCAPE, KEY_SPACE] else 2 if key == KEY_H else 0, 206)
 		if key == KEY_H:
 			label_at(at + Vector2(39, 47), str(game.potions), 13)
+
+func ability_bounds(index: int) -> Rect2:
+	return Rect2(48, 226 + index * 60, 416, 51)
+
+func draw_abilities():
+	panel(Rect2(28, 160, 456, 321))
+	label_at(Vector2(48, 200), "Способности", 25)
+	var captions := [
+		"Сильный удар · отдых %d" % game.power_cooldown,
+		"Искра · 3 маны" if game.spells.has("bolt") else "Искра · 3 действия магией",
+		"Оберег · 2 маны" if game.spells.has("ward") else "Оберег · 3 действия обороны",
+		"Стрельба · %s" % ["По классу", "Лук", "Посох"][game.ranged_style],
+	]
+	for i in range(captions.size()):
+		var bounds := ability_bounds(i)
+		panel(bounds)
+		label_at(bounds.position + Vector2(12, 32), captions[i], 18)
 
 func enter_menu_game(pick: bool):
 	if game.base and (pick or game.hero_class < 0):
@@ -761,7 +860,7 @@ func draw_classes():
 		world_sprite(bounds.position + Vector2(49, 5), index, 1, Vector2(42, 42))
 		label_at(bounds.position + Vector2(11, 64), Balance.CLASSES[index], 17)
 	panel(Rect2(100, 542, 312, 54))
-	label_at(Vector2(146, 577), "Выбрать героя", 22)
+	label_at(Vector2(120, 577), "Выбрать героя" if game.class_available(i) else "%s %d / %d" % [Progression.TRAINS[i], game.mastery[i], Progression.THRESHOLDS[i]], 22)
 
 func play_combat():
 	enemy_motion.clear()
