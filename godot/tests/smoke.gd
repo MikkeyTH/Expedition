@@ -16,6 +16,7 @@ func _initialize():
 	check_dungeon_features()
 	check_inventory_and_town()
 	check_progression()
+	check_economy_and_forge()
 	var model := Model.new()
 	model.save_path = "user://smoke.dat"
 	DirAccess.remove_absolute(model.save_path)
@@ -184,6 +185,52 @@ func _initialize():
 	if failures == 0:
 		print("PASS Godot model: 100 seeds × 3 floors, loot, traps, fog memory, diagonals, three cycles, resume, death, stable enemy turns, offline town, failed write, corrupt save")
 	call_deferred("check_scene")
+
+func check_economy_and_forge() -> void:
+	var game := Model.new()
+	game.save_path = "user://forge-smoke.dat"
+	game.workshop = true
+	game.plots[Vector2i(3, 4)] = 3
+	game.gold = 150
+	game.wood = 40
+	game.stone = 50
+	game.ore = 40
+	verify(game.trade(0, 0) and game.gold == 146 and game.item_count(0) == 1, "Merchant did not charge fixed price")
+	verify(game.trade(0, 1) and game.gold == 148 and game.item_count(0) == 0, "Merchant sale failed")
+	verify(game.trade(2, 0) and game.trade(2, 2) and game.ore == 42, "Dismantling failed")
+	verify(game.queue_artisan("research", 100) and not game.queue_artisan("research", 100), "Research was duplicated")
+	var reloaded := Model.new()
+	reloaded.save_path = game.save_path
+	reloaded.load_game()
+	verify(reloaded.settle_town(145) and reloaded.studied, "Research did not finish offline")
+	verify(reloaded.queue_artisan("potion", 145) and reloaded.queue_artisan("scroll", 145), "Production chain could not be scheduled")
+	verify(reloaded.settle_town(185) and reloaded.finished_potions == 2 and reloaded.enchant_scrolls == 1, "Offline recipe outcomes wrong")
+	verify(not reloaded.settle_town(185) and reloaded.claim_potion(), "Recipe payout duplicated or could not be claimed")
+	verify(not reloaded.queue_artisan("seal", 185), "Seal crafted without blueprint")
+	reloaded.start_run()
+	reloaded.enemies.clear()
+	var target: Vector2i = reloaded.hero + Vector2i.RIGHT
+	reloaded.tiles[target] = true
+	reloaded.enemies[target] = {"id": 1, "kind": 3, "hp": 1, "damage": 1}
+	reloaded.attack(target)
+	verify(reloaded.pending_blueprint and not reloaded.relic_blueprint, "Guardian blueprint was prematurely banked")
+	reloaded.use_return_scroll()
+	verify(reloaded.relic_blueprint and reloaded.queue_artisan("seal", 185), "Blueprint did not unlock seal crafting")
+	reloaded.settle_town(220)
+	var forge = preload("res://systems/forge.gd")
+	verify(not reloaded.relic.is_empty() and forge.apply(reloaded, 1, 0), "Initial temper failed")
+	verify(not forge.apply(reloaded, 1, 0) and forge.apply(reloaded, 0, 0), "Temper limit or item level failed")
+	verify(forge.apply(reloaded, 5, 0) and forge.apply(reloaded, 9, 0), "Enchantment or set upgrade failed")
+	var affix_roll: int = reloaded.relic.roll
+	var replacement: int = 2 + (reloaded.relic.affix + 1) % 3
+	verify(forge.apply(reloaded, replacement, 0) and reloaded.relic.roll >= affix_roll, "Reforge degraded affix")
+	verify(reloaded.craft_insert(0) and reloaded.craft_insert(0) and reloaded.craft_insert(0, true), "Insert crafting and fusion failed")
+	verify(forge.apply(reloaded, 6, 0) and reloaded.relic.sockets[0] == [0, 1], "Socket did not accept upgraded rune")
+	verify(forge.apply(reloaded, 8, 0) and reloaded.relic.sockets[0].is_empty(), "Extraction did not clear the socket")
+	game.load_game()
+	verify(game.relic.level == 2 and game.relic.temper == 1 and game.relic.enchant and game.relic.tier == 2, "Forge progression did not survive reload")
+	DirAccess.remove_absolute(game.save_path)
+	DirAccess.remove_absolute(game.save_path + ".bak")
 
 func check_progression() -> void:
 	var game := Model.new()
@@ -395,6 +442,17 @@ func check_scene():
 	var timber_time: int = scene.game.timber_at
 	verify(scene.game.settle_town(timber_time + 55) and scene.game.wood == 1, "Sawmill did not produce wood")
 	verify(not scene.game.settle_town(timber_time + 55), "Sawmill payout duplicated")
+	tap.position = scene.TOWN_OFFSET + scene.MERCHANT_BOUNDS.get_center()
+	scene._unhandled_input(tap)
+	verify(scene.ability_open, "Town merchant tap did not open the shop")
+	scene.game.gold = 4
+	tap.position = scene.overlay_offset() + scene.shop_row(1).get_center()
+	scene._unhandled_input(tap)
+	verify(scene.game.gold == 0 and scene.game.item_count(0) == 1, "Buy button did not complete a sale")
+	tap.position = scene.overlay_offset() + scene.shop_row(2).get_center()
+	scene._unhandled_input(tap)
+	verify(scene.game.gold == 2 and scene.game.item_count(0) == 0, "Sell button did not complete a sale")
+	scene.command(KEY_ESCAPE)
 	tap.position = scene.TOWN_OFFSET + Vector2(256, 175)
 	scene._unhandled_input(tap)
 	for i in range(8):

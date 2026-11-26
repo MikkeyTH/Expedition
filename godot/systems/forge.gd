@@ -1,0 +1,53 @@
+extends RefCounted
+
+const PREFIXES := ["Сила", "Ловкость", "Мудрость"]
+const ACTIONS := ["Уровень · 3 руды + 4 зол.", "Заточка · растущая цена", "Перековать: Сила · 5 зол.", "Перековать: Ловкость · 5 зол.", "Перековать: Мудрость · 5 зол.", "Зачаровать · 1 свиток", "Вставить руну", "Вставить камень", "Извлечь · 4 зол.", "Комплект II · 12 зол. + 6 руды"]
+
+static func create(rng: RandomNumberGenerator) -> Dictionary:
+	return {"id": "keeper_seal", "level": 1, "temper": 0, "affix": rng.randi_range(0, 2), "roll": rng.randi_range(1, 3), "reforges": 2, "enchant": false, "sockets": [[], []], "tier": 1, "equipped": true}
+
+static func apply(game, action: int, socket: int) -> bool:
+	var item: Dictionary = game.relic
+	if not game.base or item.is_empty() or not game.plots.values().has(3):
+		return false
+	match action:
+		0:
+			if not game.pay_materials(0, 0, 4, 3): return false
+			item.level += 1
+		1:
+			if item.temper >= item.level or not game.pay_materials(0, 0, 3 + item.temper * 2, 1): return false
+			item.temper += 1
+		2, 3, 4:
+			if item.reforges <= 0 or item.affix == action - 2 or not game.pay_materials(0, 0, 5): return false
+			item.reforges -= 1
+			item.affix = action - 2
+			item.roll = game.rng.randi_range(item.roll, 3)
+		5:
+			if game.enchant_scrolls <= 0 or item.enchant: return false
+			game.enchant_scrolls -= 1
+			item.enchant = true
+		6, 7:
+			var type := action - 6
+			if socket not in [0, 1] or not item.sockets[socket].is_empty(): return false
+			var rank := 1 if game.inserts[type][1] > 0 else 0
+			if game.inserts[type][rank] <= 0: return false
+			game.inserts[type][rank] -= 1
+			item.sockets[socket] = [type, rank]
+		8:
+			if socket not in [0, 1] or item.sockets[socket].is_empty() or not game.pay_materials(0, 0, 4): return false
+			var gem: Array = item.sockets[socket]
+			var chance: int = mini(95, 80 - 20 * gem[1] + 5 * game.forge_mastery)
+			var recovered: bool = game.rng.randi_range(1, 100) <= chance
+			if recovered:
+				game.inserts[gem[0]][gem[1]] += 1
+			item.sockets[socket] = []
+			game.message = "Вставка сохранена" if recovered else "Вставка разрушилась"
+		9:
+			if item.tier >= 2 or not game.relic_blueprint or not game.pay_materials(0, 0, 12, 6): return false
+			item.tier = 2
+		_: return false
+	game.forge_mastery += 1
+	if action != 8:
+		game.message = "Печать хранителя улучшена"
+	game.save_game()
+	return true
