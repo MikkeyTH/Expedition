@@ -1,6 +1,11 @@
 extends RefCounted
-const W = 25
-const H = 19
+const Balance = preload("res://systems/balance.gd")
+const Dungeon = preload("res://systems/dungeon.gd")
+const SaveStore = preload("res://systems/save_store.gd")
+const Turns = preload("res://systems/turns.gd")
+const W = Dungeon.W
+const H = Dungeon.H
+var run_id := ""
 const LEGACY_SAVE = "user://expedition.json"
 var save_path := "user://expedition-v1.dat"
 var last_save_error := OK
@@ -13,20 +18,17 @@ var hero = Vector2i(2,2)
 var exit_pos = Vector2i(2,2)
 var stairs = Vector2i(22,16)
 var floor_no = 1
-var hp = 30
+var hp = Balance.START_HP
 var level = 1
 var xp = 0
 var gold = 0
 var pending = 0
-var weapon = 5
+var weapon = Balance.START_WEAPON
 var scroll = 1
 var potions := 2
 var knives := 2
 var ground := {}
 var floors := {}
-const PERK_NAMES := ["Удар", "Живучесть", "Защита", "Точность", "Лекарь", "Доспех", "Трофеи", "Закалка", "Дозор"]
-const PERK_INFO := ["+1 урон", "+5 HP", "−1 входящий урон", "+1 дальний урон", "+6 от зелья", "−1 входящий урон", "+2 золота за победу", "+6 HP", "+1 дальность"]
-const CHASE_DIRS := [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT, Vector2i(1, 1), Vector2i(1, -1), Vector2i(-1, 1), Vector2i(-1, -1)]
 var doors := {}
 var equipment: Array = [false, false]
 var worn: Array = [false, false]
@@ -36,11 +38,6 @@ var perks := [0, 0, 0, 0, 0, 0, 0, 0, 0]
 var plots := {}
 var ore := 0
 var production := {}
-const BUILD_NAMES := ["Лесопилка", "Рудник", "Дом", "Кузница", "Мастерская"]
-const BUILD_WOOD := [0, 3, 4, 6, 5]
-const BUILD_STONE := [0, 0, 2, 4, 5]
-const ITEM_NAMES := ["Лечебное зелье", "Метательный нож", "Клинок рубежа", "Кольчуга"]
-const ITEM_DETAILS := ["Восстанавливает до 14 HP.", "При броске наносит 6 урона цели.", "Оружейная накладка · +2 урона.", "Броня · −1 входящего урона."]
 var base = true
 var wood := 0
 var stone := 0
@@ -50,9 +47,6 @@ var workshop := false
 var quarry_at := 0
 var town_job := {}
 var saved_dungeon := {}
-const CLASSES := ["Страж", "Следопыт", "Маг", "Дуэлянт", "Алхимик", "Хранитель"]
-const ATTACK_RANGE := [1, 5, 5, 1, 1, 1]
-const CLASS_BONUSES := ["+6 к максимальному здоровью", "Лук: 5 клеток, +1 к урону стрелой", "Посох: дальность 5 клеток", "+2 урона в ближнем бою", "+2 зелья в новой вылазке", "−1 входящего урона"]
 const OLD_PLOTS := [Vector2i(11, 6), Vector2i(3, 6), Vector2i(3, 11), Vector2i(11, 11), Vector2i(7, 11)]
 var hero_class := -1
 var timber_at := 0
@@ -60,7 +54,7 @@ var combat: Array[Dictionary] = []
 var message = "Добро пожаловать"
 func save_game() -> Error:
 	var state := {
-		"version": 1, "level": level, "xp": xp, "gold": gold, "weapon": weapon,
+		"version": SaveStore.VERSION, "run_id": run_id, "level": level, "xp": xp, "gold": gold, "weapon": weapon,
 		"base": base, "floor_no": floor_no, "pending": pending, "scroll": scroll,
 		"hp": hp, "hero": hero, "tiles": tiles, "seen": seen, "enemies": enemies,
 		"loot": loot, "rng_state": rng.state,
@@ -72,21 +66,10 @@ func save_game() -> Error:
 		"banked_gear": banked_gear, "doors": doors, "equipment": equipment, "worn": worn, "gear": gear,
 		"perks": perks, "floors": floors, "plots": plots, "ore": ore, "production": production,
 	}
-	last_save_error = write_snapshot(save_path, state)
+	last_save_error = SaveStore.write_snapshot(save_path, state)
 	if last_save_error == OK:
-		write_snapshot(save_path + ".bak", state)
+		SaveStore.write_snapshot(save_path + ".bak", state)
 	return last_save_error
-
-func write_snapshot(path: String, state: Dictionary) -> Error:
-	var temporary := path + ".tmp"
-	var file := FileAccess.open(temporary, FileAccess.WRITE)
-	if not file:
-		return FileAccess.get_open_error()
-	file.store_var(state)
-	file.flush()
-	var result := file.get_error()
-	file.close()
-	return DirAccess.rename_absolute(temporary, path) if result == OK else result
 
 func load_game() -> void:
 	var found := false
@@ -94,9 +77,8 @@ func load_game() -> void:
 		if not FileAccess.file_exists(path):
 			continue
 		found = true
-		var file := FileAccess.open(path, FileAccess.READ)
-		var state = file.get_var() if file else null
-		if state is Dictionary and state.get("version") == 1 and restore(state):
+		var state := SaveStore.read_snapshot(path)
+		if not state.is_empty() and restore(state):
 			if path != save_path:
 				message = "Восстановлено из резервной копии"
 			return
@@ -134,6 +116,7 @@ func restore(state: Dictionary) -> bool:
 		for key in ["id", "hp", "kind", "damage"]:
 			if typeof(enemy.get(key)) != TYPE_INT:
 				return false
+	run_id = str(state.get("run_id", ""))
 	doors = state.get("doors", {})
 	equipment = state.get("equipment", [false, false])
 	worn = state.get("worn", equipment.duplicate())
@@ -147,7 +130,7 @@ func restore(state: Dictionary) -> bool:
 	plots = state.get("plots", {})
 	ore = maxi(0, int(state.get("ore", 0)))
 	production = state.get("production", {})
-	hero_class = clampi(int(state.get("hero_class", -1)), -1, CLASSES.size() - 1)
+	hero_class = clampi(int(state.get("hero_class", -1)), -1, Balance.CLASSES.size() - 1)
 	timber_at = maxi(0, int(state.get("timber_at", 0)))
 	level = state.level
 	xp = state.xp
@@ -197,75 +180,36 @@ func restore(state: Dictionary) -> bool:
 	return true
 
 func choose_class(index: int) -> void:
-	if base and index >= 0 and index < CLASSES.size():
+	if base and index >= 0 and index < Balance.CLASSES.size():
 		hero_class = index
 		hp = max_hp()
 		save_game()
 
 func attack_power() -> int:
-	return int(weapon) + int((level - 1) / 3) + int(perks[0]) + (2 if (equipment if base else worn)[0] else 0)
+	return Balance.attack_power(weapon, level, perks[0], (equipment if base else worn)[0])
 
 func max_hp():
-	return 30 + (level-1)*5 + int(perks[1]) * 5 + (6 if hero_class == 0 else 0) + 6 * int(perks[7])
-func carve(p:Vector2i):
-	if p.x>0 and p.x<W-1 and p.y>0 and p.y<H-1: tiles[p]=true
+	return Balance.max_hp(level, perks[1], perks[7], hero_class)
 func generate(seed_value = null):
 	if seed_value != null:
 		rng.seed = seed_value
-	tiles = {}; seen = {}; enemies = {}; loot = {}; ground = {}; doors = {}
-	var last = exit_pos
-	for i in range(8):
-		var c = Vector2i(rng.randi_range(3,W-4),rng.randi_range(3,H-4))
-		if i==7: c=stairs
-		for x in range(c.x-2,c.x+3):
-			for y in range(c.y-2,c.y+3): carve(Vector2i(x,y))
-		while last.x != c.x:
-			last.x += signi(c.x-last.x); carve(last)
-		while last.y != c.y:
-			last.y += signi(c.y-last.y); carve(last)
-	carve(exit_pos)
-	hero=exit_pos
-	var cells = tiles.keys()
-	for i in range(cells.size() - 1, 0, -1):
-		var j := rng.randi_range(0, i)
-		var cell = cells[i]
-		cells[i] = cells[j]
-		cells[j] = cell
-	for p in cells:
-		if p.distance_to(hero)<5 or p==stairs: continue
-		if enemies.size() < 5 + floor_no * 2:
-			var id := int(enemies.size())
-			var kind := posmod(id, 3)
-			var boss: bool = floor_no == 3 and id == 0
-			enemies[p] = {
-				"id": id, "kind": 3 if boss else kind,
-				"hp": 25 + level * 2 if boss else 4 + kind + level + floor_no * 2,
-				"damage": 5 + (level >> 2) if boss else 1 + floor_no + (level >> 2),
-			}
-		elif loot.size() < 9:
-			loot[p] = {"kind": loot.size() % 3, "count": rng.randi_range(3, 9) * floor_no}
-		elif ground.size() < 3:
-			ground[p] = {[2, 3, 1][ground.size()]: 1}
-	for pos in tiles:
-		if pos.distance_to(exit_pos) < 4 or pos.distance_to(stairs) < 2 or enemies.has(pos) or loot.has(pos) or ground.has(pos):
-			continue
-		if door_axis(pos) == 0:
-			continue
-		if doors.keys().all(func(other): return Vector2i(other).distance_to(pos) >= 4):
-			doors[pos] = false
+	if run_id.is_empty():
+		run_id = new_run_id()
+	var floor_data := Dungeon.generate(rng, exit_pos, stairs, floor_no, level, run_id)
+	tiles = floor_data.tiles
+	enemies = floor_data.enemies
+	loot = floor_data.loot
+	ground = floor_data.ground
+	doors = floor_data.doors
+	hero = exit_pos
+	seen = {}
 	update_seen()
+
+func new_run_id() -> String:
+	return Crypto.new().generate_random_bytes(16).hex_encode()
+
 func door_axis(pos: Vector2i) -> int:
-	if not tiles.has(pos):
-		return 0
-	var left: bool = tiles.has(pos + Vector2i.LEFT)
-	var right: bool = tiles.has(pos + Vector2i.RIGHT)
-	var up: bool = tiles.has(pos + Vector2i.UP)
-	var down: bool = tiles.has(pos + Vector2i.DOWN)
-	if left and right and not up and not down:
-		return 1
-	if up and down and not left and not right:
-		return 2
-	return 0
+	return Dungeon.door_axis(tiles, pos)
 
 func validate_doors():
 	for pos in doors.keys():
@@ -306,6 +250,7 @@ func start_run(resume := false):
 	scroll = 1
 	hp = max_hp()
 	if resume and not saved_dungeon.is_empty():
+		run_id = saved_dungeon.get("run_id", run_id)
 		floor_no = saved_dungeon.floor_no
 		floors = saved_dungeon.get("floors", {})
 		tiles = saved_dungeon.tiles
@@ -321,6 +266,7 @@ func start_run(resume := false):
 		hero = saved_dungeon.get("return_pos", exit_pos)
 		update_seen()
 	else:
+		run_id = new_run_id()
 		generate()
 	saved_dungeon.clear()
 	message = "Вылазка началась"
@@ -336,7 +282,7 @@ func use_return_scroll() -> bool:
 func return_base(success: bool, completed := false):
 	if success and not completed:
 		saved_dungeon = {
-			"floor_no": floor_no, "tiles": tiles, "seen": seen,
+			"floor_no": floor_no, "run_id": run_id, "tiles": tiles, "seen": seen,
 			"enemies": enemies, "loot": loot, "ground": ground, "potions": potions, "knives": knives, "doors": doors, "scroll": scroll, "return_pos": hero, "floors": floors,
 		}
 	if success:
@@ -392,10 +338,10 @@ func step(d:Vector2i):
 			knives += ground[p].get(1, 0)
 			for i in range(2):
 				gear[i] += ground[p].get(i + 2, 0)
-			for i in range(ITEM_NAMES.size()):
+			for i in range(Balance.ITEM_NAMES.size()):
 				var quantity: int = ground[p].get(i, 0)
 				if quantity > 0:
-					obtained.append("%s ×%d" % [ITEM_NAMES[i], quantity])
+					obtained.append("%s ×%d" % [Balance.ITEM_NAMES[i], quantity])
 			ground.erase(p)
 		if not obtained.is_empty():
 			message = "Подобрано: " + ", ".join(obtained)
@@ -404,7 +350,7 @@ func can_shoot(target: Vector2i) -> bool:
 	if base or hero_class not in [1, 2] or not enemies.has(target) or not visible(target):
 		return false
 	var delta: Vector2i = target - hero
-	return maxi(absi(delta.x), absi(delta.y)) <= ATTACK_RANGE[hero_class] + int(perks[8])
+	return maxi(absi(delta.x), absi(delta.y)) <= Balance.ATTACK_RANGE[hero_class] + int(perks[8])
 
 func item_count(item: int) -> int:
 	return potions if item == 0 else knives if item == 1 else int(gear[item - 2]) if item in [2, 3] else 0
@@ -423,7 +369,7 @@ func item_action(item: int, action: String, target: Vector2i) -> bool:
 			return true
 		if item != 0 or hp >= max_hp():
 			return false
-		act(KEY_H)
+		drink_potion()
 		return true
 	if action != "drop" and action != "throw":
 		return false
@@ -448,7 +394,7 @@ func item_action(item: int, action: String, target: Vector2i) -> bool:
 		message = "Предмет оставлен на полу"
 		save_game()
 	elif item == 1 and enemies.has(target):
-		attack(target, false, 6)
+		attack(target, false, Balance.KNIFE_DAMAGE)
 	else:
 		combat.clear()
 		combat.append({"from": hero, "to": target, "damage": 0, "style": 1, "hero_hit": false})
@@ -460,7 +406,7 @@ func attack(target: Vector2i, ranged := false, thrown := 0) -> void:
 	if not enemies.has(target) or (thrown == 0 and (not can_shoot(target) if ranged else not legal(hero, target))):
 		return
 	combat.clear()
-	var damage: int = thrown if thrown else attack_power() - (1 if ranged else 0) + (1 if ranged and hero_class == 1 else 2 if not ranged and hero_class == 3 else 0) + (int(perks[3]) if ranged else 0)
+	var damage: int = thrown if thrown else Balance.attack_damage(attack_power(), ranged, hero_class, perks[3])
 	combat.append({"from": hero, "to": target, "damage": damage, "style": 1 if thrown else hero_class if ranged else 0, "hero_hit": false})
 	enemies[target].hp -= damage
 	if enemies[target].hp <= 0:
@@ -475,102 +421,48 @@ func attack(target: Vector2i, ranged := false, thrown := 0) -> void:
 		message = "Мини-босс побеждён" if kind == 3 else "Враг побеждён"
 	turn(false)
 
-func chase_step(start: Vector2i) -> Vector2i:
-	var frontier: Array[Vector2i] = [start]
-	var parent := {start: start}
-	var index := 0
-	var best := start
-	while index < frontier.size():
-		var at := frontier[index]
-		index += 1
-		if at.distance_squared_to(hero) < best.distance_squared_to(hero):
-			best = at
-		if at == hero:
-			break
-		for direction in CHASE_DIRS:
-			var next: Vector2i = at + direction
-			if parent.has(next) or not legal(at, next) or (next != hero and enemies.has(next)):
-				continue
-			parent[next] = at
-			frontier.append(next)
-	while parent[best] != start:
-		best = parent[best]
-	return best
-
 func turn(reset_combat := true):
 	if reset_combat:
 		combat.clear()
-	var order: Array = enemies.keys()
-	order.sort_custom(func(a, b): return enemies[a].id < enemies[b].id)
-	var ids := {}
-	for pos in order:
-		ids[pos] = enemies[pos].id
-	for p in order:
-		if not enemies.has(p) or enemies[p].id != ids[p]:
-			continue
-		var e=enemies[p]
-		var dist=hero.distance_to(p)
-		var detected := visible(p)
-		if detected:
-			e.alert = true
-		var caster: bool = e.kind == 1
-		var ranged: bool = caster and dist <= 5 and visible(p)
-		var retreat: Vector2i = p + (p - Vector2i(hero)).sign()
-		if ranged and dist <= 2 and legal(p, retreat) and not enemies.has(retreat) and doors.get(retreat, true):
-			enemies.erase(p)
-			enemies[retreat] = e
-		elif ranged or (not caster and dist <= 1.5 and legal(p, hero)):
-			var damage := maxi(1, e.damage - (1 if worn[1] else 0) - int(perks[2]) - (1 if hero_class == 5 else 0) - int(perks[5]))
-			combat.append({"from": p, "to": hero, "damage": damage, "style": 2 if caster else 0, "hero_hit": true})
-			hp -= damage
-		elif e.get("alert", false):
-			var q := chase_step(p)
-			if q != p and q != hero:
-				if doors.has(q) and not doors[q]:
-					doors[q] = true
-				else:
-					enemies.erase(p)
-					enemies[q] = e
-		if hp<=0: return_base(false); return
+	if not Turns.resolve(self):
+		return_base(false)
+		return
 	update_seen()
 	save_game()
-func act(k):
-	combat.clear()
+
+func upgrade_weapon() -> void:
+	if not base or not plots.values().has(3):
+		return
+	if gold < Balance.UPGRADE_COST.z or ore < Balance.UPGRADE_COST.y:
+		message = "Нужно %d золота и %d руда" % [Balance.UPGRADE_COST.z, Balance.UPGRADE_COST.y]
+		return
+	gold -= Balance.UPGRADE_COST.z
+	ore -= Balance.UPGRADE_COST.y
+	weapon += 1
+	message = "Оружие улучшено"
+	save_game()
+
+func drink_potion() -> void:
+	if base or potions <= 0 or hp >= max_hp():
+		return
+	potions -= 1
+	hp = mini(max_hp(), hp + Balance.POTION_HEAL + 6 * int(perks[4]))
+	message = "Зелье выпито"
+	turn()
+
+func use_stairs() -> void:
 	if base:
-		if k==KEY_ENTER: start_run()
-		if k==KEY_M and not saved_dungeon.is_empty(): start_run(true)
-		if k == KEY_U and plots.values().has(3):
-			if gold < 10 or ore < 1:
-				message = "Нужно 10 золота и 1 руда"
-			else:
-				gold -= 10
-				ore -= 1
-				weapon += 1
-				message = "Оружие улучшено"
-				save_game()
-	else:
-		var dirs={KEY_W:Vector2i(0,-1),KEY_S:Vector2i(0,1),KEY_A:Vector2i(-1,0),KEY_D:Vector2i(1,0),KEY_Q:Vector2i(-1,-1),KEY_E:Vector2i(1,-1),KEY_Z:Vector2i(-1,1),KEY_C:Vector2i(1,1),KEY_UP:Vector2i(0,-1),KEY_DOWN:Vector2i(0,1),KEY_LEFT:Vector2i(-1,0),KEY_RIGHT:Vector2i(1,0)}
-		if dirs.has(k): step(dirs[k])
-		elif k == KEY_R:
-			use_return_scroll()
-		elif k == KEY_SPACE:
-			turn()
-		elif k == KEY_H and potions > 0 and hp < max_hp():
-			potions -= 1
-			hp = mini(max_hp(), hp + 14 + 6 * int(perks[4]))
-			message = "Зелье выпито"
-			turn()
-		elif k == KEY_ENTER:
-			if hero == exit_pos:
-				if floor_no == 1:
-					return_base(true)
-				else:
-					enter_floor(floor_no - 1, true)
-			elif hero == stairs:
-				if floor_no < 3:
-					enter_floor(floor_no + 1, false)
-				else:
-					message = "Это последний ярус. Обратно — по лестнице вверх."
+		return
+	if hero == exit_pos:
+		if floor_no == 1:
+			return_base(true)
+		else:
+			enter_floor(floor_no - 1, true)
+	elif hero == stairs:
+		if floor_no < Balance.MAX_DEPTH:
+			enter_floor(floor_no + 1, false)
+		else:
+			message = "Это последний ярус. Обратно — по лестнице вверх."
 
 func enter_floor(number: int, ascending: bool):
 	floors[floor_no] = {"tiles": tiles, "seen": seen, "loot": loot, "ground": ground, "doors": doors, "enemies": enemies}
@@ -589,7 +481,7 @@ func enter_floor(number: int, ascending: bool):
 	var landing: Vector2i = stairs if ascending else exit_pos
 	hero = landing
 	if enemies.has(landing):
-		for direction in CHASE_DIRS:
+		for direction in Turns.CHASE_DIRS:
 			var nearby: Vector2i = landing + direction
 			if legal(landing, nearby) and not enemies.has(nearby) and doors.get(nearby, true):
 				hero = nearby
@@ -599,7 +491,7 @@ func enter_floor(number: int, ascending: bool):
 	save_game()
 
 func xp_goal() -> int:
-	return 8 * level + 1
+	return Balance.xp_goal(level)
 
 
 func order_town_job(kind: String, now := int(Time.get_unix_time_from_system())) -> void:
@@ -609,38 +501,28 @@ func order_town_job(kind: String, now := int(Time.get_unix_time_from_system())) 
 	if not town_job.is_empty():
 		message = "Житель уже занят"
 		return
-	var cost: Vector3i
-	var duration: int
-	match kind:
-		"workshop":
-			if workshop: return
-			cost = Vector3i(5, 5, 0)
-			duration = 30
-		"quarry":
-			if quarry_at > 0: return
-			cost = Vector3i(8, 0, 5)
-			duration = 45
-		"sword":
-			if not workshop: return
-			cost = Vector3i(2, 3, 5)
-			duration = 25
-		_: return
+	if not Balance.JOBS.has(kind):
+		return
+	if (kind == "workshop" and workshop) or (kind == "quarry" and quarry_at > 0) or (kind == "sword" and not workshop):
+		return
+	var job: Dictionary = Balance.JOBS[kind]
+	var cost: Vector3i = job.cost
 	if wood < cost.x or stone < cost.y or gold < cost.z:
 		message = "Нужно: %d дерева, %d камня, %d золота" % [cost.x, cost.y, cost.z]
 		return
 	wood -= cost.x
 	stone -= cost.y
 	gold -= cost.z
-	town_job = {"kind": kind, "end": now + duration}
+	town_job = {"kind": kind, "end": now + int(job.seconds)}
 	message = "Житель приступил к работе"
 	save_game()
 
 func settle_town(now := int(Time.get_unix_time_from_system())) -> bool:
 	var changed := false
-	if production.has(0) and timber_at > 0 and now >= timber_at + 55:
-		var quantity := floori((now - timber_at) / 55.0)
+	if production.has(0) and timber_at > 0 and now >= timber_at + Balance.TIMBER_INTERVAL:
+		var quantity := floori((now - timber_at) / float(Balance.TIMBER_INTERVAL))
 		wood += quantity
-		timber_at += quantity * 55
+		timber_at += quantity * Balance.TIMBER_INTERVAL
 		changed = true
 	if not town_job.is_empty() and now >= town_job.end:
 		match town_job.kind:
@@ -656,11 +538,11 @@ func settle_town(now := int(Time.get_unix_time_from_system())) -> bool:
 				message = "Кузнец изготовил меч"
 		town_job.clear()
 		changed = true
-	if production.has(1) and quarry_at > 0 and now >= quarry_at + 60:
-		var quantity := floori((now - quarry_at) / 60.0)
+	if production.has(1) and quarry_at > 0 and now >= quarry_at + Balance.QUARRY_INTERVAL:
+		var quantity := floori((now - quarry_at) / float(Balance.QUARRY_INTERVAL))
 		stone += quantity
 		ore += quantity
-		quarry_at += quantity * 60
+		quarry_at += quantity * Balance.QUARRY_INTERVAL
 		changed = true
 	if changed:
 		save_game()
@@ -695,13 +577,13 @@ func can_build_at(plot: Vector2i) -> bool:
 	return true
 
 func build_plot(plot: Vector2i, kind: int) -> bool:
-	if not base or not can_build_at(plot) or kind < 0 or kind >= BUILD_NAMES.size() or plots.has(plot) or plots.values().has(kind):
+	if not base or not can_build_at(plot) or kind < 0 or kind >= Balance.BUILD_NAMES.size() or plots.has(plot) or plots.values().has(kind):
 		return false
-	if wood < BUILD_WOOD[kind] or stone < BUILD_STONE[kind]:
-		message = "Нужно %d дерева и %d камня" % [BUILD_WOOD[kind], BUILD_STONE[kind]]
+	if wood < Balance.BUILD_WOOD[kind] or stone < Balance.BUILD_STONE[kind]:
+		message = "Нужно %d дерева и %d камня" % [Balance.BUILD_WOOD[kind], Balance.BUILD_STONE[kind]]
 		return false
-	wood -= BUILD_WOOD[kind]
-	stone -= BUILD_STONE[kind]
+	wood -= Balance.BUILD_WOOD[kind]
+	stone -= Balance.BUILD_STONE[kind]
 	plots[plot] = kind
 	var now := int(Time.get_unix_time_from_system())
 	if kind == 0:
@@ -712,6 +594,6 @@ func build_plot(plot: Vector2i, kind: int) -> bool:
 		quarry_at = now
 	elif kind == 4:
 		workshop = true
-	message = "Построено: " + BUILD_NAMES[kind]
+	message = "Построено: " + Balance.BUILD_NAMES[kind]
 	save_game()
 	return true

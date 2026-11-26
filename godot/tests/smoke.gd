@@ -1,5 +1,8 @@
 extends SceneTree
 
+const Controls = preload("res://systems/controls.gd")
+const SaveStore = preload("res://systems/save_store.gd")
+const Balance = preload("res://systems/balance.gd")
 const Model = preload("res://expedition_model.gd")
 var failures := 0
 
@@ -9,6 +12,7 @@ func verify(condition: bool, description: String):
 		push_error(description)
 
 func _initialize():
+	check_save_upgrade()
 	var model := Model.new()
 	model.save_path = "user://smoke.dat"
 	DirAccess.remove_absolute(model.save_path)
@@ -44,18 +48,18 @@ func _initialize():
 	for keycode in directions:
 		movement_model.hero = center
 		var expected: Vector2i = center + directions[keycode]
-		movement_model.act(keycode)
+		Controls.dispatch(movement_model, keycode)
 		verify(movement_model.hero == expected, "Directional keyboard action failed")
 	DirAccess.remove_absolute(movement_model.save_path)
 	DirAccess.remove_absolute(movement_model.save_path + ".bak")
 	for i in range(3):
-		model.act(KEY_ENTER)
+		Controls.dispatch(model, KEY_ENTER)
 		verify(not model.base, "Expedition did not open")
 		var drop_pos: Vector2i = model.hero + Vector2i.RIGHT
 		model.tiles[drop_pos] = true
 		model.doors.erase(drop_pos)
 		model.loot[drop_pos] = {"kind": 0, "count": 6}
-		model.act(KEY_D)
+		Controls.dispatch(model, KEY_D)
 		verify(model.hero == drop_pos and model.pending == 6 and not model.loot.has(drop_pos), "Loot was not collected by stepping onto it")
 		model.hp = 17
 		verify(model.save_game() == OK, "Expedition save failed")
@@ -63,19 +67,19 @@ func _initialize():
 		restored.save_path = model.save_path
 		restored.load_game()
 		verify(not restored.base and restored.pending == 6 and restored.hp == 17 and restored.tiles == model.tiles, "Expedition lost on reload")
-		restored.act(KEY_A)
+		Controls.dispatch(restored, KEY_A)
 		verify(restored.hero == restored.exit_pos, "Could not walk back to exit")
-		restored.act(KEY_ENTER)
+		Controls.dispatch(restored, KEY_ENTER)
 		verify(restored.base and restored.gold == (i + 1) * 6, "Evacuation lost or duplicated gold")
-		restored.act(KEY_R)
+		Controls.dispatch(restored, KEY_R)
 		verify(restored.gold == (i + 1) * 6, "Repeated evacuation duplicated gold")
 		var reloaded := Model.new()
 		reloaded.save_path = model.save_path
 		reloaded.load_game()
-		reloaded.act(KEY_M)
+		Controls.dispatch(reloaded, KEY_M)
 		verify(not reloaded.base and reloaded.pending == 0 and reloaded.loot == restored.loot, "Returning to dungeon regenerated loot")
 		model = restored
-	model.act(KEY_ENTER)
+	Controls.dispatch(model, KEY_ENTER)
 	model.hp = 1
 	model.pending = 10
 	model.hero = Vector2i(2, 2)
@@ -84,17 +88,17 @@ func _initialize():
 	model.enemies = {enemy_pos: {"id": 1, "hp": 3, "damage": 2, "kind": 0}}
 	model.turn()
 	verify(model.base and model.gold == 18 and model.pending == 0, "Death lost banked gold or retained pending loot")
-	model.act(KEY_ENTER)
+	Controls.dispatch(model, KEY_ENTER)
 	model.pending = 4
 	model.gear = [1, 0]
 	model.enemies[enemy_pos] = {"id": 1, "hp": 3, "damage": 99, "kind": 0}
 	model.tiles[enemy_pos] = true
 	model.hp = 1
 	verify(model.use_return_scroll() and model.base and model.gold == 22 and model.combat.is_empty(), "Scroll triggered an enemy turn or lost loot")
-	model.act(KEY_M)
+	Controls.dispatch(model, KEY_M)
 	verify(model.scroll == 0 and model.gear[0] == 1 and not model.use_return_scroll(), "Resume duplicated the scroll or lost gear")
 	model.return_base(true)
-	model.act(KEY_ENTER)
+	Controls.dispatch(model, KEY_ENTER)
 	verify(model.gear[0] == 1, "New expedition lost banked unequipped gear")
 	var early := Vector2i(4, 2)
 	var late := Vector2i(3, 2)
@@ -167,6 +171,54 @@ func _initialize():
 		print("PASS Godot model: 100 seeds, diagonals, three cycles, resume, death, stable enemy turns, offline town, failed write, corrupt save")
 	call_deferred("check_scene")
 
+func check_save_upgrade() -> void:
+	var game := Model.new()
+	game.save_path = "user://migration-smoke.dat"
+	game.rng.seed = 73021
+	game.start_run()
+	var first_ids := enemy_ids(game.enemies)
+	verify(first_ids.size() == game.enemies.size() and not first_ids.has(""), "Generated enemy IDs are missing or duplicated")
+	game.enter_floor(2, false)
+	var second_ids := enemy_ids(game.enemies)
+	verify(second_ids.size() == game.enemies.size() and not second_ids.any(func(uid): return first_ids.has(uid)), "Enemy IDs collide across floors")
+	var snapshot := SaveStore.read_snapshot(game.save_path)
+	snapshot.version = 1
+	snapshot.erase("run_id")
+	for group in [snapshot.enemies, snapshot.floors[1].enemies]:
+		for enemy in group.values():
+			enemy.erase("uid")
+	verify(SaveStore.write_snapshot(game.save_path, snapshot) == OK, "Could not simulate historical save")
+	var loaded := Model.new()
+	loaded.save_path = game.save_path
+	loaded.load_game()
+	verify(not loaded.base and loaded.floor_no == 2 and loaded.floors.has(1), "Historical expedition was lost")
+	var migrated_ids := enemy_ids(loaded.enemies)
+	verify(migrated_ids.size() == second_ids.size() and not migrated_ids.has(""), "Migration did not backfill enemy IDs")
+	verify(not enemy_ids(loaded.floors[1].enemies).has(""), "Migration omitted a stored floor")
+	loaded.save_game()
+	var reloaded := Model.new()
+	reloaded.save_path = game.save_path
+	reloaded.load_game()
+	verify(enemy_ids(reloaded.enemies) == migrated_ids, "Reload changed enemy IDs")
+	verify(SaveStore.read_snapshot(game.save_path).version == SaveStore.VERSION, "Current format was not written")
+	reloaded.use_return_scroll()
+	reloaded.start_run(true)
+	verify(enemy_ids(reloaded.enemies) == migrated_ids, "Resuming a dungeon changed enemy IDs")
+	reloaded.return_base(true)
+	reloaded.start_run()
+	verify(not enemy_ids(reloaded.enemies).any(func(uid): return migrated_ids.has(uid)), "Enemy IDs collide across runs")
+	DirAccess.remove_absolute(game.save_path)
+	DirAccess.remove_absolute(game.save_path + ".bak")
+
+func enemy_ids(enemies: Dictionary) -> Array:
+	var ids: Array = []
+	for enemy in enemies.values():
+		var uid: String = enemy.get("uid", "")
+		if not ids.has(uid):
+			ids.append(uid)
+	ids.sort()
+	return ids
+
 func check_scene():
 	var scene = load("res://main.tscn").instantiate()
 	scene.game.save_path = "user://scene-smoke.dat"
@@ -175,7 +227,7 @@ func check_scene():
 	root.add_child(scene)
 	verify(scene.main_menu and not scene.choosing, "Main menu did not open")
 	scene.command(KEY_ENTER)
-	verify(scene.choosing and scene.game.CLASSES.size() == 6, "Six-class preview did not open")
+	verify(scene.choosing and Balance.CLASSES.size() == 6, "Six-class preview did not open")
 	var tap := InputEventMouseButton.new()
 	tap.pressed = false
 	tap.button_index = MOUSE_BUTTON_LEFT

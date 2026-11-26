@@ -1,0 +1,74 @@
+extends RefCounted
+
+const Balance = preload("res://systems/balance.gd")
+const W := 25
+const H := 19
+
+static func enemy_uid(run_id: String, floor_no: int, ordinal: int) -> String:
+	return "%s/%d/%d" % [run_id, floor_no, ordinal]
+
+static func carve(tiles: Dictionary, pos: Vector2i) -> void:
+	if pos.x > 0 and pos.x < W - 1 and pos.y > 0 and pos.y < H - 1:
+		tiles[pos] = true
+
+static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vector2i, floor_no: int, level: int, run_id: String) -> Dictionary:
+	var tiles := {}
+	var enemies := {}
+	var loot := {}
+	var ground := {}
+	var doors := {}
+	var last = exit_pos
+	for i in range(8):
+		var c = Vector2i(rng.randi_range(3,W-4),rng.randi_range(3,H-4))
+		if i==7: c=stairs
+		for x in range(c.x-2,c.x+3):
+			for y in range(c.y-2,c.y+3): carve(tiles, Vector2i(x,y))
+		while last.x != c.x:
+			last.x += signi(c.x-last.x); carve(tiles, last)
+		while last.y != c.y:
+			last.y += signi(c.y-last.y); carve(tiles, last)
+	carve(tiles, exit_pos)
+	var cells = tiles.keys()
+	for i in range(cells.size() - 1, 0, -1):
+		var j := rng.randi_range(0, i)
+		var cell = cells[i]
+		cells[i] = cells[j]
+		cells[j] = cell
+	for p in cells:
+		if p.distance_to(exit_pos)<5 or p==stairs: continue
+		if enemies.size() < 5 + floor_no * 2:
+			var id := int(enemies.size())
+			var kind := posmod(id, 3)
+			var boss: bool = floor_no == Balance.MAX_DEPTH and id == 0
+			if boss:
+				kind = 3
+			var stats := Balance.enemy_stats(kind, level, floor_no)
+			enemies[p] = {
+				"id": id, "uid": enemy_uid(run_id, floor_no, id), "kind": kind,
+				"hp": stats.x, "damage": stats.y,
+			}
+		elif loot.size() < 9:
+			loot[p] = {"kind": loot.size() % 3, "count": rng.randi_range(3, 9) * floor_no}
+		elif ground.size() < 3:
+			ground[p] = {[Balance.Item.BLADE, Balance.Item.MAIL, Balance.Item.KNIFE][ground.size()]: 1}
+	for pos in tiles:
+		if pos.distance_to(exit_pos) < 4 or pos.distance_to(stairs) < 2 or enemies.has(pos) or loot.has(pos) or ground.has(pos):
+			continue
+		if door_axis(tiles, pos) == 0:
+			continue
+		if doors.keys().all(func(other): return Vector2i(other).distance_to(pos) >= 4):
+			doors[pos] = false
+	return {"tiles": tiles, "enemies": enemies, "loot": loot, "ground": ground, "doors": doors}
+
+static func door_axis(tiles: Dictionary, pos: Vector2i) -> int:
+	if not tiles.has(pos):
+		return 0
+	var left: bool = tiles.has(pos + Vector2i.LEFT)
+	var right: bool = tiles.has(pos + Vector2i.RIGHT)
+	var up: bool = tiles.has(pos + Vector2i.UP)
+	var down: bool = tiles.has(pos + Vector2i.DOWN)
+	if left and right and not up and not down:
+		return 1
+	if up and down and not left and not right:
+		return 2
+	return 0
