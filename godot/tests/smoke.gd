@@ -20,6 +20,7 @@ func _initialize():
 	check_world_expansion()
 	check_pre_release_save()
 	check_equipment_storage()
+	check_item_instances_and_staff()
 	var model := Model.new()
 	model.save_path = "user://smoke.dat"
 	DirAccess.remove_absolute(model.save_path)
@@ -188,6 +189,51 @@ func _initialize():
 	if failures == 0:
 		print("PASS Godot model: 100 seeds × 3 floors, loot, traps, fog memory, diagonals, three cycles, resume, death, stable enemy turns, offline town, failed write, corrupt save")
 	call_deferred("check_scene")
+
+func check_item_instances_and_staff() -> void:
+	var game := Model.new()
+	game.save_path = "user://instance-workshop-smoke.dat"
+	game.plots = {Vector2i(3, 4): 3, Vector2i(10, 4): 5, Vector2i(3, 8): 2}
+	game.workshop = true
+	game.studied = true
+	game.gold = 80
+	game.wood = 30
+	game.stone = 10
+	game.ore = 15
+	verify(game.hire_worker(2, 100) and not game.hire_worker(2, 100), "Hiring was not guarded")
+	verify(game.queue_artisan("plank", 100) and game.artisan_tasks[0].end == 115 and game.queue_artisan("plank", 100), "Staff did not speed up crafting")
+	verify(not game.queue_artisan("cloak", 100), "Recipe consumed missing materials")
+	var loaded := Model.new()
+	loaded.save_path = game.save_path
+	loaded.load_game()
+	verify(loaded.settle_town(130) and loaded.planks == 2 and loaded.queue_artisan("cloak", 130), "Refined materials or offline queue failed")
+	verify(loaded.settle_town(157) and loaded.claim_craft() and not loaded.claim_craft(), "Craft output was lost or duplicated")
+	loaded.change_item_count(9, 1)
+	var uid: String = loaded.pack_trait(9, 1).uid
+	verify(loaded.improve_pack_item(9, 1, 0) and loaded.pack_trait(9, 1).level == 2, "Instance upgrade did not target selected copy")
+	loaded.selected_copy = 1
+	verify(loaded.move_storage(9, false) and loaded.pack_trait(9, 0).is_empty(), "Storage mixed ordinary and improved copies")
+	verify(loaded.move_storage(9, true) and loaded.pack_trait(9, 1).uid == uid, "Storage lost instance identity")
+	loaded.start_run()
+	loaded.enemies.clear()
+	loaded.selected_copy = 1
+	verify(loaded.equip_accessory(9) and loaded.worn_traits()[7].uid == uid, "Equipping lost the selected instance")
+	verify(loaded.remove_accessory(4), "Could not remove a modified item")
+	loaded.selected_copy = 1
+	var cell: Vector2i = loaded.hero
+	verify(loaded.item_action(9, "drop", cell), "Could not drop a modified item")
+	game.load_game()
+	verify(game.ground_traits[cell][9][0].uid == uid, "Reload lost the dropped instance")
+	var adjacent: Vector2i = cell + Vector2i.RIGHT
+	game.tiles[adjacent] = true
+	game.doors.erase(adjacent)
+	game.step(Vector2i.RIGHT)
+	game.step(Vector2i.LEFT)
+	verify(game.pack_trait(9, 1).uid == uid and game.use_return_scroll(), "Pickup did not recover the same instance")
+	game.load_game()
+	verify(game.pack_trait(9, 1).level == 2 and game.staff.has(2), "Final save lost crafting progress")
+	DirAccess.remove_absolute(game.save_path)
+	DirAccess.remove_absolute(game.save_path + ".bak")
 
 func check_equipment_storage() -> void:
 	var game := Model.new()

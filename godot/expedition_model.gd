@@ -41,6 +41,18 @@ var banked_gear := [0, 0]
 var greatswords := 0
 var banked_greatswords := 0
 const Equipment = preload("res://systems/equipment.gd")
+const Traits = preload("res://systems/item_traits.gd")
+var pack_traits := {}
+var banked_traits := {}
+var equipped_traits := {}
+var banked_equipped_traits := {}
+var stored_traits := {}
+var ground_traits := {}
+var selected_copy := -1
+var craft_outputs := []
+var staff := {}
+var planks := 0
+var ingots := 0
 var accessories := {}
 var banked_accessories := {}
 var accessory_slots := {}
@@ -134,11 +146,14 @@ func save_game() -> Error:
 		"knives": knives, "ground": ground,
 		"construction_queue": construction_queue, "production_queue": production_queue,
 		"crafted_blades": crafted_blades, "resident_assignment": resident_assignment, "town_clock": town_clock,
-		"chests": chests, "traps": traps, "special_room": special_room, "room_kind": room_kind,
+		"chests": chests, "traps": traps, "special_room": special_room, "room_kind": room_kind, "ground_traits": ground_traits,
 		"banked_gear": banked_gear, "greatswords": greatswords, "banked_greatswords": banked_greatswords,
 		"accessories": accessories, "banked_accessories": banked_accessories,
 		"accessory_slots": accessory_slots, "banked_accessory_slots": banked_accessory_slots,
 		"storage": storage, "protected_types": protected_types,
+		"pack_traits": pack_traits, "banked_traits": banked_traits, "stored_traits": stored_traits,
+		"equipped_traits": equipped_traits, "banked_equipped_traits": banked_equipped_traits,
+		"craft_outputs": craft_outputs, "staff": staff, "planks": planks, "ingots": ingots,
 		"ranged_style": ranged_style, "hands": hands, "banked_hands": banked_hands, "active_hand": active_hand,
 		"banked_supplies": banked_supplies, "carried_supplies": carried_supplies, "doors": doors, "equipment": equipment, "worn": worn, "gear": gear,
 		"perks": perks, "floors": floors, "plots": plots, "ore": ore, "production": production,
@@ -231,7 +246,7 @@ func restore(state: Dictionary) -> bool:
 						return false
 				elif not entry is int:
 					return false
-	for key in ["plots", "production", "relic", "accessories", "banked_accessories", "accessory_slots", "banked_accessory_slots", "storage", "protected_types"]:
+	for key in ["plots", "production", "relic", "pack_traits", "banked_traits", "stored_traits", "equipped_traits", "banked_equipped_traits", "ground_traits", "staff", "accessories", "banked_accessories", "accessory_slots", "banked_accessory_slots", "storage", "protected_types"]:
 		if state.has(key) and not state[key] is Dictionary:
 			return false
 	for name in ["artisan_tasks", "construction_queue", "production_queue"]:
@@ -262,6 +277,15 @@ func restore(state: Dictionary) -> bool:
 	gear = state.get("gear", [0, 0])
 	banked_gear = state.get("banked_gear", [0, 0])
 	greatswords = int(state.get("greatswords", 0))
+	pack_traits = state.get("pack_traits", {})
+	banked_traits = state.get("banked_traits", {})
+	stored_traits = state.get("stored_traits", {})
+	equipped_traits = state.get("equipped_traits", {})
+	banked_equipped_traits = state.get("banked_equipped_traits", {})
+	craft_outputs = state.get("craft_outputs", [])
+	staff = state.get("staff", {})
+	planks = int(state.get("planks", 0))
+	ingots = int(state.get("ingots", 0))
 	accessories = state.get("accessories", {})
 	banked_accessories = state.get("banked_accessories", {})
 	accessory_slots = state.get("accessory_slots", {})
@@ -413,7 +437,7 @@ func raise_attribute(index: int) -> bool:
 	return true
 
 func max_mana() -> int:
-	return 8 + 2 * int(attributes[4]) + 2 * int(extra_loadout().has(5)) + int(extra_loadout().has(9)) + (2 if companion_active and companion == 3 else 0)
+	return 8 + trait_bonus(2) + 2 * int(attributes[4]) + 2 * int(extra_loadout().has(5)) + int(extra_loadout().has(9)) + (2 if companion_active and companion == 3 else 0)
 
 func ability(action: int, target: Vector2i) -> bool:
 	if base:
@@ -448,7 +472,7 @@ func ability(action: int, target: Vector2i) -> bool:
 func attack_power() -> int:
 	var equipped: Array = banked_hands if base else hands
 	var selected: int = equipped[active_hand]
-	return Balance.attack_power(weapon, level, perks[0], false) + int(Balance.ITEM_POWER.get(selected, 0)) + relic_damage() + int(extra_loadout().has(1)) + int(extra_loadout().has(6)) + int(extra_loadout().has(7)) + int(companion_active and companion == 2)
+	return Balance.attack_power(weapon, level, perks[0], false) + int(Balance.ITEM_POWER.get(selected, 0)) + relic_damage() + trait_bonus(0) + int(extra_loadout().has(1)) + int(extra_loadout().has(6)) + int(extra_loadout().has(7)) + int(companion_active and companion == 2)
 
 func relic_damage() -> int:
 	if relic.is_empty() or not relic.equipped:
@@ -491,6 +515,7 @@ func generate(seed_value = null):
 	update_seen()
 
 func read_floor_features(record: Dictionary) -> void:
+	ground_traits = record.get("ground_traits", {})
 	chests = record.get("chests", {}) if record.get("chests") is Dictionary else {}
 	traps = record.get("traps", {}) if record.get("traps") is Dictionary else {}
 	special_room = record.get("special_room", Rect2i()) if record.get("special_room") is Rect2i else Rect2i()
@@ -499,7 +524,7 @@ func read_floor_features(record: Dictionary) -> void:
 func floor_snapshot() -> Dictionary:
 	return {
 		"tiles": tiles, "seen": seen, "loot": loot, "ground": ground, "doors": doors, "enemies": enemies,
-		"chests": chests, "traps": traps, "special_room": special_room, "room_kind": room_kind,
+		"chests": chests, "traps": traps, "special_room": special_room, "room_kind": room_kind, "ground_traits": ground_traits,
 	}
 
 func new_run_id() -> String:
@@ -556,6 +581,9 @@ func start_run(resume := false):
 	knives = 2
 	gear = banked_gear.duplicate()
 	greatswords = banked_greatswords
+	pack_traits = banked_traits.duplicate(true)
+	equipped_traits = banked_equipped_traits.duplicate(true)
+	selected_copy = -1
 	accessories = banked_accessories.duplicate()
 	accessory_slots = banked_accessory_slots.duplicate()
 	hands = banked_hands.duplicate()
@@ -616,6 +644,8 @@ func return_base(success: bool, completed := false):
 		relic_blueprint = relic_blueprint or pending_blueprint
 		banked_gear = gear.duplicate()
 		banked_greatswords = greatswords
+		banked_traits = pack_traits.duplicate(true)
+		banked_equipped_traits = equipped_traits.duplicate(true)
 		banked_accessories = accessories.duplicate()
 		banked_accessory_slots = accessory_slots.duplicate()
 		banked_hands = hands.duplicate()
@@ -704,7 +734,7 @@ func step(d:Vector2i):
 			for item in ground[p].keys():
 				var picked := 0
 				while ground[p][item] > 0 and can_take_item(item):
-					change_item_count(item, 1)
+					give_pack_item(item, take_trait(ground_traits.get(p, {}), item, ground[p][item], 0))
 					ground[p][item] -= 1
 					picked += 1
 				if ground[p][item] == 0:
@@ -713,6 +743,7 @@ func step(d:Vector2i):
 					obtained.append("%s ×%d" % [Balance.ITEM_NAMES[item], picked])
 			if ground[p].is_empty():
 				ground.erase(p)
+				ground_traits.erase(p)
 			else:
 				message = "Рюкзак заполнен · часть добычи на полу"
 		if chests.has(p) and not chests[p].opened:
@@ -721,7 +752,7 @@ func step(d:Vector2i):
 			if can_take_item(item):
 				chest.opened = true
 				pending += int(chest.gold)
-				change_item_count(item, 1)
+				give_pack_item(item, Traits.create(rng) if item >= 2 else {})
 				obtained.append("Золото ×%d" % chest.gold)
 				obtained.append("%s ×1" % Balance.ITEM_NAMES[item])
 			else:
@@ -791,6 +822,77 @@ func change_item_count(item: int, amount: int) -> void:
 func extra_loadout() -> Dictionary:
 	return banked_accessory_slots if base else accessory_slots
 
+func item_traits() -> Dictionary:
+	return banked_traits if base else pack_traits
+
+func worn_traits() -> Dictionary:
+	return banked_equipped_traits if base else equipped_traits
+
+func append_trait(pool: Dictionary, item: int, instance: Dictionary) -> void:
+	if instance.is_empty():
+		return
+	if not pool.has(item):
+		pool[item] = []
+	pool[item].append(instance)
+
+func take_trait(pool: Dictionary, item: int, count: int, index: int) -> Dictionary:
+	var entries: Array = pool.get(item, [])
+	var offset := index - (count - entries.size())
+	if offset < 0 or offset >= entries.size():
+		return {}
+	return entries.pop_at(offset)
+
+func pack_trait(item: int, index: int) -> Dictionary:
+	var entries: Array = item_traits().get(item, [])
+	var offset := index - (item_count(item) - entries.size())
+	return entries[offset] if offset >= 0 and offset < entries.size() else {}
+
+func take_pack_item(item: int) -> Dictionary:
+	var count := item_count(item)
+	var index := selected_copy if selected_copy >= 0 and selected_copy < count else 0
+	var instance := take_trait(item_traits(), item, count, index)
+	selected_copy = -1
+	change_item_count(item, -1)
+	return instance
+
+func give_pack_item(item: int, instance: Dictionary) -> void:
+	change_item_count(item, 1)
+	append_trait(item_traits(), item, instance)
+
+func set_worn_trait(slot: int, instance: Dictionary) -> void:
+	worn_traits().erase(slot)
+	if not instance.is_empty():
+		worn_traits()[slot] = instance
+
+func trait_bonus(kind: int) -> int:
+	var result := 0
+	for slot in worn_traits():
+		if slot in [0, 1] and slot != active_hand:
+			continue
+		var instance: Dictionary = worn_traits()[slot]
+		if instance.affix == kind:
+			result += int(instance.rank)
+		if kind == (0 if slot < 2 else 1):
+			result += int(instance.level) - 1 + int(instance.temper) + int(instance.enchanted)
+		if not instance.gem.is_empty() and instance.gem[0] == kind:
+			result += 1 + int(instance.gem[1])
+	return result
+
+func improve_pack_item(item: int, index: int, action: int) -> bool:
+	if not base or not plots.values().has(3) or item < 2 or index < 0 or index >= item_count(item):
+		return false
+	var instance := pack_trait(item, index)
+	if not instance.is_empty():
+		return Traits.apply(self, instance, action)
+	if action != 0:
+		return false
+	var fresh := Traits.create(rng)
+	append_trait(item_traits(), item, fresh)
+	if Traits.apply(self, fresh, action):
+		return true
+	item_traits()[item].pop_back()
+	return false
+
 func equip_accessory(item: int) -> bool:
 	var choices := Equipment.slots_for(item)
 	if choices.is_empty() or item_count(item) <= 0:
@@ -802,9 +904,10 @@ func equip_accessory(item: int) -> bool:
 			slot = candidate
 			break
 	var previous: int = loadout.get(slot, -1)
-	change_item_count(item, -1)
+	var instance := take_pack_item(item)
 	if previous >= 0:
-		change_item_count(previous, 1)
+		give_pack_item(previous, worn_traits().get(slot + 3, {}))
+	set_worn_trait(slot + 3, instance)
 	loadout[slot] = item
 	finish_equipment_change("Надето: " + Balance.ITEM_NAMES[item])
 	return true
@@ -821,7 +924,8 @@ func remove_accessory(slot: int) -> bool:
 		return false
 	var item: int = loadout[slot]
 	loadout.erase(slot)
-	change_item_count(item, 1)
+	give_pack_item(item, worn_traits().get(slot + 3, {}))
+	worn_traits().erase(slot + 3)
 	finish_equipment_change("Снято: " + Balance.ITEM_NAMES[item])
 	return true
 
@@ -841,12 +945,12 @@ func move_storage(item: int, withdraw: bool) -> bool:
 	if withdraw:
 		if count <= 0 or not can_take_item(item):
 			return false
-		change_item_count(item, 1)
+		give_pack_item(item, take_trait(stored_traits, item, count, count - 1))
 		storage[item] = count - 1
 	else:
 		if item_count(item) <= 0:
 			return false
-		change_item_count(item, -1)
+		append_trait(stored_traits, item, take_pack_item(item))
 		storage[item] = count + 1
 	save_game()
 	return true
@@ -861,7 +965,7 @@ func protected_item(item: int) -> bool:
 
 func accessory_defense() -> int:
 	var slots := extra_loadout()
-	return int(slots.has(0)) + int(slots.has(2))
+	return int(slots.has(0)) + int(slots.has(2)) + trait_bonus(1)
 
 func equip_item(item: int, hand: int) -> bool:
 	if item < Balance.Item.BLADE or item > Balance.Item.GREATSWORD or item_count(item) <= 0 or hand not in [0, 1]:
@@ -873,17 +977,19 @@ func equip_item(item: int, hand: int) -> bool:
 		if armor[1]:
 			return false
 	elif item == Balance.Item.GREATSWORD or loadout[0] == Balance.Item.GREATSWORD:
-		for old in loadout:
-			if old >= 0:
-				displaced.append(old)
+		for slot in range(2):
+			if loadout[slot] >= 0:
+				displaced.append(slot)
 	elif loadout[hand] >= 0:
-		displaced.append(loadout[hand])
+		displaced.append(hand)
 	if pack_slots().size() - 1 + displaced.size() > Balance.PACK_CAPACITY:
 		message = "Освободите место для снятого оружия"
 		return false
-	change_item_count(item, -1)
-	for old in displaced:
-		change_item_count(old, 1)
+	var instance := take_pack_item(item)
+	for slot in displaced:
+		give_pack_item(loadout[slot], worn_traits().get(slot, {}))
+		worn_traits().erase(slot)
+	set_worn_trait(2 if item == Balance.Item.MAIL else 0 if item == Balance.Item.GREATSWORD else hand, instance)
 	if item == Balance.Item.MAIL:
 		armor[1] = true
 	elif item == Balance.Item.GREATSWORD:
@@ -910,7 +1016,8 @@ func unequip(slot: int) -> bool:
 	var item: int = loadout[slot] if slot < 2 else (Balance.Item.MAIL if armor[1] else -1)
 	if item < 0 or not can_take_item(item):
 		return false
-	change_item_count(item, 1)
+	give_pack_item(item, worn_traits().get(slot, {}))
+	worn_traits().erase(slot)
 	if slot == 2:
 		armor[1] = false
 	else:
@@ -952,7 +1059,11 @@ func item_action(item: int, action: String, target: Vector2i) -> bool:
 		if maxi(offset.x, offset.y) > 5 or not tiles.has(target) or not visible(target):
 			message = "Выберите видимую клетку в пределах 5 шагов"
 			return false
-	change_item_count(item, -1)
+	var instance := take_pack_item(item)
+	if not instance.is_empty():
+		if not ground_traits.has(target):
+			ground_traits[target] = {}
+		append_trait(ground_traits[target], item, instance)
 	var stack: Dictionary = ground.get(target, {})
 	stack[item] = stack.get(item, 0) + 1
 	ground[target] = stack
@@ -1137,12 +1248,16 @@ func settle_town(now := int(Time.get_unix_time_from_system())) -> bool:
 			"potion": finished_potions += 2
 			"seal": relic = Forge.create(rng)
 			"scroll": enchant_scrolls += 1
+			"plank": planks += 1
+			"ingot": ingots += 1
+			"cloak": craft_outputs.append(9)
+			"helmet": craft_outputs.append(5)
 		message = "Работа ремесленника завершена"
 		changed = true
-	if production.has(0) and (resident_assignment == 0 or (resident_assignment == -1 and not production.has(1))) and timber_at > 0 and now >= timber_at + Balance.TIMBER_INTERVAL:
-		var quantity := floori((now - timber_at) / float(Balance.TIMBER_INTERVAL))
+	if production.has(0) and (staff.has(0) or resident_assignment == 0 or (resident_assignment == -1 and not production.has(1))) and timber_at > 0 and now >= timber_at + Balance.TIMBER_INTERVAL:
+		var quantity := mini(180, floori((now - timber_at) / float(Balance.TIMBER_INTERVAL)))
 		wood += quantity
-		timber_at += quantity * Balance.TIMBER_INTERVAL
+		timber_at = now - (now - timber_at) % Balance.TIMBER_INTERVAL
 		changed = true
 	if not town_job.is_empty() and now >= town_job.end:
 		match town_job.kind:
@@ -1158,11 +1273,11 @@ func settle_town(now := int(Time.get_unix_time_from_system())) -> bool:
 				message = "Кузнец изготовил меч"
 		town_job.clear()
 		changed = true
-	if production.has(1) and resident_assignment in [-1, 1] and quarry_at > 0 and now >= quarry_at + Balance.QUARRY_INTERVAL:
-		var quantity := floori((now - quarry_at) / float(Balance.QUARRY_INTERVAL))
+	if production.has(1) and (staff.has(1) or resident_assignment in [-1, 1]) and quarry_at > 0 and now >= quarry_at + Balance.QUARRY_INTERVAL:
+		var quantity := mini(180, floori((now - quarry_at) / float(Balance.QUARRY_INTERVAL)))
 		stone += quantity
 		ore += quantity
-		quarry_at += quantity * Balance.QUARRY_INTERVAL
+		quarry_at = now - (now - quarry_at) % Balance.QUARRY_INTERVAL
 		changed = true
 	if changed:
 		save_game()
@@ -1270,7 +1385,7 @@ func claim_recipe() -> bool:
 		message = "Освободите место для готового клинка"
 		return false
 	crafted_blades -= 1
-	change_item_count(Balance.Item.BLADE, 1)
+	give_pack_item(Balance.Item.BLADE, Traits.create(rng))
 	message = "Получен клинок рубежа"
 	save_game()
 	return true
@@ -1302,9 +1417,10 @@ func trade(item: int, action: int) -> bool:
 			return false
 		change_item_count(item, 1)
 	else:
-		if item_count(item) <= 0 or protected_item(item):
+		if item_count(item) <= 0 or protected_item(item) or not pack_trait(item, 0).is_empty():
 			return false
-		change_item_count(item, -1)
+		selected_copy = 0
+		take_pack_item(item)
 		if action == 1:
 			gold += sale_price(item)
 		else:
@@ -1326,10 +1442,17 @@ func queue_artisan(kind: String, now := int(Time.get_unix_time_from_system())) -
 		return false
 	var recipe: Dictionary = Economy.ORDERS[kind]
 	var cost: Vector3i = recipe.cost
-	if not pay_materials(cost.x, cost.y, cost.z):
+	var timber_parts := 2 if kind == "cloak" else 0
+	var metal_parts := 2 if kind == "helmet" else 0
+	if planks < timber_parts or ingots < metal_parts or not pay_materials(cost.x, cost.y, cost.z, int(kind == "ingot")):
 		return false
+	planks -= timber_parts
+	ingots -= metal_parts
 	var start := next_work_start(now)
-	artisan_tasks.append({"kind": kind, "start": start, "end": start + int(recipe.seconds)})
+	var duration: int = int(recipe.seconds)
+	if staff.has(2):
+		duration = maxi(1, ceili(duration * 0.75))
+	artisan_tasks.append({"kind": kind, "start": start, "end": start + duration})
 	message = "Заказ добавлен в очередь"
 	save_game()
 	return true
@@ -1422,3 +1545,40 @@ func reincarnate() -> bool:
 
 func sale_price(item: int) -> int:
 	return Economy.SELL[item] if item < Economy.SELL.size() else 6 + 2 * int(item == 12)
+
+func hire_worker(role: int, now := int(Time.get_unix_time_from_system())) -> bool:
+	if not base or role not in [0, 1, 2] or not plots.values().has(2) or staff.has(role) or staff.size() >= 2:
+		return false
+	if (role == 2 and not workshop) or (role < 2 and not production.has(role)):
+		return false
+	settle_town(now)
+	if not pay_materials(2, 0, 12):
+		return false
+	staff[role] = true
+	if role == 0 and resident_assignment != 0:
+		timber_at = maxi(now, town_clock)
+	if role == 1 and resident_assignment != 1:
+		quarry_at = maxi(now, town_clock)
+	message = "Нанят: " + Economy.ROLES[role]
+	save_game()
+	return true
+
+func claim_craft() -> bool:
+	if not base or craft_outputs.is_empty() or not can_take_item(craft_outputs[0]):
+		return false
+	var item: int = craft_outputs.pop_front()
+	give_pack_item(item, Traits.create(rng))
+	message = "Получено: " + Balance.ITEM_NAMES[item]
+	save_game()
+	return true
+
+func buy_material(kind: int) -> bool:
+	if not base or kind not in [0, 1, 2] or not pay_materials(0, 0, [4, 5, 7][kind]):
+		return false
+	match kind:
+		0: wood += 3
+		1: stone += 3
+		2: ore += 2
+	message = "Материалы доставлены на склад"
+	save_game()
+	return true

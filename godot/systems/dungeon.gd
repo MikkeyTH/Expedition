@@ -1,5 +1,6 @@
 extends RefCounted
 
+const Traits = preload("res://systems/item_traits.gd")
 const World = preload("res://systems/world.gd")
 const Balance = preload("res://systems/balance.gd")
 const W := 25
@@ -41,6 +42,7 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 	var enemies := {}
 	var loot := {}
 	var ground := {}
+	var ground_traits := {}
 	var doors := {}
 	var chest_pos := special.get_center() + Vector2i(1, -1)
 	var chests := {chest_pos: {"gold": Balance.CHEST_GOLD[tier - 1], "item": Balance.CHEST_ITEMS[tier - 1], "opened": false}}
@@ -67,14 +69,17 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 		elif ground.size() < 4:
 			var drops := [Balance.Item.BLADE, Balance.Item.MAIL, Balance.Item.KNIFE]
 			drops.append(5 + rng.randi_range(0, 7) if ground.size() == 3 else 5)
-			ground[pos] = {drops[ground.size()]: 1}
+			var item: int = drops[ground.size()]
+			ground[pos] = {item: 1}
+			if item >= 2:
+				ground_traits[pos] = {item: [Traits.create(rng, "%s:%d:%d:%d" % [run_id, floor_no, pos.x, pos.y])]}
 	for pos in tiles:
 		if pos.distance_to(exit_pos) < 4 or pos.distance_to(stairs) < 2 or enemies.has(pos) or loot.has(pos) or ground.has(pos) or chests.has(pos) or traps.has(pos):
 			continue
 		if door_axis(tiles, pos) != 0 and doors.keys().all(func(other): return Vector2i(other).distance_to(pos) >= 4):
 			doors[pos] = false
 	return {
-		"tiles": tiles, "enemies": enemies, "loot": loot, "ground": ground, "doors": doors,
+		"tiles": tiles, "enemies": enemies, "loot": loot, "ground": ground, "ground_traits": ground_traits, "doors": doors,
 		"chests": chests, "traps": traps, "special_room": special, "room_kind": room_kind,
 	}
 
