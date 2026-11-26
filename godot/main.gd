@@ -44,6 +44,10 @@ var dragging := false
 var pointer_down := false
 var inventory_open := false
 var chosen_item := 0
+var chosen_copy := 0
+var throw_copy := 0
+var upgrade_tab := false
+const Traits = preload("res://systems/item_traits.gd")
 var pack_filter := 0
 var pack_sort := false
 var storage_tab := false
@@ -458,9 +462,11 @@ func _unhandled_input(event):
 				game.message = "Способность недоступна для этой цели"
 			return
 		if throw_item >= 0:
+			game.selected_copy = throw_copy
 			if game.item_action(throw_item, "throw", target):
 				throw_item = -1
 				play_combat()
+			game.selected_copy = -1
 			refresh()
 			return
 		if game.can_shoot(target):
@@ -540,6 +546,18 @@ func inventory_tap(at: Vector2):
 		inventory_open = false
 		storage_tab = false
 		gear_tab = false
+		upgrade_tab = false
+		return
+	if upgrade_tab:
+		if Rect2(47, 147, 183, 43).has_point(at):
+			upgrade_tab = false
+			return
+		for action in range(Traits.ACTIONS.size()):
+			if shop_row(action + 2).has_point(at):
+				var plain: bool = game.pack_trait(chosen_item, chosen_copy).is_empty()
+				if game.improve_pack_item(chosen_item, chosen_copy, action) and plain:
+					chosen_copy = game.item_count(chosen_item) - 1
+				return
 		return
 	if gear_tab:
 		if Rect2(47, 147, 183, 43).has_point(at):
@@ -559,9 +577,12 @@ func inventory_tap(at: Vector2):
 		for item in range(Balance.ITEM_NAMES.size()):
 			if pack_bounds(item).has_point(at):
 				chosen_item = item
+				chosen_copy = 0
 				return
 		if Rect2(45, 410, 132, 52).has_point(at):
+			game.selected_copy = chosen_copy
 			game.move_storage(chosen_item, false)
+			game.selected_copy = -1
 		elif Rect2(189, 410, 132, 52).has_point(at):
 			game.move_storage(chosen_item, true)
 		elif Rect2(333, 410, 132, 52).has_point(at):
@@ -622,17 +643,24 @@ func inventory_tap(at: Vector2):
 	for i in range(mini(slots.size(), Balance.PACK_CAPACITY)):
 		if pack_bounds(i).has_point(at):
 			chosen_item = slots[i]
+			chosen_copy = slots.slice(0, i).count(chosen_item) if chosen_item >= 2 else 0
 			return
 	for i in range(3):
 		if not Rect2(45 + i * 144, 410, 132, 52).has_point(at):
 			continue
+		if game.base and i == 2 and chosen_item >= 2 and chosen_copy < game.item_count(chosen_item) and game.plots.values().has(3):
+			upgrade_tab = true
+			return
+		game.selected_copy = chosen_copy
 		if i == 2 and not game.base and game.item_count(chosen_item) > 0:
+			throw_copy = chosen_copy
 			throw_item = chosen_item
 			inventory_open = false
 			game.message = "Куда кинуть? Тап по видимой клетке"
 		elif i < 2 and game.item_action(chosen_item, "use" if i == 0 else "drop", game.hero):
 			inventory_open = false
 			play_combat()
+		game.selected_copy = -1
 		refresh()
 		return
 
@@ -647,6 +675,19 @@ func item_icon(item: int) -> int:
 
 func draw_inventory():
 	panel(Rect2(28, 139, 456, 375))
+	if upgrade_tab:
+		panel(Rect2(47, 147, 183, 43))
+		label_at(Vector2(56, 176), "Назад", 19)
+		tile(Vector2(433, 155), 8, 206)
+		label_at(Vector2(49, 224), Balance.ITEM_NAMES[chosen_item], 20)
+		label_at(Vector2(49, 247), describe_copy(chosen_item, chosen_copy), 16)
+		var captions := ["Уровень · 4 зол. 2 руды", "Заточка · от 3 зол.", "Перековка · 5 зол.", "Зачаровать · свиток", "Вставить руну", "Вставить камень", "Извлечь · 4 зол."]
+		for action in range(captions.size()):
+			var bounds := shop_row(action + 2)
+			panel(bounds)
+			label_at(bounds.position + Vector2(6, 26), captions[action], 14)
+		label_at(Vector2(49, 478), game.message, 15)
+		return
 	if storage_tab or gear_tab:
 		panel(Rect2(47, 147, 183, 43))
 		label_at(Vector2(56, 176), "Назад", 19)
@@ -722,14 +763,19 @@ func draw_inventory():
 		return
 	var slots := visible_pack_slots()
 	var drawn_counts := {}
+	var copies := {}
 	for i in range(Balance.PACK_CAPACITY):
 		var bounds := pack_bounds(i)
 		panel(bounds)
 		if i >= slots.size():
 			continue
 		var item := slots[i]
-		if chosen_item == item:
+		var copy: int = copies.get(item, 0)
+		copies[item] = copy + 1
+		if chosen_item == item and (item < 2 or chosen_copy == copy):
 			draw_rect(bounds, Color("e9be84"), false, 2)
+		if not game.pack_trait(item, copy).is_empty():
+			draw_circle(bounds.position + Vector2(40, 7), 3, Color("e4bb77"))
 		world_sprite(bounds.position + Vector2(3, 3), item_icon(item), 7, Vector2(35, 35))
 		if item < 2:
 			var total: int = game.item_count(item) - int(drawn_counts.get(item, 0))
@@ -745,7 +791,9 @@ func draw_inventory():
 		label_at(Vector2(320, 327), "Склад", 15)
 	label_at(Vector2(47, 354), Balance.ITEM_NAMES[chosen_item] + " · " + Balance.ITEM_RARITY[chosen_item], 18)
 	label_at(Vector2(47, 377), Balance.ITEM_DETAILS[chosen_item], 17)
-	if Balance.ITEM_POWER.has(chosen_item):
+	if not game.pack_trait(chosen_item, chosen_copy).is_empty():
+		label_at(Vector2(47, 400), describe_copy(chosen_item, chosen_copy), 15)
+	elif Balance.ITEM_POWER.has(chosen_item):
 		var loadout: Array = game.banked_hands if game.base else game.hands
 		var difference: int = Balance.ITEM_POWER[chosen_item] - Balance.ITEM_POWER.get(loadout[game.active_hand], 0)
 		label_at(Vector2(47, 400), "Сравнение с активной рукой: %+d урона" % difference, 16)
@@ -754,11 +802,17 @@ func draw_inventory():
 	for i in range(3):
 		var bounds := Rect2(45 + i * 144, 410, 132, 52)
 		panel(bounds)
-		label_at(bounds.position + Vector2(8, 32), ["Надеть" if chosen_item >= Balance.Item.BLADE else "Использовать", "Выбросить", "Кинуть"][i], 17)
+		label_at(bounds.position + Vector2(8, 32), ["Надеть" if chosen_item >= Balance.Item.BLADE else "Использовать", "Выбросить", "Улучшить" if game.base and chosen_item >= 2 else "Кинуть"][i], 17)
 
 	if not game.base and game.scroll > 0:
 		panel(Rect2(45, 466, 420, 38))
 		label_at(Vector2(55, 492), "Свиток возвращения ×1 · Использовать", 17)
+
+func describe_copy(item: int, copy: int) -> String:
+	var instance: Dictionary = game.pack_trait(item, copy)
+	if instance.is_empty():
+		return "Без свойств"
+	return "%s +%d · ур. %d · заточка +%d%s" % [Traits.AFFIXES[instance.affix], instance.rank, instance.level, instance.temper, " · зачаровано" if instance.enchanted else ""]
 
 func town_floor(pos: Vector2i) -> bool:
 	return Rect2i(Vector2i.ZERO, MAP_SIZE).has_point(pos) and not game.plots.has(pos)
@@ -969,8 +1023,8 @@ func shop_tap(at: Vector2) -> void:
 		ability_open = false
 		refresh()
 		return
-	for page in range(4):
-		if Rect2(45 + page * 106, 161, 102, 42).has_point(at):
+	for page in range(5):
+		if Rect2(45 + page * 85, 161, 82, 42).has_point(at):
 			confirm_rebirth = false
 			shop_page = page
 			return
@@ -1028,19 +1082,28 @@ func shop_tap(at: Vector2) -> void:
 					settings.set_value("audio", "muted", audio_muted)
 					settings.save("user://settings.cfg")
 					return
+			4:
+				if index < 3:
+					changed = game.hire_worker(index)
+				elif index < 7:
+					changed = game.queue_artisan(["plank", "ingot", "cloak", "helmet"][index - 3])
+				elif index == 7:
+					changed = game.claim_craft()
+				elif index < 11:
+					changed = game.buy_material(index - 8)
 		if not changed:
 			game.message = "Действие недоступно · проверьте условия и ресурсы"
 		return
 
 func draw_shop() -> void:
 	panel(Rect2(28, 146, 456, 409))
-	var pages := ["Торговец", "Ремесло", "Печать", "Мир"]
-	for page in range(4):
-		var bounds := Rect2(45 + page * 106, 161, 102, 42)
+	var pages := ["Торговец", "Ремесло", "Печать", "Мир", "Посёлок"]
+	for page in range(5):
+		var bounds := Rect2(45 + page * 85, 161, 82, 42)
 		panel(bounds)
 		if shop_page == page:
 			draw_rect(bounds, Color("dab287"), false, 2)
-		label_at(bounds.position + Vector2(9, 28), pages[page], 17)
+		label_at(bounds.position + Vector2(9, 28), pages[page], 14)
 	var rows: Array = []
 	var status := ""
 	match shop_page:
@@ -1069,6 +1132,11 @@ func draw_shop() -> void:
 				rows[2] = "Острова · победите дозорного"
 			rows.append_array(["Яйцо: скальный птенец", "Приручить лиса · 3д 8з", "Призвать светляка · свиток", "Спутник: " + ("с героем" if game.companion_active and game.companion > 0 else "в убежище"), "Подтвердить сброс уровня" if confirm_rebirth else "Реинкарнация · ур. 100", "Звук: " + ("выкл." if audio_muted else "вкл.")])
 			status = "Маршрут: %s · спутник: %s" % [World.ROUTES[game.next_route], ["—", "птенец", "лис", "светляк"][game.companion]]
+		4:
+			for role in range(3):
+				rows.append(Economy.ROLES[role] + (" · нанят" if game.staff.has(role) else " · 2д 12з"))
+			rows.append_array(["Доска · 3 дерева", "Слиток · дерево, руда, 1з", "Плащ · 2 доски, 4з", "Шлем · 2 слитка, камень, 5з", "Забрать изделие ×%d" % game.craft_outputs.size(), "Купить дерево ×3 · 4з", "Купить камень ×3 · 5з", "Купить руду ×2 · 7з"])
+			status = "Доски %d · слитки %d · работники %d/2" % [game.planks, game.ingots, game.staff.size()]
 	for index in range(rows.size()):
 		var bounds := shop_row(index)
 		panel(bounds)
@@ -1274,6 +1342,13 @@ func draw_town():
 				workplace = Vector2(OLD_TOWN_ORIGIN + Vector2i(pos) * TILE) + Vector2(0, 17)
 				started = game.timber_at if task == 0 else game.quarry_at
 				break
+	for role in game.staff:
+		for pos in game.plots:
+			var destination_kind: int = 4 if role == 2 else role
+			if game.plots[pos] != destination_kind:
+				continue
+			var post := Vector2(OLD_TOWN_ORIGIN + Vector2i(pos) * TILE)
+			draw_worker(Vector2(192 + role * 14, 339), post + Vector2(2, 12), game.timber_at if role == 0 else game.quarry_at, 55.0, 1 + role)
 	draw_worker(Vector2(224, 329), workplace, started, cycle, 0)
 	pixel_sprite(Vector2(OLD_TOWN_ORIGIN) + hero_display * TILE, 4, movement != null and movement.is_running())
 	pixel_sprite(MERCHANT_BOUNDS.position + Vector2(7, 5), 2)

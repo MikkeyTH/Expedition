@@ -1,0 +1,48 @@
+extends RefCounted
+
+const AFFIXES := ["Сила", "Защита", "Мудрость"]
+const ACTIONS := ["Уровень", "Заточка", "Перековка", "Зачарование", "Вставить руну", "Вставить камень", "Извлечь"]
+
+static func create(rng: RandomNumberGenerator, uid := "") -> Dictionary:
+	return {"uid": Crypto.new().generate_random_bytes(12).hex_encode() if uid.is_empty() else uid, "affix": rng.randi_range(0, 2), "rank": rng.randi_range(1, 2), "level": 1, "temper": 0, "reforges": 2, "enchanted": false, "gem": []}
+
+static func apply(game, item: Dictionary, action: int) -> bool:
+	if not game.base or not game.plots.values().has(3) or item.is_empty():
+		return false
+	match action:
+		0:
+			if not game.pay_materials(0, 0, 4, 2): return false
+			item.level += 1
+		1:
+			if item.temper >= item.level or not game.pay_materials(0, 0, 3 + item.temper * 2, 1): return false
+			item.temper += 1
+		2:
+			if item.reforges <= 0 or not game.pay_materials(0, 0, 5): return false
+			item.affix = (item.affix + 1) % AFFIXES.size()
+			item.rank = game.rng.randi_range(item.rank, 3)
+			item.reforges -= 1
+		3:
+			if item.enchanted or game.enchant_scrolls <= 0: return false
+			game.enchant_scrolls -= 1
+			item.enchanted = true
+		4, 5:
+			if not item.gem.is_empty(): return false
+			var kind := action - 4
+			var rank: int = int(game.inserts[kind][1] > 0)
+			if game.inserts[kind][rank] <= 0: return false
+			game.inserts[kind][rank] -= 1
+			item.gem = [kind, rank]
+		6:
+			if item.gem.is_empty() or not game.pay_materials(0, 0, 4): return false
+			var recovered: bool = game.rng.randi_range(1, 100) <= mini(95, 80 - 20 * item.gem[1] + 5 * game.forge_mastery)
+			if recovered:
+				game.inserts[item.gem[0]][item.gem[1]] += 1
+			item.gem = []
+			game.message = "Вставка сохранена" if recovered else "Вставка разрушилась"
+		_: return false
+	if action != 6:
+		game.message = "Предмет улучшен"
+	game.forge_mastery += 1
+	game.mana = mini(game.mana, game.max_mana())
+	game.save_game()
+	return true
