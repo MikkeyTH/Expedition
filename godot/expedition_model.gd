@@ -23,8 +23,19 @@ var scroll = 1
 var potions := 2
 var knives := 2
 var ground := {}
-const ITEM_NAMES := ["Лечебное зелье", "Метательный нож"]
-const ITEM_DETAILS := ["Восстанавливает до 14 HP.", "При броске наносит 6 урона цели."]
+var doors := {}
+var equipment: Array = [false, false]
+var worn: Array = [false, false]
+var gear := [0, 0]
+var perks := [0, 0, 0]
+var plots := {}
+var ore := 0
+var production := {}
+const BUILD_NAMES := ["Лесопилка", "Рудник", "Дом", "Кузница", "Мастерская"]
+const BUILD_WOOD := [0, 3, 4, 6, 5]
+const BUILD_STONE := [0, 0, 2, 4, 5]
+const ITEM_NAMES := ["Лечебное зелье", "Метательный нож", "Клинок рубежа", "Кольчуга"]
+const ITEM_DETAILS := ["Восстанавливает до 14 HP.", "При броске наносит 6 урона цели.", "Оружейная накладка · +2 урона.", "Броня · −1 входящего урона."]
 var base = true
 var wood := 0
 var stone := 0
@@ -38,7 +49,6 @@ const CLASSES := ["Страж", "Следопыт", "Маг"]
 const ATTACK_RANGE := [1, 5, 4]
 var hero_class := -1
 var timber_at := 0
-var surface_ready := {"wood": 0, "stone": 0}
 var combat: Array[Dictionary] = []
 var message = "Добро пожаловать"
 func save_game() -> Error:
@@ -51,7 +61,9 @@ func save_game() -> Error:
 		"pending_stone": pending_stone, "workshop": workshop,
 		"quarry_at": quarry_at, "town_job": town_job, "potions": potions,
 		"saved_dungeon": saved_dungeon, "hero_class": hero_class, "timber_at": timber_at,
-		"surface_ready": surface_ready, "knives": knives, "ground": ground,
+		"knives": knives, "ground": ground,
+		"doors": doors, "equipment": equipment, "worn": worn, "gear": gear,
+		"perks": perks, "plots": plots, "ore": ore, "production": production,
 	}
 	var temporary := save_path + ".tmp"
 	var file := FileAccess.open(temporary, FileAccess.WRITE)
@@ -105,12 +117,16 @@ func restore(state: Dictionary) -> bool:
 		for key in ["id", "hp", "kind", "damage"]:
 			if typeof(enemy.get(key)) != TYPE_INT:
 				return false
+	doors = state.get("doors", {})
+	equipment = state.get("equipment", [false, false])
+	worn = state.get("worn", equipment.duplicate())
+	gear = state.get("gear", [0, 0])
+	perks = state.get("perks", [0, 0, 0])
+	plots = state.get("plots", {})
+	ore = maxi(0, int(state.get("ore", 0)))
+	production = state.get("production", {})
 	hero_class = clampi(int(state.get("hero_class", -1)), -1, 2)
 	timber_at = maxi(0, int(state.get("timber_at", 0)))
-	var saved_surface = state.get("surface_ready", {})
-	if saved_surface is Dictionary:
-		for resource in surface_ready:
-			surface_ready[resource] = maxi(0, int(saved_surface.get(resource, 0)))
 	level = state.level
 	xp = state.xp
 	gold = state.gold
@@ -143,42 +159,30 @@ func restore(state: Dictionary) -> bool:
 		if dungeon.get("tiles") is Dictionary and dungeon.get("seen") is Dictionary and dungeon.get("loot") is Dictionary and dungeon.get("enemies") is Dictionary:
 			saved_dungeon = dungeon
 	message = "Поселение" if base else "Вылазка восстановлена"
+	if not state.has("plots"):
+		if quarry_at > 0:
+			plots[4] = 1
+			production[1] = true
+		if workshop:
+			plots[3] = 4
 	return true
 
 func choose_class(index: int) -> void:
 	if base and index >= 0 and index < CLASSES.size():
 		hero_class = index
-		if timber_at == 0:
-			timber_at = int(Time.get_unix_time_from_system())
 		save_game()
 
-func gather(resource: String) -> void:
-	var now := int(Time.get_unix_time_from_system())
-	if not base or not surface_ready.has(resource):
-		return
-	if now < surface_ready[resource]:
-		message = "Ресурс восстановится через %d сек." % (surface_ready[resource] - now)
-		return
-	surface_ready[resource] = now + 35
-	if resource == "wood":
-		wood += 2
-		message = "Добыто дерево ×2"
-	else:
-		stone += 2
-		message = "Добыт камень ×2"
-	save_game()
-
 func attack_power() -> int:
-	return int(weapon) + int((level - 1) / 3)
+	return int(weapon) + int((level - 1) / 3) + int(perks[0]) + (2 if (equipment if base else worn)[0] else 0)
 
 func max_hp():
-	return 30 + (level-1)*5
+	return 30 + (level-1)*5 + int(perks[1]) * 5
 func carve(p:Vector2i):
 	if p.x>0 and p.x<W-1 and p.y>0 and p.y<H-1: tiles[p]=true
 func generate(seed_value = null):
 	if seed_value != null:
 		rng.seed = seed_value
-	tiles = {}; seen = {}; enemies = {}; loot = {}; ground = {}
+	tiles = {}; seen = {}; enemies = {}; loot = {}; ground = {}; doors = {}
 	var last = exit_pos
 	for i in range(8):
 		var c = Vector2i(rng.randi_range(3,W-4),rng.randi_range(3,H-4))
@@ -211,7 +215,14 @@ func generate(seed_value = null):
 		elif loot.size() < 9:
 			loot[p] = {"kind": loot.size() % 3, "count": rng.randi_range(3, 9) * floor_no}
 		elif ground.size() < 3:
-			ground[p] = {ground.size() % 2: 1}
+			ground[p] = {[2, 3, 1][ground.size()]: 1}
+	for pos in tiles:
+		if pos.distance_to(exit_pos) < 4 or pos.distance_to(stairs) < 2 or enemies.has(pos) or loot.has(pos) or ground.has(pos):
+			continue
+		var horizontal: bool = tiles.has(pos + Vector2i.LEFT) and tiles.has(pos + Vector2i.RIGHT)
+		var vertical: bool = tiles.has(pos + Vector2i.UP) and tiles.has(pos + Vector2i.DOWN)
+		if horizontal != vertical and posmod(pos.x * 11 + pos.y * 7, 5) == 0:
+			doors[pos] = false
 	update_seen()
 func visible(pos: Vector2i) -> bool:
 	if hero.distance_to(pos) > 5:
@@ -222,7 +233,7 @@ func visible(pos: Vector2i) -> bool:
 		var at := Vector2i(Vector2(hero).lerp(Vector2(pos), float(i) / count).round())
 		if at.x != previous.x and at.y != previous.y and not tiles.has(Vector2i(at.x, previous.y)) and not tiles.has(Vector2i(previous.x, at.y)):
 			return false
-		if i < count and not tiles.has(at):
+		if i < count and (not tiles.has(at) or (doors.has(at) and not doors[at])):
 			return false
 		previous = at
 	return true
@@ -241,6 +252,8 @@ func start_run(resume := false):
 	pending_stone = 0
 	potions = 2
 	knives = 2
+	gear = [0, 0]
+	worn = equipment.duplicate()
 	scroll = 1
 	hp = max_hp()
 	if resume and not saved_dungeon.is_empty():
@@ -250,6 +263,8 @@ func start_run(resume := false):
 		enemies = saved_dungeon.enemies
 		loot = saved_dungeon.loot
 		ground = saved_dungeon.get("ground", {})
+		doors = saved_dungeon.get("doors", {})
+		gear = saved_dungeon.get("gear", [0, 0])
 		potions = saved_dungeon.get("potions", 2)
 		knives = saved_dungeon.get("knives", 2)
 		hero = exit_pos
@@ -263,9 +278,10 @@ func return_base(success: bool, completed := false):
 	if success and not completed:
 		saved_dungeon = {
 			"floor_no": floor_no, "tiles": tiles, "seen": seen,
-			"enemies": enemies, "loot": loot, "ground": ground, "potions": potions, "knives": knives,
+			"enemies": enemies, "loot": loot, "ground": ground, "potions": potions, "knives": knives, "doors": doors, "gear": gear,
 		}
 	if success:
+		equipment = worn.duplicate()
 		gold += pending
 		wood += pending_wood
 		stone += pending_stone
@@ -283,6 +299,11 @@ func legal(from: Vector2i, to: Vector2i) -> bool:
 func step(d:Vector2i):
 	var p=hero+d
 	if not legal(hero, p): return
+	if doors.has(p) and not doors[p]:
+		doors[p] = true
+		message = "Дверь открыта"
+		turn()
+		return
 	if enemies.has(p):
 		attack(p)
 		return
@@ -301,6 +322,8 @@ func step(d:Vector2i):
 		if ground.has(p):
 			potions += ground[p].get(0, 0)
 			knives += ground[p].get(1, 0)
+			for i in range(2):
+				gear[i] += ground[p].get(i + 2, 0)
 			ground.erase(p)
 			message = "Предмет подобран"
 	turn()
@@ -311,12 +334,20 @@ func can_shoot(target: Vector2i) -> bool:
 	return maxi(absi(delta.x), absi(delta.y)) <= ATTACK_RANGE[hero_class]
 
 func item_count(item: int) -> int:
-	return potions if item == 0 else knives if item == 1 else 0
+	return potions if item == 0 else knives if item == 1 else int(gear[item - 2]) if item in [2, 3] else 0
 
 func item_action(item: int, action: String, target: Vector2i) -> bool:
 	if base or item_count(item) <= 0:
 		return false
 	if action == "use":
+		if item in [2, 3]:
+			if worn[item - 2]:
+				return false
+			worn[item - 2] = true
+			gear[item - 2] -= 1
+			message = "Снаряжение надето"
+			turn()
+			return true
 		if item != 0 or hp >= max_hp():
 			return false
 		act(KEY_H)
@@ -332,8 +363,10 @@ func item_action(item: int, action: String, target: Vector2i) -> bool:
 			return false
 	if item == 0:
 		potions -= 1
-	else:
+	elif item == 1:
 		knives -= 1
+	else:
+		gear[item - 2] -= 1
 	var stack: Dictionary = ground.get(target, {})
 	stack[item] = stack.get(item, 0) + 1
 	ground[target] = stack
@@ -382,14 +415,22 @@ func turn(reset_combat := true):
 			continue
 		var e=enemies[p]
 		var dist=hero.distance_to(p)
-		if (dist<=1.5 and legal(p, hero)) or (e.kind==1 and dist<=4 and visible(p)):
-			combat.append({"from": p, "to": hero, "damage": e.damage, "style": 2 if dist > 1.5 else 0, "hero_hit": true})
-			hp -= e.damage
-		elif dist <= (6 if e.kind == 2 else 7):
-			var delta=hero-p
-			var q=p+Vector2i(signi(delta.x),signi(delta.y))
-			if legal(p, q) and not enemies.has(q) and q!=hero:
-				enemies.erase(p); enemies[q]=e
+		var caster: bool = e.kind == 1
+		var ranged: bool = caster and dist <= 5 and visible(p)
+		var retreat: Vector2i = p + (p - Vector2i(hero)).sign()
+		if ranged and dist <= 2 and legal(p, retreat) and not enemies.has(retreat) and doors.get(retreat, true):
+			enemies.erase(p)
+			enemies[retreat] = e
+		elif ranged or (not caster and dist <= 1.5 and legal(p, hero)):
+			var damage := maxi(1, e.damage - (1 if worn[1] else 0) - int(perks[2]))
+			combat.append({"from": p, "to": hero, "damage": damage, "style": 2 if caster else 0, "hero_hit": true})
+			hp -= damage
+		elif dist <= 7:
+			var delta: Vector2i = hero - p
+			var q: Vector2i = p + delta.sign()
+			if legal(p, q) and not enemies.has(q) and q != hero and doors.get(q, true):
+				enemies.erase(p)
+				enemies[q] = e
 		if hp<=0: return_base(false); return
 	update_seen()
 	save_game()
@@ -398,8 +439,15 @@ func act(k):
 	if base:
 		if k==KEY_ENTER: start_run()
 		if k==KEY_M and not saved_dungeon.is_empty(): start_run(true)
-		if k==KEY_U and gold>=10:
-			gold-=10; weapon+=1; save_game(); message="Оружие улучшено"
+		if k == KEY_U and plots.values().has(3):
+			if gold < 10 or ore < 1:
+				message = "Нужно 10 золота и 1 руда"
+			else:
+				gold -= 10
+				ore -= 1
+				weapon += 1
+				message = "Оружие улучшено"
+				save_game()
 	else:
 		var dirs={KEY_W:Vector2i(0,-1),KEY_S:Vector2i(0,1),KEY_A:Vector2i(-1,0),KEY_D:Vector2i(1,0),KEY_Q:Vector2i(-1,-1),KEY_E:Vector2i(1,-1),KEY_Z:Vector2i(-1,1),KEY_C:Vector2i(1,1),KEY_UP:Vector2i(0,-1),KEY_DOWN:Vector2i(0,1),KEY_LEFT:Vector2i(-1,0),KEY_RIGHT:Vector2i(1,0)}
 		if dirs.has(k): step(dirs[k])
@@ -459,7 +507,7 @@ func order_town_job(kind: String, now := int(Time.get_unix_time_from_system())) 
 
 func settle_town(now := int(Time.get_unix_time_from_system())) -> bool:
 	var changed := false
-	if timber_at > 0 and now >= timber_at + 55:
+	if production.has(0) and timber_at > 0 and now >= timber_at + 55:
 		var quantity := floori((now - timber_at) / 55.0)
 		wood += quantity
 		timber_at += quantity * 55
@@ -471,17 +519,52 @@ func settle_town(now := int(Time.get_unix_time_from_system())) -> bool:
 				message = "Мастерская построена"
 			"quarry":
 				quarry_at = town_job.end
+				production[1] = true
 				message = "Каменоломня построена"
 			"sword":
 				weapon += 1
 				message = "Кузнец изготовил меч"
 		town_job.clear()
 		changed = true
-	if quarry_at > 0 and now >= quarry_at + 60:
+	if production.has(1) and quarry_at > 0 and now >= quarry_at + 60:
 		var quantity := floori((now - quarry_at) / 60.0)
 		stone += quantity
+		ore += quantity
 		quarry_at += quantity * 60
 		changed = true
 	if changed:
 		save_game()
 	return changed
+
+func free_perks() -> int:
+	return maxi(0, int(level) - 1 - int(perks[0]) - int(perks[1]) - int(perks[2]))
+
+func spend_perk(index: int):
+	if index < 0 or index > 2 or free_perks() <= 0:
+		return
+	perks[index] += 1
+	if index == 1:
+		hp += 5
+	save_game()
+
+func build_plot(plot: int, kind: int) -> bool:
+	if not base or plot < 0 or plot >= 5 or kind < 0 or kind >= BUILD_NAMES.size() or plots.has(plot) or plots.values().has(kind):
+		return false
+	if wood < BUILD_WOOD[kind] or stone < BUILD_STONE[kind]:
+		message = "Нужно %d дерева и %d камня" % [BUILD_WOOD[kind], BUILD_STONE[kind]]
+		return false
+	wood -= BUILD_WOOD[kind]
+	stone -= BUILD_STONE[kind]
+	plots[plot] = kind
+	var now := int(Time.get_unix_time_from_system())
+	if kind == 0:
+		production[0] = true
+		timber_at = now
+	elif kind == 1:
+		production[1] = true
+		quarry_at = now
+	elif kind == 4:
+		workshop = true
+	message = "Построено: " + BUILD_NAMES[kind]
+	save_game()
+	return true

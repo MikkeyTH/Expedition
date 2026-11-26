@@ -1,12 +1,13 @@
 config_version=5
 [application]
 config/name="Expedition Prototype"
-config/version="0.0.6"
+config/version="0.0.7"
 run/main_scene="res://main.tscn"
 [display]
 window/size/viewport_width=512
 window/size/viewport_height=720
 window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
 window/handheld/orientation=1
 [rendering]
 renderer/rendering_method="gl_compatibility"

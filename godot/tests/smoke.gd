@@ -128,21 +128,16 @@ func check_scene():
 	tap.position = Vector2(200, 520)
 	scene._unhandled_input(tap)
 	verify(scene.game.hero_class == 1 and not scene.choosing, "Ranger choice did not save")
-	scene.command(KEY_G)
-	verify(scene.outdoors, "Surface did not open")
-	scene.game.gather("wood")
-	scene.game.gather("wood")
-	verify(scene.game.wood == 2, "Surface resource payout duplicated")
-	scene.command(KEY_G)
+	verify(scene.game.plots.is_empty() and scene.game.timber_at == 0, "Town does not start empty")
 	tap.position = Vector2(375, 175)
 	scene._unhandled_input(tap)
-	verify(scene.selected == 0, "Forge roof did not open the building panel")
-	tap.position = Vector2(445, 105)
+	verify(scene.selected == 0, "Free plot did not open construction menu")
+	tap.position = Vector2(445, 125)
 	scene._unhandled_input(tap)
-	verify(scene.game.message == "Не хватает золота", "Forge HUD did not execute the action")
-	tap.position = Vector2(135, 175)
-	scene._unhandled_input(tap)
-	verify(scene.selected == 1, "House roof did not open the building panel")
+	verify(scene.game.plots.get(0) == 0, "Sawmill was not built on selected plot")
+	var timber_time: int = scene.game.timber_at
+	verify(scene.game.settle_town(timber_time + 55) and scene.game.wood == 1, "Sawmill did not produce wood")
+	verify(not scene.game.settle_town(timber_time + 55), "Sawmill payout duplicated")
 	tap.position = Vector2(256, 175)
 	scene._unhandled_input(tap)
 	for i in range(8):
@@ -151,12 +146,17 @@ func check_scene():
 	scene.game.enemies.clear()
 	scene.game.tiles = {}
 	scene.game.seen = {}
+	scene.game.doors = {Vector2i(3, 2): false}
 	for x in range(2, 6):
 		var pos := Vector2i(x, 2)
 		scene.game.tiles[pos] = true
 		scene.game.seen[pos] = true
 	tap.position = Vector2(148, 124)
 	scene._unhandled_input(tap)
+	for i in range(8):
+		scene._process(0.15)
+	verify(scene.route_paused and scene.game.doors[Vector2i(3, 2)], "Door did not pause route")
+	scene.command(KEY_P)
 	for i in range(8):
 		scene._process(0.15)
 	verify(scene.game.hero == Vector2i(5, 2), "Map tap did not follow the multi-tile route")
@@ -167,13 +167,32 @@ func check_scene():
 	scene._unhandled_input(tap)
 	verify(scene.game.potions == 1 and scene.game.ground[Vector2i(5, 2)][0] == 1, "Dropping did not place a potion at the hero")
 	scene.command(KEY_I)
-	tap.position = Vector2(280, 237)
+	tap.position = Vector2(175, 237)
 	scene._unhandled_input(tap)
 	tap.position = Vector2(400, 435)
 	scene._unhandled_input(tap)
 	tap.position = Vector2(100, 124)
 	scene._unhandled_input(tap)
 	verify(scene.game.knives == 1 and scene.game.ground[Vector2i(3, 2)][1] == 1, "Throwing did not place a knife on the selected tile")
+	var finger := InputEventScreenTouch.new()
+	finger.index = 0
+	finger.pressed = true
+	finger.position = Vector2(100, 200)
+	scene._input(finger)
+	finger.index = 1
+	finger.position = Vector2(200, 200)
+	scene._input(finger)
+	var swipe := InputEventScreenDrag.new()
+	swipe.index = 1
+	swipe.position = Vector2(260, 200)
+	scene._input(swipe)
+	verify(scene.dungeon_scale > 0.75, "Two-finger pinch did not increase zoom")
+	scene.game.gear = [1, 1]
+	scene.game.enemies.clear()
+	verify(scene.game.item_action(3, "use", scene.game.hero) and scene.game.worn[1], "Armor did not equip")
+	scene.game.level = 2
+	scene.game.spend_perk(1)
+	verify(scene.game.free_perks() == 0 and scene.game.perks[1] == 1, "Perk allocation failed")
 	scene.game.hero = Vector2i(2, 2)
 	scene.game.enemies = {Vector2i(5, 2): {"id": 4, "kind": 1, "damage": 2, "hp": 20}}
 	scene.game.attack(Vector2i(5, 2), true)

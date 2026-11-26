@@ -21,8 +21,14 @@ var route: Array[Vector2i] = []
 var next_step := 0.0
 var hero_display := Vector2.ZERO
 var movement: Tween
-const DUNGEON_SIZE := Vector2i(20, 17)
-const DUNGEON_SCALE := 0.75
+var dungeon_scale := 0.75
+var touches := {}
+var pinch_span := 0.0
+var pinch_scale := 0.75
+var pinching := false
+var route_paused := false
+var destination := Vector2i(-1, -1)
+var stats_open := false
 var camera_cell := Vector2.ZERO
 var camera_panned := false
 var pointer_start := Vector2.ZERO
@@ -44,18 +50,15 @@ var effects: Array[Dictionary] = []
 var effects_until := 0.0
 var class_preview := -1
 var choosing := false
-var outdoors := false
 const CLASS_INFO := ["Клинок · удар по соседней клетке", "Лук · стрела до 5 клеток", "Посох · сгусток до 4 клеток"]
-const SURFACE_EXIT := Vector2i(7, 11)
-const SURFACE_NODES := {Vector2i(4, 4): "wood", Vector2i(11, 5): "stone"}
 const BUILDINGS := [
 	[Vector2i(10, 4), FORGE, "Кузница"],
 	[Vector2i(2, 4), Vector2i(3, 7), "Дом"],
 	[Vector2i(2, 9), Vector2i(3, 12), "Склад"],
 	[Vector2i(10, 9), WORKSHOP, "Мастерская"],
 ]
-const HUD_KEYS := [KEY_ENTER, KEY_M, KEY_H, KEY_R, KEY_SPACE, KEY_G, KEY_I]
-const HUD_NAMES := ["Лестница или новая вылазка", "Продолжить данж", "Выпить зелье", "Эвакуация", "Пропустить ход", "Окрестности или возврат", "Рюкзак"]
+const HUD_KEYS := [KEY_ENTER, KEY_M, KEY_H, KEY_R, KEY_SPACE, KEY_I, KEY_P]
+const HUD_NAMES := ["Лестница или новая вылазка", "Продолжить данж", "Выпить зелье", "Эвакуация", "Пропустить ход", "Рюкзак", "Продолжить маршрут"]
 
 func _ready():
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
@@ -75,6 +78,8 @@ func _ready():
 		button.pressed.connect(command.bind(key))
 		buttons[key] = button
 		add_child(button)
+	get_viewport().size_changed.connect(place_hud)
+	place_hud()
 	refresh()
 
 func refresh():
@@ -82,24 +87,45 @@ func refresh():
 		choosing = true
 	if not camera_panned:
 		follow_camera()
-	buttons[KEY_I].visible = not game.base and not choosing
-	buttons[KEY_M].visible = game.base and not outdoors and not choosing and not game.saved_dungeon.is_empty()
-	buttons[KEY_ENTER].visible = not choosing and not outdoors
-	buttons[KEY_G].visible = game.base and not choosing
+	buttons[KEY_I].visible = not choosing
+	buttons[KEY_M].visible = game.base and not choosing and not game.saved_dungeon.is_empty()
+	buttons[KEY_ENTER].visible = not choosing
+	buttons[KEY_P].visible = not game.base and route_paused
 	for key in [KEY_H, KEY_R, KEY_SPACE]:
 		buttons[key].visible = not game.base
 	buttons[KEY_H].disabled = game.potions == 0 or game.hp == game.max_hp()
 	buttons[KEY_R].disabled = game.scroll == 0
 	queue_redraw()
 
+func hud_offset() -> float:
+	return maxf(0.0, get_viewport_rect().size.y - 720.0)
+
+func place_hud():
+	for i in range(HUD_KEYS.size()):
+		buttons[HUD_KEYS[i]].position.y = 646 + hud_offset()
+
+func world_rect() -> Rect2:
+	return Rect2(16, 64, 480, 635 + hud_offset())
+
+func view_cells() -> Vector2:
+	return world_rect().size / (TILE * dungeon_scale)
+
 func follow_camera():
-	camera_cell = clamp_camera(hero_display - Vector2(DUNGEON_SIZE / 2))
+	var center := camera_cell + view_cells() / 2.0
+	var delta := hero_display - center
+	camera_cell = clamp_camera(camera_cell + delta - delta.clamp(Vector2(-3, -3), Vector2(3, 3)))
 
 func clamp_camera(value: Vector2) -> Vector2:
-	return value.clamp(Vector2.ZERO, Vector2(Model.W - DUNGEON_SIZE.x, Model.H - DUNGEON_SIZE.y))
+	return value.clamp(Vector2.ZERO, (Vector2(Model.W, Model.H) - view_cells()).max(Vector2.ZERO))
 
 func command(key):
-	if key == KEY_I and not game.base:
+	if key == KEY_P and route_paused and not game.base:
+		route = find_path(destination)
+		route_paused = route.is_empty()
+		next_step = 0.0
+		refresh()
+		return
+	if key == KEY_I:
 		route.clear()
 		inventory_open = not inventory_open
 		throw_item = -1
@@ -110,11 +136,6 @@ func command(key):
 	if choosing or (not game.base and clock < effects_until and key != KEY_R):
 		return
 	route.clear()
-	if game.base and key == KEY_G:
-		switch_surface()
-		return
-	if outdoors:
-		return
 	var before: Vector2i = game.hero
 	var previous_floor: int = game.floor_no
 	var was_base: bool = game.base
@@ -125,6 +146,8 @@ func command(key):
 		show_impact(game.hero, Color("ed826f") if game.hp < previous_hp else Color("9fd7ab"))
 	if game.base != was_base or previous_floor != game.floor_no:
 		camera_panned = false
+		camera_cell = Vector2.ZERO
+		route_paused = false
 		throw_item = -1
 		if movement:
 			movement.kill()
@@ -139,7 +162,7 @@ func slide():
 	if movement:
 		movement.kill()
 	movement = create_tween()
-	movement.tween_method(show_hero, hero_display, Vector2(town_hero if game.base else game.hero), 0.1)
+	movement.tween_method(show_hero, hero_display, Vector2(town_hero if game.base else game.hero), 0.20)
 
 func show_hero(pos: Vector2):
 	hero_display = pos
@@ -151,19 +174,60 @@ func _unhandled_key_input(event):
 	if event.pressed and not event.echo:
 		command(event.keycode)
 
+func _input(event):
+	if game.base or inventory_open:
+		return
+	if event is InputEventScreenTouch:
+		if event.pressed:
+			touches[event.index] = event.position
+			if touches.size() == 2:
+				var points := touches.values()
+				pinch_span = maxf(1.0, points[0].distance_to(points[1]))
+				pinch_scale = dungeon_scale
+				pinching = true
+		else:
+			touches.erase(event.index)
+	elif event is InputEventScreenDrag and touches.has(event.index):
+		touches[event.index] = event.position
+		if touches.size() == 2:
+			var points := touches.values()
+			zoom_at(pinch_scale * points[0].distance_to(points[1]) / pinch_span, (points[0] + points[1]) / 2.0)
+
+func zoom_at(value: float, point: Vector2):
+	var local := point - Vector2(MAP_ORIGIN)
+	var at := camera_cell + local / (TILE * dungeon_scale)
+	dungeon_scale = clampf(value, 0.58, 1.25)
+	camera_cell = clamp_camera(at - local / (TILE * dungeon_scale))
+	camera_panned = true
+
 func _unhandled_input(event):
+	if pinching:
+		if touches.is_empty() and event is InputEventMouseButton and not event.pressed:
+			pinching = false
+		elif touches.is_empty() and event is InputEventMouseButton and event.pressed:
+			pinching = false
+		else:
+			return
+		if not event.pressed:
+			return
+	if not game.base and event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+		zoom_at(dungeon_scale * (1.12 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 0.89), event.position)
+		return
 	if event is InputEventMouseMotion and pointer_down and not game.base and not inventory_open:
+		if not event.button_mask & MOUSE_BUTTON_MASK_LEFT:
+			pointer_down = false
+			return
 		var movement_delta: Vector2 = event.position - pointer_start
 		if movement_delta.length() > 8:
 			dragging = true
 			camera_panned = true
-			camera_cell = clamp_camera(camera_start - movement_delta / (TILE * DUNGEON_SCALE))
+			camera_cell = clamp_camera(camera_start - movement_delta / (TILE * dungeon_scale))
 			route.clear()
 		return
 	if not event is InputEventMouseButton or event.button_index != MOUSE_BUTTON_LEFT:
 		return
 	if event.pressed:
-		pointer_down = Rect2(16, 64, 480, 416).has_point(event.position)
+		pointer_down = world_rect().has_point(event.position)
 		pointer_start = event.position
 		camera_start = camera_cell
 		dragging = false
@@ -190,13 +254,20 @@ func _unhandled_input(event):
 	if not game.base and Rect2(406, 4, Model.W * 3, Model.H * 3).has_point(event.position):
 		camera_panned = true
 		route.clear()
-		camera_cell = clamp_camera((event.position - Vector2(406, 4)) / 3.0 - Vector2(DUNGEON_SIZE / 2))
+		camera_cell = clamp_camera((event.position - Vector2(406, 4)) / 3.0 - view_cells() / 2.0)
+		return
+	if Rect2(16, 491 + hud_offset(), 480, 208).has_point(event.position):
 		return
 	var point: Vector2 = event.position - Vector2(MAP_ORIGIN)
-	if not Rect2(Vector2.ZERO, Vector2(MAP_SIZE * TILE)).has_point(point):
+	if not Rect2(Vector2.ZERO, world_rect().size if not game.base else Vector2(MAP_SIZE * TILE)).has_point(point):
 		return
 	var target := Vector2i((point / TILE).floor())
-	if game.base and not outdoors:
+	if game.base:
+		if selected >= 0 and not game.plots.has(selected) and Rect2(24, 68, 464, 248).has_point(event.position):
+			var choice := floori((event.position.y - 109) / 39.0)
+			if game.build_plot(selected, choice):
+				selected = -1
+			return
 		if selected >= 0 and Rect2(24, 68, 464, 70).has_point(event.position):
 			if Rect2(419, 77, 58, 51).has_point(event.position):
 				building_action()
@@ -217,7 +288,7 @@ func _unhandled_input(event):
 			target = GATE
 		queue_redraw()
 	if not game.base:
-		target = Vector2i((point / (TILE * DUNGEON_SCALE) + camera_cell).floor())
+		target = Vector2i((point / (TILE * dungeon_scale) + camera_cell).floor())
 		if throw_item >= 0:
 			if game.item_action(throw_item, "throw", target):
 				throw_item = -1
@@ -237,6 +308,8 @@ func _unhandled_input(event):
 		else:
 			command(KEY_ENTER)
 		return
+	destination = target
+	route_paused = false
 	route = find_path(target)
 	if not route.is_empty():
 		camera_panned = false
@@ -280,11 +353,17 @@ func find_path(target: Vector2i) -> Array[Vector2i]:
 	return []
 
 func inventory_tap(at: Vector2):
+	if Rect2(237, 151, 178, 36).has_point(at):
+		stats_open = not stats_open
+		return
+	if stats_open and Rect2(49, 290, 415, 145).has_point(at):
+		game.spend_perk(floori((at.y - 290) / 48.0))
+		return
 	if not Rect2(28, 139, 456, 358).has_point(at) or Rect2(427, 150, 45, 42).has_point(at):
 		inventory_open = false
 		return
-	for i in range(2):
-		if Rect2(48 + i * 201, 212, 188, 62).has_point(at):
+	for i in range(4):
+		if Rect2(48 + i * 101, 212, 92, 62).has_point(at):
 			chosen_item = i
 			return
 	for i in range(3):
@@ -304,14 +383,26 @@ func draw_inventory():
 	draw_rect(Rect2(0, 0, 512, 720), Color("171423cf"))
 	panel(Rect2(28, 139, 456, 358))
 	label_at(Vector2(47, 179), "Рюкзак", 28)
+	panel(Rect2(237, 151, 178, 36))
+	label_at(Vector2(248, 177), "Рюкзак" if stats_open else "Персонаж", 19)
 	panel(Rect2(427, 150, 45, 42))
 	tile(Vector2(433, 155), 8, 206)
-	for i in range(2):
-		var bounds := Rect2(48 + i * 201, 212, 188, 62)
+	if stats_open:
+		pixel_sprite(Vector2(47, 217), 4)
+		label_at(Vector2(93, 233), "Урон %d   HP %d/%d   Уровень %d" % [game.attack_power(), game.hp, game.max_hp(), game.level], 18)
+		var worn: Array = game.equipment if game.base else game.worn
+		label_at(Vector2(93, 260), "%s · %s" % ["Клинок рубежа" if worn[0] else "Стартовое оружие", "Кольчуга" if worn[1] else "Без брони"], 17)
+		for i in range(3):
+			panel(Rect2(49, 290 + i * 48, 415, 42))
+			label_at(Vector2(62, 317 + i * 48), "%s   %d    +" % [["Удар", "Живучесть", "Защита"][i], game.perks[i]], 19)
+		label_at(Vector2(49, 463), "Свободные очки: %d" % game.free_perks(), 19)
+		return
+	for i in range(4):
+		var bounds := Rect2(48 + i * 101, 212, 92, 62)
 		panel(bounds)
 		if chosen_item == i:
 			draw_rect(bounds, Color("e9be84"), false, 2)
-		tile(bounds.position + Vector2(6, 14), 2 if i == 0 else 7, 206)
+		tile(bounds.position + Vector2(6, 14), [2, 7, 7, 5][i], 206)
 		label_at(bounds.position + Vector2(48, 40), str(game.item_count(i)), 24)
 	label_at(Vector2(47, 313), Model.ITEM_NAMES[chosen_item], 24)
 	label_at(Vector2(47, 350), Model.ITEM_DETAILS[chosen_item], 18)
@@ -323,8 +414,6 @@ func draw_inventory():
 func town_floor(pos: Vector2i) -> bool:
 	if not Rect2i(Vector2i.ZERO, MAP_SIZE).has_point(pos):
 		return false
-	if outdoors:
-		return not (pos.y in [6, 7] and pos.x in [0, 1, 2, 3, 4, 10, 11, 12, 13, 14])
 	for corner in [Vector2i(2, 4), Vector2i(10, 4), Vector2i(2, 9), Vector2i(10, 9)]:
 		if Rect2i(corner, Vector2i(3, 3)).has_point(pos):
 			return false
@@ -334,23 +423,7 @@ func building_bounds(index: int) -> Rect2:
 	var corner: Vector2i = BUILDINGS[index][0]
 	return Rect2(Vector2(MAP_ORIGIN + corner * TILE) - Vector2(8, 33), Vector2(112, 96))
 
-func switch_surface():
-	outdoors = not outdoors
-	selected = -1
-	town_hero = Vector2i(7, 10) if outdoors else TOWN_START
-	if movement:
-		movement.kill()
-	hero_display = Vector2(town_hero)
-	game.message = "Тап по дереву или камню для добычи" if outdoors else "Вы вернулись в убежище"
-	refresh()
-
 func town_action(pos: Vector2i):
-	if outdoors:
-		if pos == SURFACE_EXIT:
-			switch_surface()
-		elif SURFACE_NODES.has(pos):
-			game.gather(SURFACE_NODES[pos])
-		return
 	if pos == GATE:
 		command(KEY_ENTER if game.saved_dungeon.is_empty() else KEY_M)
 		return
@@ -362,18 +435,13 @@ func town_action(pos: Vector2i):
 	queue_redraw()
 
 func building_action():
-	match selected:
-		1:
+	match game.plots.get(selected, -1):
+		2:
 			choosing = true
 			class_preview = game.hero_class
 			refresh()
-		0:
-			if game.gold < 10:
-				game.message = "Не хватает золота"
-			else:
-				command(KEY_U)
-		3: game.order_town_job("sword" if game.workshop else "workshop")
-		4: game.order_town_job("quarry")
+		3: command(KEY_U)
+		4: game.order_town_job("sword")
 	queue_redraw()
 
 func show_impact(pos: Vector2i, color: Color):
@@ -390,7 +458,7 @@ func _process(delta):
 		town_seconds -= 1.0
 		if game.settle_town() or (game.base and not game.town_job.is_empty()):
 			queue_redraw()
-	if route.is_empty():
+	if route.is_empty() or route_paused or inventory_open:
 		return
 	next_step -= delta
 	if next_step > 0 or (not game.base and clock < effects_until):
@@ -400,7 +468,7 @@ func _process(delta):
 		slide()
 		if route.is_empty():
 			town_action(town_hero)
-		next_step = 0.12
+		next_step = 0.24
 		return
 	var threat := false
 	for at in game.enemies:
@@ -432,14 +500,17 @@ func _process(delta):
 			movement.kill()
 		town_hero = TOWN_START
 		hero_display = Vector2(town_hero)
-	if game.base or before == game.hero or not game.combat.is_empty():
+	if game.base:
 		route.clear()
+		route_paused = false
+	elif game.hero != destination and (before == game.hero or not game.combat.is_empty()):
+		route_paused = true
 	else:
 		for at in game.enemies:
-			if not threat and game.visible(at):
-				route.clear()
+			if not threat and game.visible(at) and game.hero != destination:
+				route_paused = true
 				break
-	next_step = 0.12
+	next_step = 0.24
 	refresh()
 
 func label_at(point: Vector2, value: String, size: int = 20):
@@ -462,31 +533,36 @@ func pixel_sprite(point: Vector2, kind: int):
 		tile(point + Vector2(0, bob), game.hero_class + 3, 170)
 	else:
 		tile(point + Vector2(0, bob), kind + 4, 132)
+	if kind == 4:
+		var worn: Array = game.equipment if game.base else game.worn
+		if worn[1]:
+			draw_rect(Rect2(point + Vector2(8, 17 + bob), Vector2(13, 8)), Color("8594ac"))
+		if worn[0]:
+			draw_line(point + Vector2(22, 25 + bob), point + Vector2(30, 9 + bob), Color("eab074"), 3)
 
 func panel(bounds: Rect2):
-	draw_rect(bounds, Color("181924f5"))
+	draw_rect(bounds, Color("181924ed"))
 	draw_rect(bounds, Color("655365"), false, 2)
 	draw_line(bounds.position + Vector2(4, 3), bounds.position + Vector2(bounds.size.x - 4, 3), Color("b08470"))
 
 func _draw():
-	draw_rect(Rect2(0, 0, 512, 720), Color("12141d"))
+	draw_rect(get_viewport_rect(), Color("12141d"))
 	label_at(Vector2(23, 39), "ЭКСПЕДИЦИЯ", 23)
 	draw_line(Vector2(190, 32), Vector2(235, 32), Color("735a63"), 2)
-	label_at(Vector2(246, 39), ("ОКРЕСТНОСТИ" if outdoors else "УБЕЖИЩЕ") if game.base else "ЯРУС %02d" % game.floor_no, 18)
-	if outdoors:
-		draw_surface()
-	elif game.base and not death_replay():
+	label_at(Vector2(246, 39), "УБЕЖИЩЕ" if game.base else "ЯРУС %02d" % game.floor_no, 18)
+	if game.base and not death_replay():
 		draw_town()
 	else:
 		draw_dungeon()
-	draw_rect(Rect2(16, 64, 480, 416), Color("8b6570"), false, 2)
+	draw_rect(world_rect(), Color("8b6570"), false, 2)
+	draw_set_transform(Vector2(0, hud_offset()))
 	panel(Rect2(16, 491, 480, 208))
 	pixel_sprite(Vector2(24, 503), 4)
 	label_at(Vector2(66, 519), "Ур. %d   Урон %d" % [game.level, game.attack_power()], 19)
 	draw_rect(Rect2(66, 530, 179, 8), Color("3d2636"))
 	draw_rect(Rect2(66, 530, 179.0 * game.hp / game.max_hp(), 8), Color("c86d70"))
 	label_at(Vector2(254, 539), "%d/%d" % [game.hp, game.max_hp()], 17)
-	var resources := "%d зол.   %d дер.   %d кам." % [game.gold, game.wood, game.stone]
+	var resources := "%d зол.   %d дер.   %d кам.   %d руды" % [game.gold, game.wood, game.stone, game.ore]
 	if not game.base:
 		resources = "Добыча   %d зол.   %d дер.   %d кам." % [game.pending, game.pending_wood, game.pending_stone]
 	label_at(Vector2(26, 571), resources, 20)
@@ -501,13 +577,14 @@ func _draw():
 	draw_rect(Rect2(26, 614, 245.0 * game.xp / next_level, 5), Color("c99b63"))
 	label_at(Vector2(282, 622), "Опыт %d/%d" % [game.xp, next_level], 15)
 	draw_line(Vector2(26, 629), Vector2(486, 629), Color("534553"))
+	draw_set_transform(Vector2.ZERO)
 	for i in range(HUD_KEYS.size()):
 		var key: int = HUD_KEYS[i]
 		if not buttons[key].visible:
 			continue
 		var at: Vector2 = buttons[key].position
 		panel(Rect2(at, buttons[key].size))
-		tile(at + Vector2(7, 6), 3 if key == KEY_G else 10 if key == KEY_I else i, 206)
+		tile(at + Vector2(7, 6), 1 if key == KEY_P else 10 if key == KEY_I else i, 206)
 		if key == KEY_H:
 			label_at(at + Vector2(33, 42), str(game.potions), 12)
 		if key == KEY_R:
@@ -538,23 +615,6 @@ func draw_classes():
 		panel(Rect2(135, 497, 242, 54))
 		label_at(Vector2(162, 532), "Подтвердить класс", 20)
 
-func draw_surface():
-	for y in range(MAP_SIZE.y):
-		for x in range(MAP_SIZE.x):
-			var pos := Vector2i(x, y)
-			var at := Vector2(MAP_ORIGIN + pos * TILE)
-			tile64(at, (6 if x in [6, 7, 8] else 4) + (x + y) % 2, 256)
-			if not town_floor(pos):
-				tile(at, 3, 170)
-			elif (x * 7 + y * 3) % 8 == 1 and x not in [6, 7, 8]:
-				tile(at, 1, 132)
-	for pos in SURFACE_NODES:
-		var at := Vector2(MAP_ORIGIN + pos * TILE)
-		tile(at, 1 if SURFACE_NODES[pos] == "wood" else 9, 132)
-		tile(at + Vector2(9, -11), 6, 206, Vector2(16, 16))
-	tile(Vector2(MAP_ORIGIN + SURFACE_EXIT * TILE), 0, 132)
-	pixel_sprite(Vector2(MAP_ORIGIN) + hero_display * TILE, 4)
-
 func play_combat():
 	var delay := 0.0
 	for event in game.combat:
@@ -562,7 +622,7 @@ func play_combat():
 			continue
 		var item: Dictionary = event.duplicate()
 		item.start = clock + delay
-		item.flight = 0.22 if event.style != 0 else 0.0
+		item.flight = 0.32 if event.style != 0 else 0.0
 		effects.append(item)
 		delay += 0.14 if item.flight > 0.0 else 0.075
 	if delay > 0.0:
@@ -577,9 +637,9 @@ func draw_combat():
 		if elapsed < 0:
 			continue
 		var color := Color("f27b75") if event.hero_hit else Color("f5cf93")
-		var target := Vector2(MAP_ORIGIN) + (tile_position(event.to) + Vector2(16, 15) - Vector2(MAP_ORIGIN)) * DUNGEON_SCALE
+		var target := Vector2(MAP_ORIGIN) + (tile_position(event.to) + Vector2(16, 15) - Vector2(MAP_ORIGIN)) * dungeon_scale
 		if elapsed < event.flight and (not game.base or death_replay()):
-			var origin := Vector2(MAP_ORIGIN) + (tile_position(event.from) + Vector2(16, 15) - Vector2(MAP_ORIGIN)) * DUNGEON_SCALE
+			var origin := Vector2(MAP_ORIGIN) + (tile_position(event.from) + Vector2(16, 15) - Vector2(MAP_ORIGIN)) * dungeon_scale
 			var point := origin.lerp(target, elapsed / float(event.flight))
 			var trail := (target - origin).normalized() * 12
 			color = Color("f3ce87") if event.style == 1 else Color("cda1ff")
@@ -600,6 +660,12 @@ func draw_combat():
 				draw_string(font, target + Vector2(-12, -14 - hit * 44), "−%d" % event.damage, HORIZONTAL_ALIGNMENT_LEFT, -1, 20, color)
 
 func draw_town():
+	for y in range(MAP_SIZE.y, ceili(world_rect().size.y / TILE)):
+		for x in range(MAP_SIZE.x):
+			var at := Vector2(MAP_ORIGIN + Vector2i(x, y) * TILE)
+			tile64(at, 4 + (x + y) % 2, 256)
+			if posmod(x * 11 + y * 7, 9) == 0:
+				tile(at, 1, 132)
 	for y in range(MAP_SIZE.y):
 		for x in range(MAP_SIZE.x):
 			var at := Vector2(MAP_ORIGIN + Vector2i(x, y) * TILE)
@@ -611,24 +677,32 @@ func draw_town():
 				tile(at, 1, 170)
 	for i in range(BUILDINGS.size()):
 		var bounds := building_bounds(i)
-		if i == 3 and not game.workshop:
-			draw_rect(Rect2(bounds.position + Vector2(9, 41), Vector2(94, 43)), Color("55474a"))
-			for post in [Vector2(7, 41), Vector2(80, 41), Vector2(7, 64), Vector2(80, 64)]:
-				tile(bounds.position + post, 11, 132)
+		if not game.plots.has(i):
+			draw_rect(Rect2(bounds.position + Vector2(9, 41), Vector2(94, 43)), Color("72604f"), false, 2)
+			tile(bounds.position + Vector2(38, 49), 6, 206)
 		else:
-			draw_texture_rect_region(ATLAS, bounds, Rect2(i * 112, 40, 112, 92))
+			var building: int = game.plots[i]
+			draw_texture_rect_region(ATLAS, bounds, Rect2([2, 2, 1, 0, 3][building] * 112, 40, 112, 92))
+			if building < 2:
+				tile(bounds.position + Vector2(42, 54), 1 if building == 0 else 9, 132)
 		if i == selected:
 			draw_rect(bounds, Color("e8b982"), false, 2)
 	tile(Vector2(224, 155), 0, 132, Vector2(64, 76))
 	torch(Vector2(204, 197), 0.0)
 	torch(Vector2(280, 197), 2.0)
-	tile(Vector2(230, 397), 9, 132, Vector2(56, 46))
+	if game.plots.has(4):
+		var kind: int = game.plots[4]
+		draw_texture_rect_region(ATLAS, Rect2(230, 397, 56, 46), Rect2([2, 2, 1, 0, 3][kind] * 112, 40, 112, 92))
+		if kind < 2:
+			tile(Vector2(249, 425), 1 if kind == 0 else 9, 132, Vector2(19, 19))
+	else:
+		tile(Vector2(245, 402), 6, 206)
 	tile(Vector2(321, 281), 11, 132)
 	tile(Vector2(389, 275), 0, 170)
 	tile(Vector2(62, 400), 2, 170)
 	tile(Vector2(117, 305), 3, 170)
 	draw_worker(Vector2(115, 446), Vector2(115, 289), game.timber_at, 55.0, 0)
-	if game.quarry_at:
+	if game.production.has(1):
 		draw_worker(Vector2(125, 446), Vector2(222, 395), game.quarry_at, 60.0, 2)
 	pixel_sprite(Vector2(MAP_ORIGIN) + hero_display * TILE, 4)
 	if selected >= 0:
@@ -645,20 +719,22 @@ func draw_worker(from: Vector2, to: Vector2, started: int, cycle: float, kind: i
 		draw_rect(Rect2(at + Vector2(18, 8 + roundf(sin(clock * 14) * 4)), Vector2(3, 3)), Color("f2bb80"))
 
 func draw_building_panel():
+	if not game.plots.has(selected):
+		panel(Rect2(24, 68, 464, 248))
+		label_at(Vector2(38, 97), "Что построить?", 23)
+		for i in range(Model.BUILD_NAMES.size()):
+			var bounds := Rect2(35, 109 + i * 39, 442, 36)
+			panel(bounds)
+			label_at(bounds.position + Vector2(10, 25), "%s · %d дер. / %d кам." % [Model.BUILD_NAMES[i], Model.BUILD_WOOD[i], Model.BUILD_STONE[i]], 17)
+		return
+	var kind: int = game.plots[selected]
 	panel(Rect2(24, 68, 464, 70))
-	var title: String = BUILDINGS[selected][2] if selected < 4 else "Каменоломня"
-	var detail := [
-		"Улучшить оружие · 10 золота",
-		"Сменить класс в убежище",
-		"Сюда поступает добыча после возвращения",
-		"Заказать меч · 2 дер., 3 кам., 5 зол." if game.workshop else "Построить · 5 дерева, 5 камня",
-		"Добывает камень в минуту" if game.quarry_at else "Построить · 8 дерева, 5 золота",
-	]
-	label_at(Vector2(38, 96), title, 23)
-	label_at(Vector2(38, 121), detail[selected], 17)
-	if selected in [0, 1, 3, 4] and not (selected == 4 and game.quarry_at):
+	label_at(Vector2(38, 96), Model.BUILD_NAMES[kind], 23)
+	var info := ["Добывает дерево", "Добывает камень и руду", "Сменить класс", "Улучшить оружие · 10 зол. + 1 руда", "Заказать клинок"]
+	label_at(Vector2(38, 121), info[kind], 17)
+	if kind >= 2:
 		panel(Rect2(419, 77, 58, 51))
-		tile(Vector2(431, 86), 5 if selected == 0 else 1 if selected == 1 else 7 if selected == 3 and game.workshop else 6, 206)
+		tile(Vector2(431, 86), 1 if kind == 2 else 5, 206)
 
 func torch(at: Vector2, phase: float):
 	var beat := sin(clock * 9.0 + phase)
@@ -667,11 +743,11 @@ func torch(at: Vector2, phase: float):
 	draw_rect(Rect2(at + Vector2(16, 5 - fposmod(clock * 13.0 + phase, 8.0)), Vector2(2, 2)), Color("fed58a"))
 
 func draw_dungeon():
-	draw_set_transform(Vector2(MAP_ORIGIN) * (1.0 - DUNGEON_SCALE), 0, Vector2.ONE * DUNGEON_SCALE)
-	draw_rect(Rect2(MAP_ORIGIN, DUNGEON_SIZE * TILE), Color("11151d"))
+	draw_set_transform(Vector2(MAP_ORIGIN) * (1.0 - dungeon_scale), 0, Vector2.ONE * dungeon_scale)
+	draw_rect(Rect2(Vector2(MAP_ORIGIN), view_cells() * TILE), Color("11151d"))
 	var first := Vector2i(camera_cell.floor())
-	for y in range(DUNGEON_SIZE.y + 1):
-		for x in range(DUNGEON_SIZE.x + 1):
+	for y in range(ceili(view_cells().y) + 1):
+		for x in range(ceili(view_cells().x) + 1):
 			var pos := first + Vector2i(x, y)
 			if not game.seen.has(pos):
 				continue
@@ -679,7 +755,11 @@ func draw_dungeon():
 			var lit: bool = game.visible(pos)
 			var variation := posmod(pos.x * 7 + pos.y * 13, 2)
 			if not game.tiles.has(pos):
-				tile64(at, 2 + variation + (8 if game.floor_no == 2 else 12 if game.floor_no == 3 else 0), 256)
+				draw_rect(Rect2(at, Vector2(32, 32)), Color("171923"))
+				if game.tiles.has(pos + Vector2i.DOWN):
+					draw_rect(Rect2(at + Vector2(0, 23), Vector2(32, 9)), Color("55505c"))
+				if game.tiles.has(pos + Vector2i.RIGHT):
+					draw_rect(Rect2(at + Vector2(25, 0), Vector2(7, 32)), Color("494651"))
 				if lit and posmod(pos.x * 7 + pos.y * 11, 9) == 1:
 					tile64(at, 0, 320)
 				if lit and posmod(pos.x * 13 + pos.y * 9, 17) == 2:
@@ -695,6 +775,11 @@ func draw_dungeon():
 				draw_rect(Rect2(at + Vector2(13, 16 + roundf(sin(clock * 12))), Vector2(8, 4)), Color("efd39857"))
 			if not lit:
 				draw_rect(Rect2(at, Vector2(32, 32)), Color("110f1b9a"))
+			if game.doors.has(pos):
+				var open: bool = game.doors[pos]
+				draw_rect(Rect2(at + Vector2(5, 10), Vector2(22, 13)), Color("a87956") if not open else Color("3b2d38"), not open, 2)
+				if not open:
+					draw_rect(Rect2(at + Vector2(20, 15), Vector2(3, 3)), Color("f6ca83"))
 			if pos == game.exit_pos or pos == game.stairs:
 				tile(at, 10, 132)
 			if lit and (game.loot.has(pos) or game.ground.has(pos)):
@@ -704,7 +789,7 @@ func draw_dungeon():
 				var sprite_at := at
 				if enemy_motion.has(pos):
 					var trace: Array = enemy_motion[pos]
-					sprite_at = tile_position(trace[0]).lerp(at, clampf((clock - trace[1]) / 0.10, 0, 1))
+					sprite_at = tile_position(trace[0]).lerp(at, clampf((clock - trace[1]) / 0.20, 0, 1))
 				pixel_sprite(sprite_at, kind)
 				if kind == 3:
 					draw_rect(Rect2(at + Vector2(6, 3), Vector2(20, 3)), Color("e1a962"))
@@ -725,9 +810,9 @@ func draw_dungeon():
 		draw_rect(Rect2(tile_position(waypoint) + Vector2(14, 14), Vector2(4, 4)), Color("e9b880"))
 	draw_set_transform(Vector2.ZERO)
 	draw_rect(Rect2(0, 58, 512, 6), Color("12141d"))
-	draw_rect(Rect2(0, 64, 16, 416), Color("12141d"))
-	draw_rect(Rect2(496, 64, 16, 416), Color("12141d"))
-	draw_rect(Rect2(0, 480, 512, 11), Color("12141d"))
+	draw_rect(Rect2(0, 64, 16, world_rect().size.y), Color("12141d"))
+	draw_rect(Rect2(496, 64, 16, world_rect().size.y), Color("12141d"))
+	draw_rect(Rect2(0, 699 + hud_offset(), 512, 21), Color("12141d"))
 	var mini := Vector2(404, 2)
 	draw_rect(Rect2(mini, Vector2(Model.W * 3 + 4, Model.H * 3 + 4)), Color("11151d"))
 	for pos in game.seen:
