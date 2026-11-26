@@ -18,6 +18,7 @@ func _initialize():
 	check_progression()
 	check_economy_and_forge()
 	check_world_expansion()
+	check_pre_release_save()
 	var model := Model.new()
 	model.save_path = "user://smoke.dat"
 	DirAccess.remove_absolute(model.save_path)
@@ -186,6 +187,26 @@ func _initialize():
 	if failures == 0:
 		print("PASS Godot model: 100 seeds × 3 floors, loot, traps, fog memory, diagonals, three cycles, resume, death, stable enemy turns, offline town, failed write, corrupt save")
 	call_deferred("check_scene")
+
+func check_pre_release_save() -> void:
+	var game := Model.new()
+	game.save_path = "user://rc-save-smoke.dat"
+	game.gold = 18
+	game.start_run()
+	game.enter_floor(2, false)
+	var original := SaveStore.read_raw(game.save_path)
+	var damaged := original.duplicate(true)
+	damaged.floors[1].chests = {Vector2i(2, 2): {"opened": false, "gold": 8, "item": 99}}
+	verify(SaveStore.write_snapshot(game.save_path, damaged) == OK, "Failed to create damaged fixture")
+	game.load_game()
+	verify(game.floor_no == 2 and game.gold == 18 and not game.save_write_locked, "Invalid nested floor was not recovered from backup")
+	var newer := original.duplicate(true)
+	newer.version += 1
+	verify(SaveStore.write_snapshot(game.save_path, newer) == OK, "Failed to create forward save fixture")
+	game.load_game()
+	verify(game.save_write_locked and game.save_game() == ERR_INVALID_DATA and SaveStore.read_raw(game.save_path) == newer, "Downgrade overwrote a future save")
+	DirAccess.remove_absolute(game.save_path)
+	DirAccess.remove_absolute(game.save_path + ".bak")
 
 func check_world_expansion() -> void:
 	var generator = preload("res://systems/dungeon.gd")
@@ -598,6 +619,11 @@ func check_scene():
 	scene.game.hero = scene.game.exit_pos
 	scene.command(KEY_ENTER)
 	verify(scene.game.base and scene.hero_display == Vector2(scene.TOWN_START), "Evacuation did not restore the town hero")
+	var saved_id: String = scene.game.saved_dungeon.run_id
+	scene.command(KEY_ENTER)
+	verify(scene.game.base and scene.confirm_new_run and scene.game.saved_dungeon.run_id == saved_id, "New run unexpectedly replaced the parked expedition")
+	scene.command(KEY_M)
+	verify(not scene.game.base and scene.game.run_id == saved_id and not scene.confirm_new_run, "Continue did not restore the parked expedition")
 	DirAccess.remove_absolute(scene.game.save_path)
 	DirAccess.remove_absolute(scene.game.save_path + ".bak")
 	scene.free()

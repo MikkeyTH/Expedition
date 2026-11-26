@@ -3,13 +3,19 @@ extends RefCounted
 const VERSION := 2
 const Dungeon = preload("res://systems/dungeon.gd")
 
-static func read_snapshot(path: String) -> Dictionary:
+static func read_raw(path: String) -> Dictionary:
 	var file := FileAccess.open(path, FileAccess.READ)
 	if not file:
 		return {}
 	var data = file.get_var()
 	if not data is Dictionary:
 		return {}
+	return data
+
+static func read_snapshot(path: String) -> Dictionary:
+	return decode(read_raw(path))
+
+static func decode(data: Dictionary) -> Dictionary:
 	match data.get("version"):
 		1: return migrate_v1(data)
 		VERSION: return data
@@ -48,3 +54,31 @@ static func write_snapshot(path: String, state: Dictionary) -> Error:
 	var result := file.get_error()
 	file.close()
 	return DirAccess.rename_absolute(temporary, path) if result == OK else result
+
+static func valid_floor(record: Dictionary, require_terrain: bool) -> bool:
+	for key in ["tiles", "seen", "enemies", "loot"]:
+		if (require_terrain or record.has(key)) and not record.get(key) is Dictionary:
+			return false
+	for pos in record.get("enemies", {}):
+		var enemy = record.enemies[pos]
+		if not pos is Vector2i or not record.get("tiles", {}).has(pos) or not enemy is Dictionary:
+			return false
+		for field in ["id", "kind", "hp", "damage"]:
+			if not enemy.get(field) is int:
+				return false
+		if enemy.kind not in [0, 1, 2, 3] or enemy.hp <= 0:
+			return false
+	for key in ["ground", "doors", "chests", "traps", "floors"]:
+		if record.has(key) and not record[key] is Dictionary:
+			return false
+	for pos in record.get("chests", {}):
+		var chest = record.chests[pos]
+		if not chest is Dictionary or not chest.get("gold") is int or not chest.get("item") is int or not chest.get("opened") is bool:
+			return false
+		if chest.gold < 0 or chest.item not in [0, 2, 3, 4]:
+			return false
+	for floor_id in record.get("floors", {}):
+		var floor_data = record.floors[floor_id]
+		if not floor_id is int or floor_id < 1 or not floor_data is Dictionary or floor_data.has("floors") or not valid_floor(floor_data, true):
+			return false
+	return true
