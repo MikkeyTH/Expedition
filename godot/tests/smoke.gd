@@ -14,6 +14,7 @@ func verify(condition: bool, description: String):
 func _initialize():
 	check_save_upgrade()
 	check_dungeon_features()
+	check_inventory_and_town()
 	var model := Model.new()
 	model.save_path = "user://smoke.dat"
 	DirAccess.remove_absolute(model.save_path)
@@ -183,6 +184,42 @@ func _initialize():
 		print("PASS Godot model: 100 seeds × 3 floors, loot, traps, fog memory, diagonals, three cycles, resume, death, stable enemy turns, offline town, failed write, corrupt save")
 	call_deferred("check_scene")
 
+func check_inventory_and_town() -> void:
+	var game := Model.new()
+	game.save_path = "user://inventory-town-smoke.dat"
+	game.wood = 30
+	game.stone = 20
+	game.gold = 30
+	verify(game.build_plot(Vector2i(3, 4), 0, 100), "Could not enqueue sawmill")
+	verify(game.build_plot(Vector2i(11, 4), 4, 100), "Could not enqueue workshop")
+	verify(game.plots.is_empty() and game.construction_queue[1].start == 112, "Construction did not serialize")
+	var loaded := Model.new()
+	loaded.save_path = game.save_path
+	loaded.load_game()
+	verify(loaded.construction_queue.size() == 2, "Construction queue not persisted")
+	verify(loaded.settle_town(155) and loaded.workshop, "Offline workshop was not completed")
+	verify(loaded.queue_recipe(155) and loaded.queue_recipe(155), "Production queue rejected a funded order")
+	game.load_game()
+	verify(game.production_queue.size() == 2 and game.production_queue[1].end == 205, "Production queue did not persist")
+	verify(not game.settle_town(120) and game.crafted_blades == 0, "Clock rollback completed production")
+	verify(game.settle_town(205) and game.crafted_blades == 2, "Offline queued craft did not complete")
+	verify(not game.settle_town(205) and game.crafted_blades == 2, "Offline craft duplicated")
+	verify(game.claim_recipe() and game.banked_gear[0] == 1, "Crafted item could not be collected")
+	game.banked_gear = [14, 0]
+	game.banked_supplies = [2, 2]
+	verify(game.pack_slots().size() == 16 and not game.can_take_item(2) and game.can_take_item(0), "Pack capacity or stack rules failed")
+	verify(game.equip_item(2, 0) and game.equip_item(2, 1), "Could not equip both hands")
+	game.banked_greatswords = 1
+	verify(game.equip_item(4, 1) and game.banked_hands == [4, -1] and game.banked_gear[0] == 14, "Two-handed weapon did not replace both hands")
+	game.start_run()
+	game.enemies.clear()
+	var before: int = game.potions
+	game.change_item_count(0, 1)
+	game.return_base(false)
+	verify(game.banked_hands == [4, -1] and game.banked_supplies[0] == before, "Death changed permanent inventory or kept new loot")
+	DirAccess.remove_absolute(game.save_path)
+	DirAccess.remove_absolute(game.save_path + ".bak")
+
 func check_dungeon_features() -> void:
 	var game := Model.new()
 	game.save_path = "user://dungeon-features-smoke.dat"
@@ -307,6 +344,8 @@ func check_scene():
 	verify(scene.selected == Vector2i(4, 4), "Free plot did not open construction menu")
 	tap.position = scene.TOWN_OFFSET + Vector2(445, 125)
 	scene._unhandled_input(tap)
+	verify(scene.game.construction_queue.size() == 1, "Sawmill was not queued")
+	scene.game.settle_town(scene.game.construction_queue[0].end)
 	verify(scene.game.plots.get(Vector2i(4, 4)) == 0, "Sawmill was not built on selected plot")
 	var timber_time: int = scene.game.timber_at
 	verify(scene.game.settle_town(timber_time + 55) and scene.game.wood == 1, "Sawmill did not produce wood")
@@ -340,7 +379,7 @@ func check_scene():
 	scene._unhandled_input(tap)
 	verify(scene.game.potions == 1 and scene.game.ground[Vector2i(5, 2)][0] == 1, "Dropping did not place a potion at the hero")
 	scene.command(KEY_I)
-	tap.position = scene.overlay_offset() + Vector2(175, 237)
+	tap.position = scene.overlay_offset() + Vector2(112, 226)
 	scene._unhandled_input(tap)
 	tap.position = scene.overlay_offset() + Vector2(400, 435)
 	scene._unhandled_input(tap)
