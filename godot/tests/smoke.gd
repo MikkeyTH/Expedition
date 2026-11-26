@@ -13,26 +13,38 @@ func verify(condition: bool, description: String):
 
 func _initialize():
 	check_save_upgrade()
+	check_dungeon_features()
 	var model := Model.new()
 	model.save_path = "user://smoke.dat"
 	DirAccess.remove_absolute(model.save_path)
 	DirAccess.remove_absolute(model.save_path + ".bak")
-	for seed_value in range(100):
-		model.generate(seed_value)
-		var reachable := {model.exit_pos: true}
-		var queue: Array[Vector2i] = [model.exit_pos]
-		var index := 0
-		while index < queue.size():
-			var at := queue[index]
-			index += 1
-			for delta in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
-				var next: Vector2i = at + delta
-				if model.tiles.has(next) and not reachable.has(next):
-					reachable[next] = true
-					queue.append(next)
-		verify(reachable.has(model.stairs) and reachable.size() == model.tiles.size(), "Unreachable tiles: %d" % seed_value)
-		model.generate(seed_value)
-		verify(reachable.size() == model.tiles.size() and model.tiles.keys().all(func(pos): return reachable.has(pos)), "Seed changed the layout")
+	for depth in range(1, 4):
+		model.floor_no = depth
+		for seed_value in range(100):
+			model.generate(seed_value)
+			var reachable := {model.exit_pos: true}
+			var queue: Array[Vector2i] = [model.exit_pos]
+			var index := 0
+			while index < queue.size():
+				var at := queue[index]
+				index += 1
+				for delta in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
+					var next: Vector2i = at + delta
+					if model.tiles.has(next) and not reachable.has(next):
+						reachable[next] = true
+						queue.append(next)
+			verify(reachable.has(model.stairs) and reachable.size() == model.tiles.size(), "Unreachable tiles: %d" % seed_value)
+			verify(model.chests.size() == 1 and model.traps.size() == 2 and not model.room_kind.is_empty(), "Missing special room features")
+			verify(model.chests.keys().all(func(pos): return reachable.has(pos) and model.special_room.has_point(pos)), "Special chest is unreachable")
+			var types := {}
+			for enemy in model.enemies.values():
+				types[enemy.kind] = true
+			verify(types.has(0) and types.has(1) and types.has(2) and types.has(3) == (model.floor_no == 3), "Unexpected enemy roster")
+			var snapshot := model.floor_snapshot().duplicate(true)
+			model.generate(seed_value)
+			verify(snapshot == model.floor_snapshot(), "Seed changed floor contents")
+			verify(reachable.size() == model.tiles.size() and model.tiles.keys().all(func(pos): return reachable.has(pos)), "Seed changed the layout")
+	model.floor_no = 1
 	model.hero = Vector2i(1, 1)
 	model.tiles = {model.hero: true, Vector2i(2, 2): true}
 	verify(not model.legal(model.hero, Vector2i(2, 2)), "Blocked diagonal opened")
@@ -168,8 +180,60 @@ func _initialize():
 	verify(no_backup.base and no_backup.gold == 0 and no_backup.message == "Сохранение повреждено", "Corrupt save was not rejected")
 	DirAccess.remove_absolute(model.save_path)
 	if failures == 0:
-		print("PASS Godot model: 100 seeds, diagonals, three cycles, resume, death, stable enemy turns, offline town, failed write, corrupt save")
+		print("PASS Godot model: 100 seeds × 3 floors, loot, traps, fog memory, diagonals, three cycles, resume, death, stable enemy turns, offline town, failed write, corrupt save")
 	call_deferred("check_scene")
+
+func check_dungeon_features() -> void:
+	var game := Model.new()
+	game.save_path = "user://dungeon-features-smoke.dat"
+	game.rng.seed = 582
+	game.start_run()
+	game.enemies.clear()
+	var chest: Vector2i = game.chests.keys()[0]
+	var trap: Vector2i = game.traps.keys()[0]
+	game.hero = trap + Vector2i.UP
+	var before: int = game.hp
+	game.step(Vector2i.DOWN)
+	verify(not game.traps[trap] and game.hp == before - Balance.TRAP_DAMAGE[0], "Trap did not fire once")
+	game.step(Vector2i.UP)
+	game.step(Vector2i.DOWN)
+	verify(game.hp == before - Balance.TRAP_DAMAGE[0], "Spent plate fired again")
+	game.hero = chest + Vector2i.LEFT
+	game.step(Vector2i.RIGHT)
+	var reward: int = game.pending
+	verify(game.chests[chest].opened and reward == Balance.CHEST_GOLD[0], "Chest reward missing")
+	game.enter_floor(2, false)
+	game.enemies.clear()
+	game.enter_floor(3, false)
+	verify(game.enemies.values().any(func(enemy): return enemy.kind == 3), "Third floor lost its guardian")
+	game.enter_floor(2, true)
+	game.enter_floor(1, true)
+	var reloaded := Model.new()
+	reloaded.save_path = game.save_path
+	reloaded.load_game()
+	verify(reloaded.chests[chest].opened and not reloaded.traps[trap] and reloaded.pending == reward, "Floor state was lost after travel and reload")
+	reloaded.enemies.clear()
+	reloaded.hero = chest + Vector2i.LEFT
+	reloaded.step(Vector2i.RIGHT)
+	verify(reloaded.pending == reward, "Chest duplicated its reward")
+	verify(reloaded.use_return_scroll() and reloaded.gold == reward, "Evacuation failed to bank chest reward")
+	reloaded.start_run(true)
+	verify(reloaded.chests[chest].opened and not reloaded.traps[trap], "Evacuation reset dungeon features")
+	reloaded.tiles = {}
+	reloaded.hero = Vector2i(4, 4)
+	for x in range(4, 13):
+		reloaded.tiles[Vector2i(x, 4)] = true
+	reloaded.seen.clear()
+	reloaded.doors = {Vector2i(5, 4): false}
+	var beyond := Vector2i(6, 4)
+	reloaded.update_seen()
+	verify(not reloaded.visible(beyond) and not reloaded.seen.has(beyond), "Closed door leaked visibility")
+	reloaded.doors[Vector2i(5, 4)] = true
+	reloaded.update_seen()
+	reloaded.hero = Vector2i(13, 4)
+	verify(reloaded.seen.has(beyond) and not reloaded.visible(beyond), "Explored cell lost fog memory")
+	DirAccess.remove_absolute(game.save_path)
+	DirAccess.remove_absolute(game.save_path + ".bak")
 
 func check_save_upgrade() -> void:
 	var game := Model.new()

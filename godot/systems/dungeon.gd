@@ -13,52 +13,75 @@ static func carve(tiles: Dictionary, pos: Vector2i) -> void:
 
 static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vector2i, floor_no: int, level: int, run_id: String) -> Dictionary:
 	var tiles := {}
+	var neighbors := [[0, 1], [1, 2], [0, 3], [1, 4], [2, 5], [3, 4], [4, 5]]
+	var centers := [Vector2i(4, 4), Vector2i(12, 4), Vector2i(20, 4), Vector2i(4, 13), Vector2i(12, 13), Vector2i(20, 14)]
+	var room_kind: String = ["Караульная", "Затопленная кладовая", "Зал хранителя"][floor_no - 1]
+	var special_index: int = [2, 3, 4][floor_no - 1]
+	var special := Rect2i()
+	for index in range(centers.size()):
+		var center: Vector2i = centers[index]
+		var half := Vector2i(rng.randi_range(2, 3), rng.randi_range(2, 3))
+		if index == special_index:
+			half = Vector2i(3, 2) if floor_no == 2 else Vector2i(3, 3)
+		var room := Rect2i(center - half, half * 2 + Vector2i.ONE)
+		for y in range(room.position.y, room.end.y):
+			for x in range(room.position.x, room.end.x):
+				carve(tiles, Vector2i(x, y))
+		if index == special_index:
+			special = room
+	for link in neighbors:
+		connect_cells(tiles, centers[link[0]], centers[link[1]], rng.randi_range(0, 1) == 0)
+	connect_cells(tiles, exit_pos, centers[0], true)
+	connect_cells(tiles, stairs, centers[5], false)
+
 	var enemies := {}
 	var loot := {}
 	var ground := {}
 	var doors := {}
-	var last = exit_pos
-	for i in range(8):
-		var c = Vector2i(rng.randi_range(3,W-4),rng.randi_range(3,H-4))
-		if i==7: c=stairs
-		for x in range(c.x-2,c.x+3):
-			for y in range(c.y-2,c.y+3): carve(tiles, Vector2i(x,y))
-		while last.x != c.x:
-			last.x += signi(c.x-last.x); carve(tiles, last)
-		while last.y != c.y:
-			last.y += signi(c.y-last.y); carve(tiles, last)
-	carve(tiles, exit_pos)
-	var cells = tiles.keys()
+	var chest_pos := special.get_center() + Vector2i(1, -1)
+	var chests := {chest_pos: {"gold": Balance.CHEST_GOLD[floor_no - 1], "item": Balance.CHEST_ITEMS[floor_no - 1], "opened": false}}
+	var traps := {}
+	for offset in [Vector2i(-2, 1), Vector2i(2, 1)]:
+		traps[special.get_center() + offset] = true
+	if floor_no == Balance.MAX_DEPTH:
+		add_enemy(enemies, special.get_center(), 3, floor_no, level, run_id)
+	var cells := tiles.keys()
 	for i in range(cells.size() - 1, 0, -1):
 		var j := rng.randi_range(0, i)
 		var cell = cells[i]
 		cells[i] = cells[j]
 		cells[j] = cell
-	for p in cells:
-		if p.distance_to(exit_pos)<5 or p==stairs: continue
+	for pos in cells:
+		if pos.distance_to(exit_pos) < 5 or pos == stairs or enemies.has(pos) or chests.has(pos) or traps.has(pos):
+			continue
 		if enemies.size() < 5 + floor_no * 2:
-			var id := int(enemies.size())
-			var kind := posmod(id, 3)
-			var boss: bool = floor_no == Balance.MAX_DEPTH and id == 0
-			if boss:
-				kind = 3
-			var stats := Balance.enemy_stats(kind, level, floor_no)
-			enemies[p] = {
-				"id": id, "uid": enemy_uid(run_id, floor_no, id), "kind": kind,
-				"hp": stats.x, "damage": stats.y,
-			}
+			add_enemy(enemies, pos, enemies.size() % 3, floor_no, level, run_id)
 		elif loot.size() < 9:
-			loot[p] = {"kind": loot.size() % 3, "count": rng.randi_range(3, 9) * floor_no}
+			loot[pos] = {"kind": loot.size() % 3, "count": rng.randi_range(3, 9) * floor_no}
 		elif ground.size() < 3:
-			ground[p] = {[Balance.Item.BLADE, Balance.Item.MAIL, Balance.Item.KNIFE][ground.size()]: 1}
+			ground[pos] = {[Balance.Item.BLADE, Balance.Item.MAIL, Balance.Item.KNIFE][ground.size()]: 1}
 	for pos in tiles:
-		if pos.distance_to(exit_pos) < 4 or pos.distance_to(stairs) < 2 or enemies.has(pos) or loot.has(pos) or ground.has(pos):
+		if pos.distance_to(exit_pos) < 4 or pos.distance_to(stairs) < 2 or enemies.has(pos) or loot.has(pos) or ground.has(pos) or chests.has(pos) or traps.has(pos):
 			continue
-		if door_axis(tiles, pos) == 0:
-			continue
-		if doors.keys().all(func(other): return Vector2i(other).distance_to(pos) >= 4):
+		if door_axis(tiles, pos) != 0 and doors.keys().all(func(other): return Vector2i(other).distance_to(pos) >= 4):
 			doors[pos] = false
-	return {"tiles": tiles, "enemies": enemies, "loot": loot, "ground": ground, "doors": doors}
+	return {
+		"tiles": tiles, "enemies": enemies, "loot": loot, "ground": ground, "doors": doors,
+		"chests": chests, "traps": traps, "special_room": special, "room_kind": room_kind,
+	}
+
+static func connect_cells(tiles: Dictionary, start: Vector2i, end: Vector2i, horizontal_first: bool) -> void:
+	var at := start
+	carve(tiles, at)
+	for axis in ([0, 1] if horizontal_first else [1, 0]):
+		while at[axis] != end[axis]:
+			at[axis] += signi(end[axis] - at[axis])
+			carve(tiles, at)
+
+static func add_enemy(enemies: Dictionary, pos: Vector2i, kind: int, depth: int, level: int, run_id: String) -> void:
+	var ordinal := enemies.size()
+	var stats := Balance.enemy_stats(kind, level, depth)
+	enemies[pos] = {"id": ordinal, "uid": enemy_uid(run_id, depth, ordinal), "kind": kind, "hp": stats.x, "damage": stats.y}
 
 static func door_axis(tiles: Dictionary, pos: Vector2i) -> int:
 	if not tiles.has(pos):
