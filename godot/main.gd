@@ -66,6 +66,7 @@ var shop_page := 0
 var shop_item := 0
 var shop_socket := 0
 var confirm_rebirth := false
+var confirm_new_run := false
 const Economy = preload("res://systems/economy.gd")
 const World = preload("res://systems/world.gd")
 const Forge = preload("res://systems/forge.gd")
@@ -163,6 +164,8 @@ func clamp_camera(value: Vector2) -> Vector2:
 	return value.clamp(Vector2(-32768, -32768), Vector2(32768, 32768))
 
 func command(key):
+	if key != KEY_ENTER:
+		confirm_new_run = false
 	if key == KEY_ESCAPE and (ability_open or pending_ability >= 0):
 		confirm_rebirth = false
 		ability_open = false
@@ -214,6 +217,13 @@ func command(key):
 		return
 	if choosing or (not game.base and clock < effects_until and key != KEY_R):
 		return
+	if game.base and key == KEY_ENTER and not game.saved_dungeon.is_empty():
+		if not confirm_new_run:
+			confirm_new_run = true
+			game.message = "Новая вылазка заменит сохранённую. Нажмите ещё раз или выберите продолжение."
+			queue_redraw()
+			return
+	confirm_new_run = false
 	route.clear()
 	var before: Vector2i = game.hero
 	var previous_floor: int = game.floor_no
@@ -819,8 +829,14 @@ func draw_hud():
 	var notice: String = game.message
 	if game.base and not game.town_job.is_empty():
 		notice = "Работа · осталось %d сек." % maxi(0, game.town_job.end - int(Time.get_unix_time_from_system()))
-	if game.last_save_error != OK:
+	if game.save_write_locked:
+		notice = "Запись отключена. Прежнее сохранение защищено."
+	elif game.last_save_error != OK:
 		notice = "Ошибка записи сохранения"
+	elif game.base and notice == "Добро пожаловать":
+		notice = "Коснитесь ворот, чтобы начать вылазку."
+	elif not game.base and notice == "Вылазка началась":
+		notice = "Коснитесь клетки для движения. Верхняя лестница или свиток в рюкзаке вернут домой."
 	if not game.base and (game.ward_turns > 0 or game.weakened_turns > 0):
 		label_at(Vector2(18, 258), "Оберег %d · ослабление %d" % [game.ward_turns, game.weakened_turns], 16)
 	if game.base:
@@ -835,7 +851,12 @@ func draw_hud():
 		if key == KEY_F:
 			label_at(at + Vector2(12, 30), "Торговец и ремесло" if game.base else "Способности", 19)
 			continue
-		tile(at + Vector2(11, 10), 1 if key in [KEY_P, KEY_M] else 10 if key == KEY_I else 5 if key == KEY_B else 4 if key in [KEY_ESCAPE, KEY_SPACE] else 2 if key == KEY_H else 0, 206)
+		if key == KEY_SPACE:
+			var ink := Color("e8d4ad")
+			draw_arc(at + Vector2(27, 28), 10.0, -2.6, 1.65, 16, ink, 2.5)
+			draw_colored_polygon(PackedVector2Array([at + Vector2(17, 21), at + Vector2(25, 21), at + Vector2(19, 29)]), ink)
+			continue
+		tile(at + Vector2(11, 10), 1 if key in [KEY_P, KEY_M] else 10 if key == KEY_I else 5 if key == KEY_B else 4 if key == KEY_ESCAPE else 2 if key == KEY_H else 0, 206)
 		if key == KEY_H:
 			label_at(at + Vector2(39, 47), str(game.potions), 13)
 
@@ -987,6 +1008,7 @@ func draw_main_menu():
 	soft_mask(Rect2(16, 20, 480, 470), true)
 	tile(Vector2(200, 105), 0, 132, Vector2(112, 132))
 	label_at(Vector2(76, 304), "Shadows Hero", 48)
+	label_at(Vector2(116, 338), "0.9.0 · Предрелизная сборка", 17)
 	panel(MENU_PLAY)
 	label_at(Vector2(122, 405), "Начать" if game.hero_class < 0 else "Продолжить", 24)
 	if game.base:
@@ -996,7 +1018,9 @@ func draw_main_menu():
 	if game.hero_class >= 0:
 		panel(MENU_SAVE)
 		label_at(Vector2(122, 544), "Сохранить игру", 22)
-	if not save_notice.is_empty():
+	if game.save_write_locked:
+		draw_multiline_string(font, Vector2(96, 588), "Сохранение защищено. Запись отключена.", HORIZONTAL_ALIGNMENT_LEFT, 330, 16, 2, Color("edb990"))
+	elif not save_notice.is_empty():
 		label_at(Vector2(98, 600), save_notice, 18)
 
 func class_bounds(index: int) -> Rect2:

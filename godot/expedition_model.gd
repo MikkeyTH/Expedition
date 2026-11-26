@@ -102,7 +102,12 @@ var weakened_turns := 0
 var timber_at := 0
 var combat: Array[Dictionary] = []
 var message = "Добро пожаловать"
+var save_write_locked := false
+
 func save_game() -> Error:
+	if save_write_locked:
+		last_save_error = ERR_INVALID_DATA
+		return last_save_error
 	var state := {
 		"version": SaveStore.VERSION, "run_id": run_id, "level": level, "xp": xp, "gold": gold, "weapon": weapon,
 		"base": base, "floor_no": floor_no, "pending": pending, "scroll": scroll,
@@ -134,17 +139,25 @@ func save_game() -> Error:
 	return last_save_error
 
 func load_game() -> void:
+	save_write_locked = false
 	var found := false
 	for path in [save_path, save_path + ".bak"]:
 		if not FileAccess.file_exists(path):
 			continue
 		found = true
-		var state := SaveStore.read_snapshot(path)
+		var raw := SaveStore.read_raw(path)
+		var version = raw.get("version")
+		if version is int and version > SaveStore.VERSION:
+			save_write_locked = true
+			message = "Сохранение создано более новой версией игры"
+			return
+		var state := SaveStore.decode(raw)
 		if not state.is_empty() and restore(state):
 			if path != save_path:
 				message = "Восстановлено из резервной копии"
 			return
 	if found:
+		save_write_locked = true
 		message = "Сохранение повреждено"
 		return
 	if save_path != "user://expedition-v1.dat" or not FileAccess.file_exists(LEGACY_SAVE):
@@ -183,12 +196,43 @@ func restore(state: Dictionary) -> bool:
 			return false
 	if not state.base and not state.tiles.has(state.hero):
 		return false
-	for pos in state.enemies:
-		var enemy = state.enemies[pos]
-		if not state.tiles.has(pos) or not enemy is Dictionary:
+	if not SaveStore.valid_floor(state, true):
+		return false
+	var parked = state.get("saved_dungeon", {})
+	if not parked is Dictionary:
+		return false
+	if not parked.is_empty():
+		if not parked.get("floor_no") is int or not SaveStore.valid_floor(parked, true):
 			return false
-		for key in ["id", "hp", "kind", "damage"]:
-			if typeof(enemy.get(key)) != TYPE_INT:
+		var parked_route = parked.get("route_kind", 0)
+		if not parked_route is int or parked_route < 0 or parked_route >= World.ROUTES.size() or parked.floor_no < 1 or (parked_route != World.Route.ABYSS and parked.floor_no > Balance.MAX_DEPTH):
+			return false
+		var returned = parked.get("return_pos", exit_pos)
+		if not returned is Vector2i or not parked.tiles.has(returned):
+			return false
+	for key in ["gear", "banked_gear", "banked_supplies", "carried_supplies", "hands", "banked_hands", "equipment", "worn"]:
+		if state.has(key):
+			var pair = state[key]
+			if not pair is Array or pair.size() != 2:
+				return false
+			for entry in pair:
+				if key in ["equipment", "worn"]:
+					if not entry is bool:
+						return false
+				elif not entry is int:
+					return false
+	for key in ["plots", "production", "relic"]:
+		if state.has(key) and not state[key] is Dictionary:
+			return false
+	for name in ["artisan_tasks", "construction_queue", "production_queue"]:
+		if not state.get(name, []) is Array:
+			return false
+		for task in state.get(name, []):
+			if not task is Dictionary or not task.get("end") is int:
+				return false
+			if name == "construction_queue" and (not task.get("cell") is Vector2i or not task.get("kind") is int or task.kind < 0 or task.kind >= Balance.BUILD_NAMES.size()):
+				return false
+			if name == "artisan_tasks" and not Economy.ORDERS.has(task.get("kind")):
 				return false
 	run_id = str(state.get("run_id", ""))
 	read_floor_features(state)
