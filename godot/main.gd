@@ -1,5 +1,7 @@
 extends Node2D
 
+const Controls = preload("res://systems/controls.gd")
+const Balance = preload("res://systems/balance.gd")
 const Model = preload("res://expedition_model.gd")
 const ATLAS = preload("res://art/expedition_atlas.png")
 const TILE := 32
@@ -88,7 +90,7 @@ func _ready():
 func refresh():
 	enemy_last.clear()
 	for pos in game.enemies:
-		enemy_last[game.enemies[pos].id] = pos
+		enemy_last[game.enemies[pos].get("uid", game.enemies[pos].id)] = pos
 	buttons[KEY_B].visible = game.base
 	buttons[KEY_ESCAPE].visible = true
 	if not main_menu and game.base and game.hero_class < 0:
@@ -170,7 +172,7 @@ func command(key):
 	var previous_floor: int = game.floor_no
 	var was_base: bool = game.base
 	var previous_hp: int = game.hp
-	game.act(key)
+	Controls.dispatch(game, key)
 	play_combat()
 	if not game.base and game.hp != previous_hp:
 		show_impact(game.hero, Color("ed826f") if game.hp < previous_hp else Color("9fd7ab"))
@@ -291,7 +293,7 @@ func _unhandled_input(event):
 			main_menu = from_menu or game.hero_class < 0
 			refresh()
 			return
-		for i in range(Model.CLASSES.size()):
+		for i in range(Balance.CLASSES.size()):
 			if class_bounds(i).has_point(event.position):
 				class_preview = i
 				return
@@ -452,8 +454,8 @@ func draw_inventory():
 			if perk_focus == i:
 				draw_rect(bounds, Color("d8b486"), false, 2)
 			var mark := " +" if game.can_spend_perk(i) else ""
-			label_at(bounds.position + Vector2(7, 25), "%s %d%s" % [Model.PERK_NAMES[i], game.perks[i], mark], 16)
-		label_at(Vector2(49, 440), Model.PERK_INFO[perk_focus], 16)
+			label_at(bounds.position + Vector2(7, 25), "%s %d%s" % [Balance.PERK_NAMES[i], game.perks[i], mark], 16)
+		label_at(Vector2(49, 440), Balance.PERK_INFO[perk_focus], 16)
 		label_at(Vector2(49, 464), "Очки: %d · повторный тап улучшает" % game.free_perks(), 16)
 		return
 	for i in range(4):
@@ -463,8 +465,8 @@ func draw_inventory():
 			draw_rect(bounds, Color("e9be84"), false, 2)
 		tile(bounds.position + Vector2(8, 8), i + 12, 132, Vector2(46, 46))
 		label_at(bounds.position + Vector2(60, 52), str(game.item_count(i)), 20)
-	label_at(Vector2(47, 313), Model.ITEM_NAMES[chosen_item], 24)
-	label_at(Vector2(47, 350), Model.ITEM_DETAILS[chosen_item], 18)
+	label_at(Vector2(47, 313), Balance.ITEM_NAMES[chosen_item], 24)
+	label_at(Vector2(47, 350), Balance.ITEM_DETAILS[chosen_item], 18)
 	for i in range(3):
 		var bounds := Rect2(45 + i * 144, 410, 132, 52)
 		panel(bounds)
@@ -660,7 +662,7 @@ func draw_main_menu():
 	draw_rect(get_viewport_rect(), Color("102127cf"))
 	soft_mask(Rect2(16, 20, 480, 470), true)
 	tile(Vector2(200, 105), 0, 132, Vector2(112, 132))
-	label_at(Vector2(103, 304), "EXPEDITION", 48)
+	label_at(Vector2(76, 304), "Shadows Hero", 48)
 	panel(MENU_PLAY)
 	label_at(Vector2(122, 405), "Начать" if game.hero_class < 0 else "Продолжить", 24)
 	if game.base:
@@ -684,24 +686,24 @@ func draw_classes():
 	var i := maxi(0, class_preview)
 	soft_mask(Rect2(75, 140, 355, 210), true)
 	draw_texture_rect_region(ATLAS, Rect2(201, 146, 102, 102), Rect2(i * 48, 432, 48, 48))
-	var name: String = Model.CLASSES[i]
+	var name: String = Balance.CLASSES[i]
 	label_at(Vector2(256 - font.get_string_size(name, HORIZONTAL_ALIGNMENT_LEFT, -1, 28).x / 2, 282), name, 28)
-	var bonus: String = Model.CLASS_BONUSES[i]
+	var bonus: String = Balance.CLASS_BONUSES[i]
 	label_at(Vector2(256 - font.get_string_size(bonus, HORIZONTAL_ALIGNMENT_LEFT, -1, 18).x / 2, 318), bonus, 18)
-	for index in range(Model.CLASSES.size()):
+	for index in range(Balance.CLASSES.size()):
 		var bounds := class_bounds(index)
 		panel(bounds)
 		if class_preview == index:
 			draw_rect(bounds, Color("d4b784"), false, 2)
 		draw_texture_rect_region(ATLAS, Rect2(bounds.position + Vector2(49, 5), Vector2(42, 42)), Rect2(index * 48, 432, 48, 48))
-		label_at(bounds.position + Vector2(11, 64), Model.CLASSES[index], 17)
+		label_at(bounds.position + Vector2(11, 64), Balance.CLASSES[index], 17)
 	panel(Rect2(100, 542, 312, 54))
 	label_at(Vector2(146, 577), "Выбрать героя", 22)
 
 func play_combat():
 	enemy_motion.clear()
 	for pos in game.enemies:
-		var id: int = game.enemies[pos].id
+		var id = game.enemies[pos].get("uid", game.enemies[pos].id)
 		if enemy_last.has(id) and enemy_last[id] != pos:
 			enemy_motion[pos] = [enemy_last[id], clock]
 	var delay := 0.0
@@ -808,14 +810,14 @@ func draw_building_panel():
 	if not game.plots.has(selected):
 		panel(Rect2(24, 68, 464, 248))
 		label_at(Vector2(38, 97), "Что построить?", 23)
-		for i in range(Model.BUILD_NAMES.size()):
+		for i in range(Balance.BUILD_NAMES.size()):
 			var bounds := Rect2(35, 109 + i * 39, 442, 36)
 			panel(bounds)
-			label_at(bounds.position + Vector2(10, 25), "%s · %d дер. / %d кам." % [Model.BUILD_NAMES[i], Model.BUILD_WOOD[i], Model.BUILD_STONE[i]], 17)
+			label_at(bounds.position + Vector2(10, 25), "%s · %d дер. / %d кам." % [Balance.BUILD_NAMES[i], Balance.BUILD_WOOD[i], Balance.BUILD_STONE[i]], 17)
 		return
 	var kind: int = game.plots[selected]
 	panel(Rect2(24, 68, 464, 70))
-	label_at(Vector2(38, 96), Model.BUILD_NAMES[kind], 23)
+	label_at(Vector2(38, 96), Balance.BUILD_NAMES[kind], 23)
 	var info := ["Добывает дерево", "Добывает камень и руду", "Сменить класс", "Улучшить оружие · 10 зол. + 1 руда", "Заказать клинок"]
 	label_at(Vector2(38, 121), info[kind], 17)
 	if kind >= 2:
