@@ -43,6 +43,7 @@ var banked_greatswords := 0
 var hands := [-1, -1]
 var banked_hands := [-1, -1]
 var active_hand := 0
+var ranged_style := 0
 var banked_supplies := [0, 0]
 var carried_supplies := [0, 0]
 var perks := [0, 0, 0, 0, 0, 0, 0, 0, 0]
@@ -64,7 +65,16 @@ var crafted_blades := 0
 var town_clock := 0
 var saved_dungeon := {}
 const OLD_PLOTS := [Vector2i(11, 6), Vector2i(3, 6), Vector2i(3, 11), Vector2i(11, 11), Vector2i(7, 11)]
+const Progression = preload("res://systems/progression.gd")
 var hero_class := -1
+var attributes := [0, 0, 0, 0, 0, 0, 0]
+var mastery := [0, 0, 0, 0, 0, 0]
+var unlocked_classes: Array = []
+var spells: Array = []
+var mana := 8
+var power_cooldown := 0
+var ward_turns := 0
+var weakened_turns := 0
 var timber_at := 0
 var combat: Array[Dictionary] = []
 var message = "Добро пожаловать"
@@ -77,13 +87,15 @@ func save_game() -> Error:
 		"wood": wood, "stone": stone, "pending_wood": pending_wood,
 		"pending_stone": pending_stone, "workshop": workshop,
 		"quarry_at": quarry_at, "town_job": town_job, "potions": potions,
-		"saved_dungeon": saved_dungeon, "hero_class": hero_class, "timber_at": timber_at,
+		"attributes": attributes, "mastery": mastery, "unlocked_classes": unlocked_classes,
+		"spells": spells, "mana": mana, "power_cooldown": power_cooldown, "ward_turns": ward_turns,
+		"weakened_turns": weakened_turns, "saved_dungeon": saved_dungeon, "hero_class": hero_class, "timber_at": timber_at,
 		"knives": knives, "ground": ground,
 		"construction_queue": construction_queue, "production_queue": production_queue,
 		"crafted_blades": crafted_blades, "resident_assignment": resident_assignment, "town_clock": town_clock,
 		"chests": chests, "traps": traps, "special_room": special_room, "room_kind": room_kind,
 		"banked_gear": banked_gear, "greatswords": greatswords, "banked_greatswords": banked_greatswords,
-		"hands": hands, "banked_hands": banked_hands, "active_hand": active_hand,
+		"ranged_style": ranged_style, "hands": hands, "banked_hands": banked_hands, "active_hand": active_hand,
 		"banked_supplies": banked_supplies, "carried_supplies": carried_supplies, "doors": doors, "equipment": equipment, "worn": worn, "gear": gear,
 		"perks": perks, "floors": floors, "plots": plots, "ore": ore, "production": production,
 	}
@@ -128,6 +140,17 @@ func restore(state: Dictionary) -> bool:
 		return false
 	if state.level < 1 or state.gold < 0 or state.weapon < 1 or state.hp < 1:
 		return false
+	if state.floor_no < 1 or state.floor_no > Balance.MAX_DEPTH:
+		return false
+	for key in ["attributes", "mastery"]:
+		if state.has(key):
+			var ranks = state[key]
+			var count := Progression.ATTRIBUTES.size() if key == "attributes" else Progression.TRAINS.size()
+			if not ranks is Array or ranks.size() != count or ranks.any(func(rank): return not rank is int or rank < 0):
+				return false
+	for key in ["spells", "unlocked_classes"]:
+		if state.has(key) and not state[key] is Array:
+			return false
 	if not state.base and not state.tiles.has(state.hero):
 		return false
 	for pos in state.enemies:
@@ -148,6 +171,7 @@ func restore(state: Dictionary) -> bool:
 	banked_greatswords = int(state.get("banked_greatswords", 0))
 	hands = state.get("hands", [Balance.Item.BLADE if worn[0] else -1, -1])
 	banked_hands = state.get("banked_hands", [Balance.Item.BLADE if equipment[0] else -1, -1])
+	ranged_style = clampi(int(state.get("ranged_style", 0)), 0, 2)
 	active_hand = clampi(int(state.get("active_hand", 0)), 0, 1)
 	banked_supplies = state.get("banked_supplies", [0, 0])
 	carried_supplies = state.get("carried_supplies", [0, 0])
@@ -165,6 +189,14 @@ func restore(state: Dictionary) -> bool:
 	crafted_blades = int(state.get("crafted_blades", 0))
 	resident_assignment = int(state.get("resident_assignment", -1))
 	town_clock = int(state.get("town_clock", 0))
+	attributes = state.get("attributes", [0, 0, 0, 0, 0, 0, 0])
+	mastery = state.get("mastery", [0, 0, 0, 0, 0, 0])
+	unlocked_classes = state.get("unlocked_classes", [hero_class] if hero_class >= 0 else [])
+	spells = state.get("spells", ["bolt"] if hero_class == 2 else [])
+	mana = clampi(int(state.get("mana", max_mana())), 0, max_mana())
+	power_cooldown = int(state.get("power_cooldown", 0))
+	ward_turns = int(state.get("ward_turns", 0))
+	weakened_turns = int(state.get("weakened_turns", 0))
 	timber_at = maxi(0, int(state.get("timber_at", 0)))
 	level = state.level
 	xp = state.xp
@@ -215,11 +247,81 @@ func restore(state: Dictionary) -> bool:
 			plots.erase(pos)
 	return true
 
-func choose_class(index: int) -> void:
-	if base and index >= 0 and index < Balance.CLASSES.size():
-		hero_class = index
-		hp = max_hp()
-		save_game()
+func class_available(index: int) -> bool:
+	return index >= 0 and index < Balance.CLASSES.size() and (hero_class < 0 or index == hero_class or index in unlocked_classes)
+
+func choose_class(index: int) -> bool:
+	if not base or not class_available(index):
+		return false
+	hero_class = index
+	if not unlocked_classes.has(index):
+		unlocked_classes.append(index)
+	if index == 2 and not spells.has("bolt"):
+		spells.append("bolt")
+	hp = max_hp()
+	mana = max_mana()
+	save_game()
+	return true
+
+func train(skill: int) -> void:
+	mastery[skill] += 1
+	if mastery[skill] >= Progression.THRESHOLDS[skill] and not unlocked_classes.has(skill):
+		unlocked_classes.append(skill)
+	if mastery[2] >= 3 and not spells.has("bolt"):
+		spells.append("bolt")
+	if mastery[5] >= 3 and not spells.has("ward"):
+		spells.append("ward")
+
+func attribute_points() -> int:
+	var available: int = level - 1
+	for rank in attributes:
+		available -= rank
+	return maxi(0, available)
+
+func raise_attribute(index: int) -> bool:
+	if index < 0 or index >= attributes.size() or attribute_points() == 0:
+		return false
+	attributes[index] += 1
+	if index == 2:
+		hp += 3
+	if index == 4:
+		mana += 2
+	update_seen()
+	save_game()
+	return true
+
+func max_mana() -> int:
+	return 8 + 2 * int(attributes[4])
+
+func ability(action: int, target: Vector2i) -> bool:
+	if base:
+		return false
+	if action == 2:
+		if not spells.has("ward") or mana < Progression.WARD_COST:
+			return false
+		mana -= Progression.WARD_COST
+		ward_turns = 3
+		train(2)
+		message = "Оберег · защита на три хода"
+		turn()
+		return true
+	if not enemies.has(target):
+		return false
+	if action == 0 and power_cooldown == 0 and legal(hero, target):
+		power_cooldown = 4
+		train(0)
+		train(3)
+		resolve_attack(target, attack_power() + 3 + int(attributes[0]), 0)
+		return true
+	if action == 1 and spells.has("bolt") and mana >= Progression.BOLT_COST and visible(target):
+		var delta: Vector2i = (target - hero).abs()
+		if maxi(delta.x, delta.y) > 5 + int(perks[8]):
+			return false
+		mana -= Progression.BOLT_COST
+		train(2)
+		resolve_attack(target, 6 + int(attributes[3]) + int(mastery[2] / 8.0), 2)
+		return true
+	return false
 
 func attack_power() -> int:
 	var equipped: Array = banked_hands if base else hands
@@ -227,7 +329,7 @@ func attack_power() -> int:
 	return Balance.attack_power(weapon, level, perks[0], false) + int(Balance.ITEM_POWER.get(selected, 0))
 
 func max_hp():
-	return Balance.max_hp(level, perks[1], perks[7], hero_class)
+	return Balance.max_hp(level, perks[1], perks[7], hero_class) + 3 * int(attributes[2])
 func generate(seed_value = null):
 	if seed_value != null:
 		rng.seed = seed_value
@@ -268,7 +370,7 @@ func validate_doors():
 			doors.erase(pos)
 
 func visible(pos: Vector2i) -> bool:
-	if hero.distance_to(pos) > 6:
+	if hero.distance_to(pos) > sight_radius():
 		return false
 	var count := maxi(absi(pos.x - hero.x), absi(pos.y - hero.y))
 	var previous: Vector2i = hero
@@ -284,9 +386,13 @@ func visible(pos: Vector2i) -> bool:
 func sight_open(pos: Vector2i) -> bool:
 	return tiles.has(pos) and doors.get(pos, true)
 
+func sight_radius() -> int:
+	return 6 + mini(4, int(attributes[5]))
+
 func update_seen():
-	for y in range(maxi(0, hero.y - 6), mini(H, hero.y + 7)):
-		for x in range(maxi(0, hero.x - 6), mini(W, hero.x + 7)):
+	var radius := sight_radius()
+	for y in range(maxi(0, hero.y - radius), mini(H, hero.y + radius + 1)):
+		for x in range(maxi(0, hero.x - radius), mini(W, hero.x + radius + 1)):
 			var pos := Vector2i(x, y)
 			if visible(pos):
 				seen[pos] = true
@@ -306,6 +412,10 @@ func start_run(resume := false):
 	worn = equipment.duplicate()
 	scroll = 1
 	hp = max_hp()
+	mana = max_mana()
+	power_cooldown = 0
+	ward_turns = 0
+	weakened_turns = 0
 	if resume and not saved_dungeon.is_empty():
 		run_id = saved_dungeon.get("run_id", run_id)
 		floor_no = saved_dungeon.floor_no
@@ -360,7 +470,14 @@ func return_base(success: bool, completed := false):
 	pending_wood = 0
 	pending_stone = 0
 	message = "Добыча сохранена" if success else "Гибель: добыча потеряна"
-	pending=0; base=true; hp=max_hp(); save_game()
+	pending = 0
+	base = true
+	hp = max_hp()
+	mana = max_mana()
+	ward_turns = 0
+	weakened_turns = 0
+	power_cooldown = 0
+	save_game()
 func legal(from: Vector2i, to: Vector2i) -> bool:
 	var delta := to - from
 	if absi(delta.x) > 1 or absi(delta.y) > 1 or not tiles.has(to):
@@ -443,11 +560,19 @@ func step(d:Vector2i):
 		if not obtained.is_empty():
 			message = "Подобрано: " + ", ".join(obtained)
 	turn()
+func shot_style() -> int:
+	return hero_class if ranged_style == 0 else ranged_style
+
+func cycle_ranged_style() -> void:
+	ranged_style = (ranged_style + 1) % 3
+	message = ["Режим по классу", "Лук в свободной руке", "Посох в свободной руке"][ranged_style]
+	save_game()
+
 func can_shoot(target: Vector2i) -> bool:
-	if base or hands[active_hand] >= 0 or hero_class not in [1, 2] or not enemies.has(target) or not visible(target):
+	if base or hands[active_hand] >= 0 or shot_style() not in [1, 2] or not enemies.has(target) or not visible(target):
 		return false
 	var delta: Vector2i = target - hero
-	return maxi(absi(delta.x), absi(delta.y)) <= Balance.ATTACK_RANGE[hero_class] + int(perks[8])
+	return maxi(absi(delta.x), absi(delta.y)) <= Balance.ATTACK_RANGE[shot_style()] + int(perks[8])
 
 func item_count(item: int) -> int:
 	match item:
@@ -596,14 +721,25 @@ func item_action(item: int, action: String, target: Vector2i) -> bool:
 func attack(target: Vector2i, ranged := false, thrown := 0) -> void:
 	if not enemies.has(target) or (thrown == 0 and (not can_shoot(target) if ranged else not legal(hero, target))):
 		return
-	combat.clear()
+	var style := shot_style() if ranged else 0
+	if thrown == 0:
+		train(style)
+		if not ranged:
+			train(3)
 	var damage: int = thrown if thrown else Balance.attack_damage(attack_power(), ranged, hero_class, perks[3])
-	combat.append({"from": hero, "to": target, "damage": damage, "style": 1 if thrown else hero_class if ranged else 0, "hero_hit": false})
+	if thrown == 0:
+		damage += int(attributes[style if style < 2 else 3]) + int(mastery[style] / 8.0)
+		damage = maxi(1, damage - int(weakened_turns > 0))
+	resolve_attack(target, damage, 1 if thrown else style)
+
+func resolve_attack(target: Vector2i, damage: int, style: int) -> void:
+	combat.clear()
+	combat.append({"from": hero, "to": target, "damage": damage, "style": style, "hero_hit": false})
 	enemies[target].hp -= damage
 	if enemies[target].hp <= 0:
 		var kind: int = enemies[target].kind
 		enemies.erase(target)
-		pending += (15 if kind == 3 else 3 * floor_no) + 2 * int(perks[6])
+		pending += (15 if kind == 3 else 3 * floor_no) + 2 * int(perks[6]) + int(attributes[6])
 		xp += 8 if kind == 3 else 2
 		while xp >= xp_goal():
 			xp -= xp_goal()
@@ -613,11 +749,16 @@ func attack(target: Vector2i, ranged := false, thrown := 0) -> void:
 	turn(false)
 
 func turn(reset_combat := true):
+	if base:
+		return
 	if reset_combat:
 		combat.clear()
 	if not Turns.resolve(self):
 		return_base(false)
 		return
+	power_cooldown = maxi(0, power_cooldown - 1)
+	ward_turns = maxi(0, ward_turns - 1)
+	weakened_turns = maxi(0, weakened_turns - 1)
 	update_seen()
 	save_game()
 
@@ -638,6 +779,7 @@ func drink_potion() -> void:
 		return
 	change_item_count(Balance.Item.POTION, -1)
 	hp = mini(max_hp(), hp + Balance.POTION_HEAL + 6 * int(perks[4]))
+	train(4)
 	message = "Зелье выпито"
 	turn()
 

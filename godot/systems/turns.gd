@@ -46,7 +46,10 @@ static func resolve(game) -> bool:
 			game.enemies.erase(p)
 			game.enemies[retreat] = e
 		elif ranged or (not caster and dist <= 1.5 and game.legal(p, game.hero)):
-			var damage := Balance.incoming_damage(e.damage, game.worn[1], game.hero_class, game.perks[2], game.perks[5])
+			var damage := Balance.incoming_damage(e.damage, game.worn[1], game.hero_class, game.perks[2], game.perks[5] + (2 if game.ward_turns > 0 else 0))
+			game.train(5)
+			if caster:
+				game.weakened_turns = 3
 			game.combat.append({"from": p, "to": game.hero, "damage": damage, "style": 2 if caster else 0, "hero_hit": true})
 			game.hp -= damage
 		elif e.get("alert", false):
