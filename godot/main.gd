@@ -3,7 +3,10 @@ extends Node2D
 const Controls = preload("res://systems/controls.gd")
 const Balance = preload("res://systems/balance.gd")
 const Model = preload("res://expedition_model.gd")
-const WORLD_ART = preload("res://art/shadows_world.png")
+const WORLD_ART = preload("res://art/shadows_world_48.png")
+const DUSK_ART = preload("res://art/shadows_dusk.png")
+const ART_TILE := 48
+const GameSound = preload("res://systems/sound.gd")
 const ATLAS = preload("res://art/expedition_atlas.png")
 const TILE := 32
 const MAP_ORIGIN := Vector2i(20, 48)
@@ -28,10 +31,10 @@ var route: Array[Vector2i] = []
 var next_step := 0.0
 var hero_display := Vector2.ZERO
 var movement: Tween
-var dungeon_scale := 1.25
+var dungeon_scale := 1.5
 var touches := {}
 var pinch_span := 0.0
-var pinch_scale := 1.25
+var pinch_scale := 1.5
 var pinching := false
 var route_paused := false
 var destination := Vector2i(-1, -1)
@@ -85,8 +88,9 @@ var attribute_tab := false
 var redraw_elapsed := 0.0
 var audio_muted := false
 var sfx: AudioStreamPlayer
-var strike_sound: AudioStreamWAV
-var step_sound: AudioStreamWAV
+var sounds := {}
+var audio_level := 2
+var previous_sound_notice := ""
 const Progression = preload("res://systems/progression.gd")
 var choosing := false
 const MENU_PLAY := Rect2(96, 366, 320, 62)
@@ -101,10 +105,13 @@ func _ready():
 	var settings := ConfigFile.new()
 	if settings.load("user://settings.cfg") == OK:
 		audio_muted = bool(settings.get_value("audio", "muted", false))
+		audio_level = clampi(int(settings.get_value("audio", "level", 2)), 1, 3)
 	sfx = AudioStreamPlayer.new()
+	sfx.max_polyphony = 3
 	add_child(sfx)
-	strike_sound = make_sound(180.0, 0.13)
-	step_sound = make_sound(92.0, 0.045)
+	for voice in GameSound.VOICES:
+		sounds[voice] = GameSound.build(voice)
+	apply_sound_level()
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	game.rng.randomize()
 	game.load_game()
@@ -244,6 +251,7 @@ func command(key):
 	if not game.base and game.hp != previous_hp:
 		show_impact(game.hero, Color("ed826f") if game.hp < previous_hp else Color("9fd7ab"))
 	if game.base != was_base or previous_floor != game.floor_no:
+		play_sound("transition")
 		if key == KEY_R or previous_floor != game.floor_no:
 			effects.clear()
 			effects_until = clock
@@ -263,27 +271,18 @@ func command(key):
 		slide()
 	refresh()
 
-func make_sound(frequency: float, duration: float) -> AudioStreamWAV:
-	var wav := AudioStreamWAV.new()
-	wav.format = AudioStreamWAV.FORMAT_16_BITS
-	wav.mix_rate = 22050
-	var samples := int(wav.mix_rate * duration)
-	var bytes := PackedByteArray()
-	bytes.resize(samples * 2)
-	for i in range(samples):
-		var progress := float(i) / samples
-		var envelope := minf(progress * 20.0, 1.0) * (1.0 - progress)
-		bytes.encode_s16(i * 2, int(sin(TAU * frequency * i / wav.mix_rate) * envelope * 2200))
-	wav.data = bytes
-	return wav
+func apply_sound_level() -> void:
+	sfx.volume_db = [-20.0, -10.0, -4.0][audio_level - 1]
+	if audio_muted:
+		sfx.stop()
 
-func play_sound(stream: AudioStreamWAV) -> void:
-	if not audio_muted:
-		sfx.stream = stream
+func play_sound(name: String) -> void:
+	if not audio_muted and sounds.has(name):
+		sfx.stream = sounds[name]
 		sfx.play()
 
 func slide():
-	play_sound(step_sound)
+	play_sound("grass" if game.base or (game.route_kind == World.Route.FRONTIER and game.floor_no == 1) else "stone")
 	if movement:
 		movement.kill()
 	movement = create_tween()
@@ -674,7 +673,7 @@ func hand_bounds(hand: int) -> Rect2:
 	return Rect2(49 + hand * 208, 250, 200, 34)
 
 func item_icon(item: int) -> int:
-	return [3, 3, 3, 3, 3, 4, 4, 6][item - Equipment.FIRST_ITEM] if item >= Equipment.FIRST_ITEM else 2 if item == Balance.Item.GREATSWORD else item
+	return 7 + item - Equipment.FIRST_ITEM if item >= Equipment.FIRST_ITEM else 2 if item == Balance.Item.GREATSWORD else item
 
 func draw_inventory():
 	panel(Rect2(28, 139, 456, 375))
@@ -788,7 +787,7 @@ func draw_inventory():
 	for x in [47, 178]:
 		panel(Rect2(x, 307, 125, 28))
 	label_at(Vector2(53, 327), ["Все", "Расходники", "Экипировка"][pack_filter], 15)
-	label_at(Vector2(184, 327), "По типу ↓" if pack_sort else "По типу ↑", 15)
+	label_at(Vector2(184, 327), "Тип: обратно" if pack_sort else "Тип: прямо", 15)
 	if game.base and game.plots.values().has(5):
 		panel(Rect2(313, 307, 148, 28))
 		label_at(Vector2(320, 327), "Склад", 15)
@@ -917,7 +916,7 @@ func tile(point: Vector2, index: int, row := 0, size := Vector2(32, 32)):
 	draw_texture_rect_region(ATLAS, Rect2(point.round(), size), Rect2(index * 32, row, 32, 32))
 
 func world_sprite(point: Vector2, index: int, row: int, size := Vector2(32, 32), tint := Color.WHITE):
-	draw_texture_rect_region(WORLD_ART, Rect2(point.round(), size), Rect2(index * 32, row * 32, 32, 32), tint)
+	draw_texture_rect_region(WORLD_ART, Rect2(point.round(), size), Rect2(index * ART_TILE, row * ART_TILE, ART_TILE, ART_TILE), tint)
 
 func pixel_sprite(point: Vector2, kind: int, moving := false, pose := 0, tint := Color.WHITE):
 	soft_mask(Rect2(point + Vector2(0, 22), Vector2(32, 12)))
@@ -936,9 +935,11 @@ func soft_mask(bounds: Rect2, glow := false):
 	draw_texture_rect_region(ATLAS, bounds, Rect2(960, 64 if glow else 0, 64, 64))
 
 func panel(bounds: Rect2):
-	draw_rect(bounds, Color("181924ed"))
-	draw_rect(bounds, Color("655365"), false, 2)
-	draw_line(bounds.position + Vector2(4, 3), bounds.position + Vector2(bounds.size.x - 4, 3), Color("b08470"))
+	draw_rect(Rect2(bounds.position + Vector2(0, 2), bounds.size), Color("080e18a0"))
+	draw_rect(bounds, Color("202c3aef"))
+	draw_rect(bounds.grow(-2), Color("354459"), false, 1)
+	draw_rect(bounds, Color("687181"), false, 1)
+	draw_line(bounds.position + Vector2(5, 1), bounds.position + Vector2(bounds.size.x - 5, 1), Color("bc9c72"))
 
 func _draw():
 	draw_rect(get_viewport_rect(), Color("12141d"))
@@ -952,7 +953,11 @@ func _draw():
 	draw_rect(world_rect(), Color("666260"), false, 2)
 	draw_hud()
 	if inventory_open or choosing or main_menu or ability_open:
-		draw_rect(get_viewport_rect(), Color("10141ce8"))
+		if main_menu and not choosing:
+			draw_texture_rect(DUSK_ART, get_viewport_rect(), false)
+			draw_rect(get_viewport_rect(), Color("10172438"))
+		else:
+			draw_rect(get_viewport_rect(), Color("101824df"))
 		draw_set_transform(overlay_offset())
 		if ability_open:
 			if game.base:
@@ -972,13 +977,15 @@ func draw_hud():
 	panel(Rect2(0, 0, 308, 484))
 	pixel_sprite(Vector2(16, 22), 4)
 	label_at(Vector2(61, 34), "Ур. %d   Урон %d" % [game.level, game.attack_power()], 22)
-	label_at(Vector2(61, 59), "HP  %d / %d" % [game.hp, game.max_hp()], 19)
+	label_at(Vector2(61, 59), "Здоровье  %d / %d" % [game.hp, game.max_hp()], 18)
 	draw_rect(Rect2(18, 73, 272, 8), Color("3d2636"))
 	draw_rect(Rect2(18, 73, 272.0 * game.hp / game.max_hp(), 8), Color("c86d70"))
 	var resources := "%d зол.  %d дер.  %d кам.  %d руды" % [game.gold, game.wood, game.stone, game.ore]
 	if not game.base:
 		resources = "%d зол.  %d дер.  %d кам." % [game.pending, game.pending_wood, game.pending_stone]
-	label_at(Vector2(18, 102), "Мана %d / %d" % [game.mana, game.max_mana()], 16)
+	label_at(Vector2(18, 105), "Мана  %d / %d" % [game.mana, game.max_mana()], 15)
+	draw_rect(Rect2(131, 96, 159, 7), Color("253647"))
+	draw_rect(Rect2(131, 96, 159.0 * game.mana / game.max_mana(), 7), Color("67afbc"))
 	label_at(Vector2(18, 127), resources, 18)
 	label_at(Vector2(18, 154), "Опыт  %d / %d" % [game.xp, game.xp_goal()], 17)
 	draw_rect(Rect2(18, 167, 272, 5), Color("423947"))
@@ -993,7 +1000,7 @@ func draw_hud():
 	elif game.base and notice == "Добро пожаловать":
 		notice = "Коснитесь ворот, чтобы начать вылазку."
 	elif not game.base and notice == "Вылазка началась":
-		notice = "Коснитесь клетки для движения. Верхняя лестница или свиток в рюкзаке вернут домой."
+		notice = "Коснитесь клетки, чтобы идти. Возврат — лестница или свиток."
 	if not game.base and (game.ward_turns > 0 or game.weakened_turns > 0):
 		label_at(Vector2(18, 258), "Оберег %d · ослабление %d" % [game.ward_turns, game.weakened_turns], 16)
 	if game.base:
@@ -1008,12 +1015,8 @@ func draw_hud():
 		if key == KEY_F:
 			label_at(at + Vector2(12, 30), "Торговец и ремесло" if game.base else "Способности", 19)
 			continue
-		if key == KEY_SPACE:
-			var ink := Color("e8d4ad")
-			draw_arc(at + Vector2(27, 28), 10.0, -2.6, 1.65, 16, ink, 2.5)
-			draw_colored_polygon(PackedVector2Array([at + Vector2(17, 21), at + Vector2(25, 21), at + Vector2(19, 29)]), ink)
-			continue
-		tile(at + Vector2(11, 10), 1 if key in [KEY_P, KEY_M] else 10 if key == KEY_I else 5 if key == KEY_B else 4 if key == KEY_ESCAPE else 2 if key == KEY_H else 0, 206)
+		var icon: int = HUD_KEYS.find(key)
+		world_sprite(at + Vector2(10, 9), 8 + icon, 6, Vector2(34, 34), Color("78848c") if buttons[key].disabled else Color.WHITE)
 		if key == KEY_H:
 			label_at(at + Vector2(39, 47), str(game.potions), 13)
 
@@ -1083,9 +1086,18 @@ func shop_tap(at: Vector2) -> void:
 						confirm_rebirth = true
 						return
 				elif index == 9:
-					audio_muted = not audio_muted
+					if audio_muted:
+						audio_muted = false
+						audio_level = 1
+					elif audio_level < 3:
+						audio_level += 1
+					else:
+						audio_muted = true
+					apply_sound_level()
+					play_sound("loot")
 					var settings := ConfigFile.new()
 					settings.set_value("audio", "muted", audio_muted)
+					settings.set_value("audio", "level", audio_level)
 					settings.save("user://settings.cfg")
 					return
 				elif index == 10:
@@ -1151,7 +1163,7 @@ func draw_shop() -> void:
 			rows = World.ROUTES.duplicate()
 			if not game.frontier_cleared:
 				rows[2] = "Острова · победите дозорного"
-			rows.append_array(["Яйцо: скальный птенец", "Приручить лиса · 3д 8з", "Призвать светляка · свиток", "Спутник: " + ("с героем" if game.companion_active and game.companion > 0 else "в убежище"), "Подтвердить сброс уровня" if confirm_rebirth else "Реинкарнация · ур. 100", "Звук: " + ("выкл." if audio_muted else "вкл."), ["Атака", "Оборона", "Поддержка"][game.companion_mode()] + " · ранг %d" % game.companion_rank(), "Бестиарий"])
+			rows.append_array(["Яйцо: скальный птенец", "Приручить лиса · 3д 8з", "Призвать светляка · свиток", "Спутник: " + ("с героем" if game.companion_active and game.companion > 0 else "в убежище"), "Подтвердить сброс уровня" if confirm_rebirth else "Реинкарнация · ур. 100", "Звук: " + ("выкл." if audio_muted else ["тихо", "средне", "громко"][audio_level - 1]), ["Атака", "Оборона", "Поддержка"][game.companion_mode()] + " · ранг %d" % game.companion_rank(), "Бестиарий"])
 			status = "Маршрут: %s · спутник: %s" % [World.ROUTES[game.next_route], ["—", "птенец", "лис", "светляк"][game.companion]]
 		4:
 			for role in range(3):
@@ -1193,14 +1205,10 @@ func enter_menu_game(pick: bool):
 	refresh()
 
 func draw_main_menu():
-	draw_rect(Rect2(0, 80, 512, 532), Color("10191f"))
-	for y in range(3, 19):
-		for x in range(16):
-			world_sprite(Vector2(x * 32, y * 32), 2 + (x + y) % 2, 0)
-	draw_rect(Rect2(0, 80, 512, 532), Color("102127cf"))
-	soft_mask(Rect2(16, 20, 480, 470), true)
-	tile(Vector2(200, 105), 0, 132, Vector2(112, 132))
-	label_at(Vector2(76, 304), "Shadows Hero", 48)
+	panel(Rect2(64, 148, 384, 454))
+	soft_mask(Rect2(60, 140, 390, 208), true)
+	world_sprite(Vector2(213, 167), 1, 6, Vector2(86, 98))
+	draw_string(font, Vector2(84, 305), "Shadows Hero", HORIZONTAL_ALIGNMENT_CENTER, 344, 46, Color("f4e5c2"))
 	label_at(Vector2(116, 338), ProjectSettings.get_setting("application/config/version") + " · Предрелизная сборка", 17)
 	panel(MENU_PLAY)
 	label_at(Vector2(122, 405), "Начать" if game.hero_class < 0 else "Продолжить", 24)
@@ -1243,7 +1251,11 @@ func draw_classes():
 
 func play_combat():
 	if not game.combat.is_empty():
-		play_sound(strike_sound)
+		var style: int = game.combat[0].style
+		play_sound("spell" if style == 2 else "arrow" if style == 1 else "strike")
+	elif game.message != previous_sound_notice and game.message.begins_with("Подобрано"):
+		play_sound("loot")
+	previous_sound_notice = game.message
 	enemy_motion.clear()
 	for pos in game.enemies:
 		var id = game.enemies[pos].get("uid", game.enemies[pos].id)
@@ -1318,7 +1330,7 @@ func draw_town():
 			var road := inside and (x in [6, 7, 8] or y in [7, 12])
 			world_sprite(at, (8 if road else 6) + posmod(x + y * 3, 2), 0)
 			if not road and (y == 0 or x in [0, 14]) and (x + 2 * y) % 3 != 0:
-				tile(at, 1, 132)
+				world_sprite(at, 6, 6)
 			elif not road and (x * 3 + y * 5) % 8 == 1:
 				tile(at, 1, 170)
 	if build_mode:
@@ -1335,7 +1347,7 @@ func draw_town():
 		var bounds := building_bounds(pos)
 		var kind: int = game.plots[pos]
 		soft_mask(Rect2(bounds.position + Vector2(0, 60), Vector2(90, 25)))
-		draw_texture_rect_region(WORLD_ART, bounds, Rect2((kind if kind < 5 else 2) * 96, 256, 96, 96))
+		draw_texture_rect_region(WORLD_ART, bounds, Rect2((kind if kind < 5 else 2) * 144, 384, 144, 144))
 		if kind < 2:
 			tile(bounds.position + Vector2(31, 47), 1 if kind == 0 else 9, 132, Vector2(24, 24))
 		if pos == selected:
@@ -1345,7 +1357,7 @@ func draw_town():
 	torch(Vector2(280, 197), 2.0)
 	tile(Vector2(321, 281), 11, 132)
 	tile(Vector2(389, 275), 0, 170)
-	tile(Vector2(62, 400), 2, 170)
+	world_sprite(Vector2(62, 400), 7, 6)
 	tile(Vector2(117, 305), 3, 170)
 	var workplace := Vector2(240, 320)
 	var started := 0
@@ -1443,10 +1455,13 @@ func draw_dungeon():
 			if game.route_kind == World.Route.FRONTIER and game.floor_no == 1:
 				terrain = 6
 			elif game.route_kind == World.Route.ISLANDS:
-				terrain = 2
+				terrain = 11
+			elif game.route_kind == World.Route.ABYSS:
+				terrain = 13
 			world_sprite(at, terrain + variation, 0)
-			if game.route_kind == World.Route.ISLANDS:
-				draw_rect(Rect2(at, Vector2(32, 32)), Color("638bd03d"))
+			if game.route_kind == World.Route.FRONTIER and game.floor_no == 1 and posmod(pos.x * 17 + pos.y * 11, 23) == 5:
+				if not game.enemies.has(pos) and not game.loot.has(pos) and not game.features.has(pos) and not game.ground.has(pos) and not game.chests.has(pos) and not game.traps.has(pos) and not game.doors.has(pos) and pos not in [game.exit_pos, game.stairs]:
+					world_sprite(at, 6, 6)
 			if posmod(pos.x * 13 + pos.y * 17, 11) == 5:
 				world_sprite(at, 5, 6)
 			if posmod(pos.x * 11 + pos.y * 7, 19) == 3:
@@ -1528,8 +1543,7 @@ func draw_dungeon():
 	var tint := Color(1, 1, 1, clampf((effects_until - clock) / 0.36, 0, 1)) if death_replay() else Color.WHITE
 	if game.companion_active and game.companion > 0:
 		var buddy := (hero_at + Vector2(-4, 14 + sin(clock * 8.0) * 3)).round()
-		draw_rect(Rect2(buddy, Vector2(8, 6)), Color("272532"))
-		draw_rect(Rect2(buddy + Vector2(1, 1), Vector2(6, 4)), [Color.WHITE, Color("9cab8a"), Color("dc8a56"), Color("9dd7da")][game.companion])
+		world_sprite(buddy - Vector2(4, 5), 9 + game.companion, 3, Vector2(18, 18))
 	pixel_sprite(hero_at, 4, movement != null and movement.is_running(), hero_pose, tint)
 	var elapsed := clock - impact_time
 	if elapsed < 0.28 and game.visible(impact_at):
