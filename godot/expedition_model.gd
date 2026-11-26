@@ -66,6 +66,18 @@ var town_clock := 0
 var saved_dungeon := {}
 const OLD_PLOTS := [Vector2i(11, 6), Vector2i(3, 6), Vector2i(3, 11), Vector2i(11, 11), Vector2i(7, 11)]
 const Progression = preload("res://systems/progression.gd")
+const Economy = preload("res://systems/economy.gd")
+const Forge = preload("res://systems/forge.gd")
+var artisan_tasks: Array = []
+var studied := false
+var relic_blueprint := false
+var relic := {}
+var pending_blueprint := false
+var finished_potions := 0
+var enchant_scrolls := 0
+var inserts := [[0, 0], [0, 0]]
+var forge_mastery := 0
+var auto_tidy := 0
 var hero_class := -1
 var attributes := [0, 0, 0, 0, 0, 0, 0]
 var mastery := [0, 0, 0, 0, 0, 0]
@@ -87,6 +99,9 @@ func save_game() -> Error:
 		"wood": wood, "stone": stone, "pending_wood": pending_wood,
 		"pending_stone": pending_stone, "workshop": workshop,
 		"quarry_at": quarry_at, "town_job": town_job, "potions": potions,
+		"artisan_tasks": artisan_tasks, "studied": studied, "relic_blueprint": relic_blueprint, "relic": relic,
+		"pending_blueprint": pending_blueprint, "finished_potions": finished_potions, "enchant_scrolls": enchant_scrolls,
+		"inserts": inserts, "forge_mastery": forge_mastery, "auto_tidy": auto_tidy,
 		"attributes": attributes, "mastery": mastery, "unlocked_classes": unlocked_classes,
 		"spells": spells, "mana": mana, "power_cooldown": power_cooldown, "ward_turns": ward_turns,
 		"weakened_turns": weakened_turns, "saved_dungeon": saved_dungeon, "hero_class": hero_class, "timber_at": timber_at,
@@ -189,6 +204,16 @@ func restore(state: Dictionary) -> bool:
 	crafted_blades = int(state.get("crafted_blades", 0))
 	resident_assignment = int(state.get("resident_assignment", -1))
 	town_clock = int(state.get("town_clock", 0))
+	artisan_tasks = state.get("artisan_tasks", [])
+	studied = state.get("studied", false) == true
+	relic_blueprint = state.get("relic_blueprint", false) == true
+	relic = state.get("relic", {})
+	pending_blueprint = state.get("pending_blueprint", false) == true
+	finished_potions = int(state.get("finished_potions", 0))
+	enchant_scrolls = int(state.get("enchant_scrolls", 0))
+	inserts = state.get("inserts", [[0, 0], [0, 0]])
+	forge_mastery = int(state.get("forge_mastery", 0))
+	auto_tidy = int(state.get("auto_tidy", 0))
 	attributes = state.get("attributes", [0, 0, 0, 0, 0, 0, 0])
 	mastery = state.get("mastery", [0, 0, 0, 0, 0, 0])
 	unlocked_classes = state.get("unlocked_classes", [hero_class] if hero_class >= 0 else [])
@@ -326,7 +351,29 @@ func ability(action: int, target: Vector2i) -> bool:
 func attack_power() -> int:
 	var equipped: Array = banked_hands if base else hands
 	var selected: int = equipped[active_hand]
-	return Balance.attack_power(weapon, level, perks[0], false) + int(Balance.ITEM_POWER.get(selected, 0))
+	return Balance.attack_power(weapon, level, perks[0], false) + int(Balance.ITEM_POWER.get(selected, 0)) + relic_damage()
+
+func relic_damage() -> int:
+	if relic.is_empty() or not relic.equipped:
+		return 0
+	var bonus: int = relic.level + relic.temper + int(relic.enchant)
+	if relic.affix == 0:
+		bonus += int(relic.roll)
+	for slot in relic.sockets:
+		if not slot.is_empty() and slot[0] == 0:
+			bonus += 1 + int(slot[1])
+	if (equipment if base else worn)[1]:
+		bonus += int(relic.tier)
+	return bonus
+
+func relic_guard() -> int:
+	if relic.is_empty() or not relic.equipped:
+		return 0
+	var bonus := 0
+	for slot in relic.sockets:
+		if not slot.is_empty() and slot[0] == 1:
+			bonus += 1 + int(slot[1])
+	return bonus
 
 func max_hp():
 	return Balance.max_hp(level, perks[1], perks[7], hero_class) + 3 * int(attributes[2])
@@ -397,6 +444,7 @@ func update_seen():
 			if visible(pos):
 				seen[pos] = true
 func start_run(resume := false):
+	pending_blueprint = false
 	base = false
 	floor_no = 1
 	floors = {}
@@ -457,6 +505,7 @@ func return_base(success: bool, completed := false):
 			"scroll": scroll, "return_pos": hero, "floors": floors,
 		})
 	if success:
+		relic_blueprint = relic_blueprint or pending_blueprint
 		banked_gear = gear.duplicate()
 		banked_greatswords = greatswords
 		banked_hands = hands.duplicate()
@@ -477,6 +526,14 @@ func return_base(success: bool, completed := false):
 	ward_turns = 0
 	weakened_turns = 0
 	power_cooldown = 0
+	pending_blueprint = false
+	if success and auto_tidy > 0:
+		var surplus := maxi(0, knives - 5)
+		banked_supplies[1] -= surplus
+		if auto_tidy == 1:
+			gold += surplus * Economy.SELL[1]
+		else:
+			ore += surplus
 	save_game()
 func legal(from: Vector2i, to: Vector2i) -> bool:
 	var delta := to - from
@@ -729,6 +786,8 @@ func attack(target: Vector2i, ranged := false, thrown := 0) -> void:
 	var damage: int = thrown if thrown else Balance.attack_damage(attack_power(), ranged, hero_class, perks[3])
 	if thrown == 0:
 		damage += int(attributes[style if style < 2 else 3]) + int(mastery[style] / 8.0)
+		if not relic.is_empty() and relic.equipped and ((style == 1 and relic.affix == 1) or (style == 2 and relic.affix == 2)):
+			damage += int(relic.roll)
 		damage = maxi(1, damage - int(weakened_turns > 0))
 	resolve_attack(target, damage, 1 if thrown else style)
 
@@ -738,6 +797,8 @@ func resolve_attack(target: Vector2i, damage: int, style: int) -> void:
 	enemies[target].hp -= damage
 	if enemies[target].hp <= 0:
 		var kind: int = enemies[target].kind
+		if kind == 3 and not relic_blueprint:
+			pending_blueprint = true
 		enemies.erase(target)
 		pending += (15 if kind == 3 else 3 * floor_no) + 2 * int(perks[6]) + int(attributes[6])
 		xp += 8 if kind == 3 else 2
@@ -745,7 +806,7 @@ func resolve_attack(target: Vector2i, damage: int, style: int) -> void:
 			xp -= xp_goal()
 			level += 1
 			hp = mini(max_hp(), hp + 5)
-		message = "Мини-босс побеждён" if kind == 3 else "Враг побеждён"
+		message = ("Хранитель побеждён · чертёж найден" if pending_blueprint else "Мини-босс побеждён") if kind == 3 else "Враг побеждён"
 	turn(false)
 
 func turn(reset_combat := true):
@@ -855,7 +916,7 @@ func settle_town(now := int(Time.get_unix_time_from_system())) -> bool:
 	if now < town_clock:
 		return false
 	var changed := false
-	if not construction_queue.is_empty() or not production_queue.is_empty() or not town_job.is_empty() or not production.is_empty():
+	if not construction_queue.is_empty() or not production_queue.is_empty() or not town_job.is_empty() or not production.is_empty() or not artisan_tasks.is_empty():
 		town_clock = now
 	while not construction_queue.is_empty() and now >= construction_queue[0].end:
 		var build: Dictionary = construction_queue.pop_front()
@@ -865,6 +926,15 @@ func settle_town(now := int(Time.get_unix_time_from_system())) -> bool:
 		production_queue.pop_front()
 		crafted_blades += 1
 		message = "Житель изготовил клинок"
+		changed = true
+	while not artisan_tasks.is_empty() and now >= artisan_tasks[0].end:
+		var task: Dictionary = artisan_tasks.pop_front()
+		match task.kind:
+			"research": studied = true
+			"potion": finished_potions += 2
+			"seal": relic = Forge.create(rng)
+			"scroll": enchant_scrolls += 1
+		message = "Работа ремесленника завершена"
 		changed = true
 	if production.has(0) and (resident_assignment == 0 or (resident_assignment == -1 and not production.has(1))) and timber_at > 0 and now >= timber_at + Balance.TIMBER_INTERVAL:
 		var quantity := floori((now - timber_at) / float(Balance.TIMBER_INTERVAL))
@@ -1004,9 +1074,91 @@ func claim_recipe() -> bool:
 
 func next_work_start(now: int) -> int:
 	var start := maxi(now, town_clock)
-	for queue in [construction_queue, production_queue]:
+	for queue in [construction_queue, production_queue, artisan_tasks]:
 		if not queue.is_empty():
 			start = maxi(start, int(queue.back().end))
 	if not town_job.is_empty():
 		start = maxi(start, int(town_job.end))
 	return start
+
+func pay_materials(timber: int, rock: int, coins: int, metal := 0) -> bool:
+	if wood < timber or stone < rock or gold < coins or ore < metal:
+		message = "Недостаточно материалов"
+		return false
+	wood -= timber
+	stone -= rock
+	gold -= coins
+	ore -= metal
+	return true
+
+func trade(item: int, action: int) -> bool:
+	if not base or not Economy.BUY.has(item) or action not in [0, 1, 2]:
+		return false
+	if action == 0:
+		if not can_take_item(item) or not pay_materials(0, 0, Economy.BUY[item]):
+			return false
+		change_item_count(item, 1)
+	else:
+		if item_count(item) <= 0:
+			return false
+		change_item_count(item, -1)
+		if action == 1:
+			gold += Economy.SELL[item]
+		else:
+			ore += 2 if item >= 2 else 1
+	message = "Сделка завершена"
+	save_game()
+	return true
+
+func queue_artisan(kind: String, now := int(Time.get_unix_time_from_system())) -> bool:
+	if not base or not workshop or not Economy.ORDERS.has(kind):
+		return false
+	settle_town(now)
+	if kind == "research":
+		if studied or artisan_tasks.any(func(task): return task.kind == kind):
+			return false
+	elif not studied:
+		return false
+	if kind == "seal" and (not relic_blueprint or not relic.is_empty() or artisan_tasks.any(func(task): return task.kind == kind)):
+		return false
+	var recipe: Dictionary = Economy.ORDERS[kind]
+	var cost: Vector3i = recipe.cost
+	if not pay_materials(cost.x, cost.y, cost.z):
+		return false
+	var start := next_work_start(now)
+	artisan_tasks.append({"kind": kind, "start": start, "end": start + int(recipe.seconds)})
+	message = "Заказ добавлен в очередь"
+	save_game()
+	return true
+
+func craft_insert(kind: int, combine := false) -> bool:
+	if not base or not studied or not plots.values().has(3) or kind not in [0, 1]:
+		return false
+	if combine:
+		if inserts[kind][0] < 2: return false
+		inserts[kind][0] -= 2
+		inserts[kind][1] += 1
+	else:
+		if not pay_materials(0, 1, 3, 1): return false
+		inserts[kind][0] += 1
+	message = "Вставка готова"
+	save_game()
+	return true
+
+func claim_potion() -> bool:
+	if not base or finished_potions <= 0 or not can_take_item(Balance.Item.POTION):
+		return false
+	finished_potions -= 1
+	change_item_count(Balance.Item.POTION, 1)
+	save_game()
+	return true
+
+func toggle_relic() -> void:
+	if base and not relic.is_empty():
+		relic.equipped = not relic.equipped
+		save_game()
+
+func cycle_auto_tidy() -> void:
+	if base:
+		auto_tidy = (auto_tidy + 1) % 3
+		save_game()

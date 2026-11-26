@@ -7,6 +7,7 @@ const WORLD_ART = preload("res://art/shadows_world.png")
 const ATLAS = preload("res://art/expedition_atlas.png")
 const TILE := 32
 const MAP_ORIGIN := Vector2i(20, 48)
+const MERCHANT_BOUNDS := Rect2(392, 315, 46, 46)
 const TOWN_OFFSET := Vector2(84, 20)
 const OLD_TOWN_ORIGIN := Vector2i(16, 64)
 const HUD_ORIGIN := Vector2(680, 48)
@@ -61,6 +62,11 @@ var effects: Array[Dictionary] = []
 var effects_until := 0.0
 var class_preview := -1
 var ability_open := false
+var shop_page := 0
+var shop_item := 0
+var shop_socket := 0
+const Economy = preload("res://systems/economy.gd")
+const Forge = preload("res://systems/forge.gd")
 var pending_ability := -1
 var attribute_tab := false
 var redraw_elapsed := 0.0
@@ -110,7 +116,7 @@ func refresh():
 	buttons[KEY_M].visible = game.base and not choosing and not game.saved_dungeon.is_empty()
 	buttons[KEY_ENTER].visible = game.base and not choosing
 	buttons[KEY_P].visible = not game.base and route_paused
-	buttons[KEY_F].visible = not game.base
+	buttons[KEY_F].visible = true
 	for key in [KEY_H, KEY_SPACE]:
 		buttons[key].visible = not game.base
 	buttons[KEY_H].disabled = game.potions == 0 or game.hp == game.max_hp()
@@ -150,7 +156,7 @@ func command(key):
 		refresh()
 		return
 	if key == KEY_F:
-		if not game.base and not main_menu and not choosing and not inventory_open and clock >= effects_until:
+		if not main_menu and not choosing and not inventory_open and (game.base or clock >= effects_until):
 			route.clear()
 			pending_ability = -1
 			ability_open = not ability_open
@@ -310,6 +316,9 @@ func _unhandled_input(event):
 		return
 	var overlay_point: Vector2 = event.position - overlay_offset()
 	if ability_open:
+		if game.base:
+			shop_tap(overlay_point)
+			return
 		for i in range(4):
 			if ability_bounds(i).has_point(overlay_point):
 				ability_open = false
@@ -359,6 +368,9 @@ func _unhandled_input(event):
 	var target: Vector2i
 	if game.base:
 		var town_point: Vector2 = event.position - TOWN_OFFSET
+		if not build_mode and MERCHANT_BOUNDS.has_point(town_point):
+			command(KEY_F)
+			return
 		target = Vector2i(((town_point - Vector2(OLD_TOWN_ORIGIN)) / TILE).floor())
 		if selected != NO_PLOT and not game.plots.has(selected) and Rect2(24, 68, 464, 278).has_point(town_point):
 			var choice := floori((town_point.y - 109) / 39.0)
@@ -742,7 +754,10 @@ func _draw():
 		draw_rect(get_viewport_rect(), Color("10141ce8"))
 		draw_set_transform(overlay_offset())
 		if ability_open:
-			draw_abilities()
+			if game.base:
+				draw_shop()
+			else:
+				draw_abilities()
 		elif inventory_open:
 			draw_inventory()
 		elif choosing:
@@ -784,11 +799,95 @@ func draw_hud():
 		var at: Vector2 = buttons[key].position
 		panel(Rect2(at, buttons[key].size))
 		if key == KEY_F:
-			label_at(at + Vector2(12, 30), "Способности", 19)
+			label_at(at + Vector2(12, 30), "Торговец и ремесло" if game.base else "Способности", 19)
 			continue
 		tile(at + Vector2(11, 10), 1 if key in [KEY_P, KEY_M] else 10 if key == KEY_I else 5 if key == KEY_B else 4 if key in [KEY_ESCAPE, KEY_SPACE] else 2 if key == KEY_H else 0, 206)
 		if key == KEY_H:
 			label_at(at + Vector2(39, 47), str(game.potions), 13)
+
+func shop_row(index: int) -> Rect2:
+	return Rect2(45 + (index % 2) * 213, 219 + floori(index / 2.0) * 44, 207, 40)
+
+func shop_tap(at: Vector2) -> void:
+	if not Rect2(28, 146, 456, 409).has_point(at):
+		ability_open = false
+		refresh()
+		return
+	for page in range(3):
+		if Rect2(45 + page * 142, 161, 134, 42).has_point(at):
+			shop_page = page
+			return
+	for index in range(12):
+		if not shop_row(index).has_point(at):
+			continue
+		var changed := false
+		match shop_page:
+			0:
+				if index == 0:
+					shop_item = (shop_item + 1) % Economy.BUY.size()
+					return
+				if index in [1, 2, 3]:
+					changed = game.trade(shop_item, index - 1)
+				if index == 4:
+					game.cycle_auto_tidy()
+					return
+			1:
+				if index < 4:
+					changed = game.queue_artisan(["research", "potion", "seal", "scroll"][index])
+				elif index == 4:
+					changed = game.claim_potion()
+				elif index in [5, 6, 7, 8]:
+					changed = game.craft_insert((index - 5) % 2, index >= 7)
+			2:
+				if index < Forge.ACTIONS.size():
+					changed = Forge.apply(game, index, shop_socket)
+				elif index == 10:
+					shop_socket = 1 - shop_socket
+					return
+				elif index == 11:
+					game.toggle_relic()
+					return
+		if not changed:
+			game.message = "Действие недоступно · проверьте условия и ресурсы"
+		return
+
+func draw_shop() -> void:
+	panel(Rect2(28, 146, 456, 409))
+	var pages := ["Торговец", "Ремесло", "Печать"]
+	for page in range(3):
+		var bounds := Rect2(45 + page * 142, 161, 134, 42)
+		panel(bounds)
+		if shop_page == page:
+			draw_rect(bounds, Color("dab287"), false, 2)
+		label_at(bounds.position + Vector2(9, 28), pages[page], 17)
+	var rows: Array = []
+	var status := ""
+	match shop_page:
+		0:
+			rows = [Balance.ITEM_NAMES[shop_item], "Купить · %d зол." % Economy.BUY[shop_item], "Продать · %d зол." % Economy.SELL[shop_item], "Разобрать на руду", "Лишние ножи: " + ["хранить", "продать", "разобрать"][game.auto_tidy]]
+			status = "В рюкзаке: %d · золото: %d" % [game.item_count(shop_item), game.gold]
+		1:
+			rows = ["Исследовать · 4д 3к 8з", "2 зелья · 2д 2з", "Печать · 4д 6к 12з", "Свиток · 2д 2к 6з", "Забрать зелье ×%d" % game.finished_potions, "Создать руну", "Создать камень", "Объединить руны", "Объединить камни"]
+			status = "Мастерская %s · чертёж %s · очередь %d" % ["есть" if game.workshop else "нужна", "есть" if game.relic_blueprint else "у хранителя", game.artisan_tasks.size()]
+		2:
+			rows = Forge.ACTIONS.duplicate()
+			var socket_name := "пусто"
+			if not game.relic.is_empty() and not game.relic.sockets[shop_socket].is_empty():
+				var gem: Array = game.relic.sockets[shop_socket]
+				socket_name = ("%s %s" % ["руна" if gem[0] == 0 else "камень", "II" if gem[1] else "I"])
+			rows.append("Гнездо %d: %s →" % [shop_socket + 1, socket_name])
+			rows.append("Снять / надеть печать")
+			if game.relic.is_empty():
+				status = "Создайте печать по чертежу хранителя"
+			else:
+				var item: Dictionary = game.relic
+				status = "Ур. %d +%d · %s %d · перековки %d · %s" % [item.level, item.temper, Forge.PREFIXES[item.affix], item.roll, item.reforges, "надета" if item.equipped else "снята"]
+	for index in range(rows.size()):
+		var bounds := shop_row(index)
+		panel(bounds)
+		label_at(bounds.position + Vector2(6, 26), rows[index], 14)
+	label_at(Vector2(45, 510), status, 15)
+	draw_multiline_string(font, Vector2(45, 532), game.message, HORIZONTAL_ALIGNMENT_LEFT, 417, 14, 1, Color("e8d4ad"))
 
 func ability_bounds(index: int) -> Rect2:
 	return Rect2(48, 226 + index * 60, 416, 51)
@@ -985,6 +1084,8 @@ func draw_town():
 				break
 	draw_worker(Vector2(224, 329), workplace, started, cycle, 0)
 	pixel_sprite(Vector2(OLD_TOWN_ORIGIN) + hero_display * TILE, 4, movement != null and movement.is_running())
+	pixel_sprite(MERCHANT_BOUNDS.position + Vector2(7, 5), 2)
+	label_at(MERCHANT_BOUNDS.position + Vector2(-5, -4), "Мира", 15)
 	if selected != NO_PLOT:
 		draw_building_panel()
 	draw_set_transform(Vector2.ZERO)
