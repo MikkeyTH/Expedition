@@ -2,13 +2,18 @@ extends RefCounted
 
 const PERK_NAMES := ["Удар", "Живучесть", "Защита", "Точность", "Лекарь", "Доспех", "Трофеи", "Закалка", "Дозор"]
 const PERK_INFO := ["+1 урон", "+5 HP", "−1 входящий урон", "+1 дальний урон", "+6 от зелья", "−1 входящий урон", "+2 золота за победу", "+6 HP", "+1 дальность"]
-const BUILD_NAMES := ["Лесопилка", "Рудник", "Дом", "Кузница", "Мастерская"]
-const BUILD_WOOD := [0, 3, 4, 6, 5]
-const BUILD_STONE := [0, 0, 2, 4, 5]
+const BUILD_NAMES := ["Лесопилка", "Рудник", "Дом", "Кузница", "Мастерская", "Склад"]
+const BUILD_WOOD := [0, 3, 4, 6, 5, 3]
+const BUILD_SECONDS := [12, 20, 25, 30, 30, 18]
+const BUILD_STONE := [0, 0, 2, 4, 5, 2]
 # Numeric codes are serialized in ground stacks. Keep existing values stable.
-enum Item { POTION = 0, KNIFE = 1, BLADE = 2, MAIL = 3 }
-const ITEM_NAMES := ["Лечебное зелье", "Метательный нож", "Клинок рубежа", "Кольчуга"]
-const ITEM_DETAILS := ["Восстанавливает до 14 HP.", "При броске наносит 6 урона цели.", "Оружейная накладка · +2 урона.", "Броня · −1 входящего урона."]
+enum Item { POTION = 0, KNIFE = 1, BLADE = 2, MAIL = 3, GREATSWORD = 4 }
+const ITEM_NAMES := ["Лечебное зелье", "Метательный нож", "Клинок рубежа", "Кольчуга", "Двуручник хранителя"]
+const ITEM_DETAILS := ["Восстанавливает до 14 HP.", "При броске наносит 6 урона цели.", "Оружейная накладка · +2 урона.", "Броня · −1 входящего урона.", "Две руки · +4 урона."]
+const PACK_CAPACITY := 16
+const STACK_LIMIT := 5
+const ITEM_RARITY := ["Обычное", "Обычное", "Необычное", "Необычное", "Редкое"]
+const ITEM_POWER := {Item.BLADE: 2, Item.GREATSWORD: 4}
 const CLASSES := ["Страж", "Следопыт", "Маг", "Дуэлянт", "Алхимик", "Хранитель"]
 const ATTACK_RANGE := [1, 5, 5, 1, 1, 1]
 const CLASS_BONUSES := ["+6 к максимальному здоровью", "Лук: 5 клеток, +1 к урону стрелой", "Посох: дальность 5 клеток", "+2 урона в ближнем бою", "+2 зелья в новой вылазке", "−1 входящего урона"]
@@ -19,7 +24,7 @@ const POTION_HEAL := 14
 const KNIFE_DAMAGE := 6
 const MAX_DEPTH := 3
 const CHEST_GOLD := [8, 14, 24]
-const CHEST_ITEMS := [Item.POTION, Item.MAIL, Item.BLADE]
+const CHEST_ITEMS := [Item.POTION, Item.MAIL, Item.GREATSWORD]
 const TRAP_DAMAGE := [3, 5, 7]
 const CASTER_RANGE := 5
 const TIMBER_INTERVAL := 55

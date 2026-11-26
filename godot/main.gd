@@ -318,7 +318,7 @@ func _unhandled_input(event):
 	if game.base:
 		var town_point: Vector2 = event.position - TOWN_OFFSET
 		target = Vector2i(((town_point - Vector2(OLD_TOWN_ORIGIN)) / TILE).floor())
-		if selected != NO_PLOT and not game.plots.has(selected) and Rect2(24, 68, 464, 248).has_point(town_point):
+		if selected != NO_PLOT and not game.plots.has(selected) and Rect2(24, 68, 464, 278).has_point(town_point):
 			var choice := floori((town_point.y - 109) / 39.0)
 			if game.build_plot(selected, choice):
 				selected = NO_PLOT
@@ -426,14 +426,28 @@ func inventory_tap(at: Vector2):
 	if not Rect2(28, 139, 456, 375).has_point(at) or Rect2(427, 150, 45, 42).has_point(at):
 		inventory_open = false
 		return
-	for i in range(4):
-		if Rect2(48 + i * 101, 212, 92, 62).has_point(at):
-			chosen_item = i
+	if stats_open:
+		if Rect2(49, 472, 414, 37).has_point(at):
+			var slot: int = 2 if at.x >= 285 else game.active_hand
+			if game.unequip(slot):
+				inventory_open = false
+				play_combat()
+				refresh()
+			return
+		for hand in range(2):
+			if hand_bounds(hand).has_point(at):
+				game.select_hand(hand)
+				return
+		return
+	var slots: Array[int] = game.pack_slots()
+	for i in range(mini(slots.size(), Balance.PACK_CAPACITY)):
+		if pack_bounds(i).has_point(at):
+			chosen_item = slots[i]
 			return
 	for i in range(3):
 		if not Rect2(45 + i * 144, 410, 132, 52).has_point(at):
 			continue
-		if i == 2 and game.item_count(chosen_item) > 0:
+		if i == 2 and not game.base and game.item_count(chosen_item) > 0:
 			throw_item = chosen_item
 			inventory_open = false
 			game.message = "Куда кинуть? Тап по видимой клетке"
@@ -442,6 +456,15 @@ func inventory_tap(at: Vector2):
 			play_combat()
 		refresh()
 		return
+
+func pack_bounds(index: int) -> Rect2:
+	return Rect2(46 + (index % 8) * 52, 207 + floori(index / 8.0) * 48, 47, 44)
+
+func hand_bounds(hand: int) -> Rect2:
+	return Rect2(49 + hand * 208, 250, 200, 34)
+
+func item_icon(item: int) -> int:
+	return 2 if item == Balance.Item.GREATSWORD else item
 
 func draw_inventory():
 	
@@ -454,8 +477,15 @@ func draw_inventory():
 	if stats_open:
 		pixel_sprite(Vector2(47, 217), 4)
 		label_at(Vector2(93, 233), "Урон %d   HP %d/%d   Уровень %d" % [game.attack_power(), game.hp, game.max_hp(), game.level], 18)
-		var worn: Array = game.equipment if game.base else game.worn
-		label_at(Vector2(93, 260), "%s · %s" % ["Клинок рубежа" if worn[0] else "Стартовое оружие", "Кольчуга" if worn[1] else "Без брони"], 17)
+		var loadout: Array = game.banked_hands if game.base else game.hands
+		for hand in range(2):
+			var bounds := hand_bounds(hand)
+			panel(bounds)
+			var item: int = loadout[hand]
+			var name: String = "Обе руки" if hand == 1 and loadout[0] == Balance.Item.GREATSWORD else ("Пусто" if item < 0 else Balance.ITEM_NAMES[item])
+			label_at(bounds.position + Vector2(5, 23), ("%d  " % (hand + 1)) + name, 15)
+			if game.active_hand == hand:
+				draw_rect(bounds, Color("d8b486"), false, 2)
 		for i in range(game.perks.size()):
 			var bounds := Rect2(49 + (i % 3) * 138, 289 + (i / 3) * 42, 131, 37)
 			panel(bounds)
@@ -465,20 +495,39 @@ func draw_inventory():
 			label_at(bounds.position + Vector2(7, 25), "%s %d%s" % [Balance.PERK_NAMES[i], game.perks[i], mark], 16)
 		label_at(Vector2(49, 440), Balance.PERK_INFO[perk_focus], 16)
 		label_at(Vector2(49, 464), "Очки: %d · повторный тап улучшает" % game.free_perks(), 16)
+		panel(Rect2(49, 472, 230, 37))
+		panel(Rect2(285, 472, 178, 37))
+		label_at(Vector2(56, 497), "Снять оружие", 16)
+		label_at(Vector2(292, 497), "Снять кольчугу", 16)
 		return
-	for i in range(4):
-		var bounds := Rect2(48 + i * 101, 212, 92, 62)
+	var slots: Array[int] = game.pack_slots()
+	var drawn_counts := {}
+	for i in range(Balance.PACK_CAPACITY):
+		var bounds := pack_bounds(i)
 		panel(bounds)
-		if chosen_item == i:
+		if i >= slots.size():
+			continue
+		var item := slots[i]
+		if chosen_item == item:
 			draw_rect(bounds, Color("e9be84"), false, 2)
-		world_sprite(bounds.position + Vector2(8, 8), i, 7, Vector2(46, 46))
-		label_at(bounds.position + Vector2(60, 52), str(game.item_count(i)), 20)
-	label_at(Vector2(47, 313), Balance.ITEM_NAMES[chosen_item], 24)
-	label_at(Vector2(47, 350), Balance.ITEM_DETAILS[chosen_item], 18)
+		world_sprite(bounds.position + Vector2(3, 3), item_icon(item), 7, Vector2(35, 35))
+		if item < 2:
+			var total: int = game.item_count(item) - int(drawn_counts.get(item, 0))
+			var quantity := mini(total, Balance.STACK_LIMIT)
+			drawn_counts[item] = int(drawn_counts.get(item, 0)) + quantity
+			label_at(bounds.position + Vector2(33, 37), str(quantity), 14)
+	label_at(Vector2(47, 329), Balance.ITEM_NAMES[chosen_item] + " · " + Balance.ITEM_RARITY[chosen_item], 18)
+	label_at(Vector2(47, 356), Balance.ITEM_DETAILS[chosen_item], 17)
+	if Balance.ITEM_POWER.has(chosen_item):
+		var loadout: Array = game.banked_hands if game.base else game.hands
+		var difference: int = Balance.ITEM_POWER[chosen_item] - Balance.ITEM_POWER.get(loadout[game.active_hand], 0)
+		label_at(Vector2(47, 383), "Сравнение с активной рукой: %+d урона" % difference, 16)
+	else:
+		label_at(Vector2(47, 383), "Занято %d / %d" % [slots.size(), Balance.PACK_CAPACITY], 16)
 	for i in range(3):
 		var bounds := Rect2(45 + i * 144, 410, 132, 52)
 		panel(bounds)
-		label_at(bounds.position + Vector2(8, 32), ["Использовать", "Выбросить", "Кинуть"][i], 17)
+		label_at(bounds.position + Vector2(8, 32), ["Надеть" if chosen_item >= Balance.Item.BLADE else "Использовать", "Выбросить", "Кинуть"][i], 17)
 
 	if not game.base and game.scroll > 0:
 		panel(Rect2(45, 466, 420, 38))
@@ -496,13 +545,18 @@ func town_action(pos: Vector2i):
 
 func building_action():
 	match game.plots.get(selected, -1):
+		0, 1: game.assign_resident(game.plots[selected])
 		2:
 			choosing = true
 			class_preview = game.hero_class
 			from_menu = false
 			refresh()
 		3: command(KEY_U)
-		4: game.order_town_job("sword")
+		4:
+			if game.crafted_blades > 0:
+				game.claim_recipe()
+			else:
+				game.queue_recipe()
 	queue_redraw()
 
 func show_impact(pos: Vector2i, color: Color):
@@ -641,6 +695,8 @@ func draw_hud():
 		notice = "Работа · осталось %d сек." % maxi(0, game.town_job.end - int(Time.get_unix_time_from_system()))
 	if game.last_save_error != OK:
 		notice = "Ошибка записи сохранения"
+	if game.base:
+		label_at(Vector2(18, 258), "Стройки %d · заказы %d" % [game.construction_queue.size(), game.production_queue.size()], 17)
 	draw_multiline_string(font, Vector2(18, 211), notice, HORIZONTAL_ALIGNMENT_LEFT, 270, 17, 3, Color("e8d4ad"))
 	draw_set_transform(Vector2.ZERO)
 	for key in HUD_KEYS:
@@ -791,11 +847,15 @@ func draw_town():
 				var cell := Vector2i(x, y)
 				if game.can_build_at(cell) and cell.distance_to(town_hero) >= 2:
 					draw_rect(Rect2(Vector2(OLD_TOWN_ORIGIN + cell * TILE) + Vector2(12, 12), Vector2(8, 8)), Color("a4c0a486"))
+	for order in game.construction_queue:
+		var bounds := building_bounds(order.cell)
+		draw_rect(bounds, Color("bfa57480"), false, 2)
+		label_at(bounds.position + Vector2(5, 46), "Стройка", 15)
 	for pos in game.plots:
 		var bounds := building_bounds(pos)
 		var kind: int = game.plots[pos]
 		soft_mask(Rect2(bounds.position + Vector2(0, 60), Vector2(90, 25)))
-		draw_texture_rect_region(WORLD_ART, bounds, Rect2(kind * 96, 256, 96, 96))
+		draw_texture_rect_region(WORLD_ART, bounds, Rect2((kind if kind < 5 else 2) * 96, 256, 96, 96))
 		if kind < 2:
 			tile(bounds.position + Vector2(31, 47), 1 if kind == 0 else 9, 132, Vector2(24, 24))
 		if pos == selected:
@@ -807,11 +867,24 @@ func draw_town():
 	tile(Vector2(389, 275), 0, 170)
 	tile(Vector2(62, 400), 2, 170)
 	tile(Vector2(117, 305), 3, 170)
-	for pos in game.plots:
-		var kind: int = game.plots[pos]
-		if kind < 2:
-			var at := Vector2(OLD_TOWN_ORIGIN + Vector2i(pos) * TILE)
-			draw_worker(Vector2(240, 320), at + Vector2(0, 17), game.timber_at if kind == 0 else game.quarry_at, 55.0 if kind == 0 else 60.0, 0 if kind == 0 else 2)
+	var workplace := Vector2(240, 320)
+	var started := 0
+	var cycle := 55.0
+	if not game.construction_queue.is_empty():
+		var order: Dictionary = game.construction_queue.front()
+		workplace = building_bounds(order.cell).get_center()
+		started = order.start
+		cycle = float(order.end - order.start)
+	else:
+		var task: int = 4 if not game.production_queue.is_empty() else game.resident_assignment
+		if task == -1:
+			task = 1 if game.production.has(1) else 0
+		for pos in game.plots:
+			if game.plots[pos] == task:
+				workplace = Vector2(OLD_TOWN_ORIGIN + Vector2i(pos) * TILE) + Vector2(0, 17)
+				started = game.timber_at if task == 0 else game.quarry_at
+				break
+	draw_worker(Vector2(224, 329), workplace, started, cycle, 0)
 	pixel_sprite(Vector2(OLD_TOWN_ORIGIN) + hero_display * TILE, 4, movement != null and movement.is_running())
 	if selected != NO_PLOT:
 		draw_building_panel()
@@ -829,7 +902,7 @@ func draw_worker(from: Vector2, to: Vector2, started: int, cycle: float, kind: i
 
 func draw_building_panel():
 	if not game.plots.has(selected):
-		panel(Rect2(24, 68, 464, 248))
+		panel(Rect2(24, 68, 464, 278))
 		label_at(Vector2(38, 97), "Что построить?", 23)
 		for i in range(Balance.BUILD_NAMES.size()):
 			var bounds := Rect2(35, 109 + i * 39, 442, 36)
@@ -839,9 +912,9 @@ func draw_building_panel():
 	var kind: int = game.plots[selected]
 	panel(Rect2(24, 68, 464, 70))
 	label_at(Vector2(38, 96), Balance.BUILD_NAMES[kind], 23)
-	var info := ["Добывает дерево", "Добывает камень и руду", "Сменить класс", "Улучшить оружие · 10 зол. + 1 руда", "Заказать клинок"]
-	label_at(Vector2(38, 121), info[kind], 17)
-	if kind >= 2:
+	var info := ["Назначить Тарена · дерево", "Назначить Тарена · камень и руда", "Сменить класс", "Улучшить оружие · 10 зол. + 1 руда", "Клинок · 2 дер. / 3 кам. / 5 зол.", "Дерево %d · камень %d · золото %d" % [game.wood, game.stone, game.gold]]
+	label_at(Vector2(38, 121), "Забрать готовый клинок ×%d" % game.crafted_blades if kind == 4 and game.crafted_blades > 0 else info[kind], 17)
+	if kind != 5:
 		panel(Rect2(419, 77, 58, 51))
 		tile(Vector2(431, 86), 1 if kind == 2 else 5, 206)
 
@@ -918,7 +991,7 @@ func draw_dungeon():
 				world_sprite(at + Vector2(5, 5), 4 + (0 if drop is int else drop.kind), 7, Vector2(23, 23))
 			if game.ground.has(pos) and not game.ground[pos].is_empty():
 				var item: int = game.ground[pos].keys()[0]
-				world_sprite(at + Vector2(5, 5), item, 7, Vector2(22, 22))
+				world_sprite(at + Vector2(5, 5), item_icon(item), 7, Vector2(22, 22))
 			if not lit:
 				draw_rect(Rect2(at, Vector2(32, 32)), Color("10131b55"))
 	for pos in game.enemies:
