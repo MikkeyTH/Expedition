@@ -231,23 +231,23 @@ func check_scene():
 	var tap := InputEventMouseButton.new()
 	tap.pressed = false
 	tap.button_index = MOUSE_BUTTON_LEFT
-	tap.position = Vector2(230, 370)
+	tap.position = scene.overlay_offset() + Vector2(230, 370)
 	scene._unhandled_input(tap)
-	tap.position = Vector2(200, 560)
+	tap.position = scene.overlay_offset() + Vector2(200, 560)
 	scene._unhandled_input(tap)
 	verify(scene.game.hero_class == 1 and not scene.choosing, "Ranger choice did not save")
 	verify(scene.game.plots.is_empty() and scene.game.timber_at == 0, "Town does not start empty")
 	scene.command(KEY_B)
-	tap.position = Vector2(160, 195)
+	tap.position = scene.TOWN_OFFSET + Vector2(160, 195)
 	scene._unhandled_input(tap)
 	verify(scene.selected == Vector2i(4, 4), "Free plot did not open construction menu")
-	tap.position = Vector2(445, 125)
+	tap.position = scene.TOWN_OFFSET + Vector2(445, 125)
 	scene._unhandled_input(tap)
 	verify(scene.game.plots.get(Vector2i(4, 4)) == 0, "Sawmill was not built on selected plot")
 	var timber_time: int = scene.game.timber_at
 	verify(scene.game.settle_town(timber_time + 55) and scene.game.wood == 1, "Sawmill did not produce wood")
 	verify(not scene.game.settle_town(timber_time + 55), "Sawmill payout duplicated")
-	tap.position = Vector2(256, 175)
+	tap.position = scene.TOWN_OFFSET + Vector2(256, 175)
 	scene._unhandled_input(tap)
 	for i in range(8):
 		scene._process(0.15)
@@ -272,17 +272,18 @@ func check_scene():
 	verify(scene.find_path(Vector2i(2, 2)).all(func(at): return at.y == 2), "Clear corridor route zigzags")
 	scene.command(KEY_I)
 	verify(scene.inventory_open, "Backpack did not open")
-	tap.position = Vector2(220, 435)
+	tap.position = scene.overlay_offset() + Vector2(220, 435)
 	scene._unhandled_input(tap)
 	verify(scene.game.potions == 1 and scene.game.ground[Vector2i(5, 2)][0] == 1, "Dropping did not place a potion at the hero")
 	scene.command(KEY_I)
-	tap.position = Vector2(175, 237)
+	tap.position = scene.overlay_offset() + Vector2(175, 237)
 	scene._unhandled_input(tap)
-	tap.position = Vector2(400, 435)
+	tap.position = scene.overlay_offset() + Vector2(400, 435)
 	scene._unhandled_input(tap)
 	tap.position = Vector2(scene.MAP_ORIGIN) + (Vector2(3.5, 2.5) - scene.camera_cell) * scene.TILE * scene.dungeon_scale
 	scene._unhandled_input(tap)
 	verify(scene.game.knives == 1 and scene.game.ground[Vector2i(3, 2)][1] == 1, "Throwing did not place a knife on the selected tile")
+	var zoom_before: float = scene.dungeon_scale
 	var finger := InputEventScreenTouch.new()
 	finger.index = 0
 	finger.pressed = true
@@ -295,7 +296,7 @@ func check_scene():
 	swipe.index = 1
 	swipe.position = Vector2(260, 200)
 	scene._input(swipe)
-	verify(scene.dungeon_scale > 0.75, "Two-finger pinch did not increase zoom")
+	verify(scene.dungeon_scale > zoom_before, "Two-finger pinch did not increase zoom")
 	scene.zoom_at(3.0, Vector2(150, 170))
 	verify(scene.dungeon_scale == 3.0, "Zoom remained clamped to old gameplay limit")
 	scene.zoom_at(0.2, Vector2(150, 170))
