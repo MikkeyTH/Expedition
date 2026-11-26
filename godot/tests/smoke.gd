@@ -633,6 +633,11 @@ func check_scene():
 	DirAccess.remove_absolute(scene.game.save_path + ".bak")
 	root.add_child(scene)
 	scene.audio_muted = true
+	verify(scene.ART_TILE == 48 and scene.WORLD_ART.get_size() == Vector2(768, 576), "Native art atlas dimensions changed")
+	verify(scene.sounds.size() == 7 and scene.sounds["spell"].data != scene.sounds["strike"].data, "Distinct sound effects were not loaded")
+	scene.audio_level = 1
+	scene.apply_sound_level()
+	verify(scene.sfx.volume_db == -20.0 and not scene.sfx.playing, "Mute or volume state failed")
 	verify(scene.main_menu and not scene.choosing, "Main menu did not open")
 	scene.command(KEY_ENTER)
 	verify(scene.choosing and Balance.CLASSES.size() == 6, "Six-class preview did not open")
