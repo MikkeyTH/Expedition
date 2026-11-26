@@ -1,5 +1,6 @@
 extends RefCounted
 
+const World = preload("res://systems/world.gd")
 const Balance = preload("res://systems/balance.gd")
 const W := 25
 const H := 19
@@ -11,12 +12,15 @@ static func carve(tiles: Dictionary, pos: Vector2i) -> void:
 	if pos.x > 0 and pos.x < W - 1 and pos.y > 0 and pos.y < H - 1:
 		tiles[pos] = true
 
-static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vector2i, floor_no: int, level: int, run_id: String) -> Dictionary:
+static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vector2i, floor_no: int, level: int, run_id: String, route := 0) -> Dictionary:
 	var tiles := {}
 	var neighbors := [[0, 1], [1, 2], [0, 3], [1, 4], [2, 5], [3, 4], [4, 5]]
 	var centers := [Vector2i(4, 4), Vector2i(12, 4), Vector2i(20, 4), Vector2i(4, 13), Vector2i(12, 13), Vector2i(20, 14)]
-	var room_kind: String = ["Караульная", "Затопленная кладовая", "Зал хранителя"][floor_no - 1]
-	var special_index: int = [2, 3, 4][floor_no - 1]
+	var tier := mini(3, floor_no)
+	var room_kind: String = ["Караульная", "Затопленная кладовая", "Зал хранителя"][tier - 1] if route == World.Route.CAVERNS else World.biome(route, floor_no)
+	if route != World.Route.CAVERNS:
+		neighbors.remove_at(rng.randi_range(0, neighbors.size() - 1))
+	var special_index: int = [2, 3, 4][tier - 1]
 	var special := Rect2i()
 	for index in range(centers.size()):
 		var center: Vector2i = centers[index]
@@ -39,12 +43,14 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 	var ground := {}
 	var doors := {}
 	var chest_pos := special.get_center() + Vector2i(1, -1)
-	var chests := {chest_pos: {"gold": Balance.CHEST_GOLD[floor_no - 1], "item": Balance.CHEST_ITEMS[floor_no - 1], "opened": false}}
+	var chests := {chest_pos: {"gold": Balance.CHEST_GOLD[tier - 1], "item": Balance.CHEST_ITEMS[tier - 1], "opened": false}}
 	var traps := {}
 	for offset in [Vector2i(-2, 1), Vector2i(2, 1)]:
 		traps[special.get_center() + offset] = true
-	if floor_no == Balance.MAX_DEPTH:
+	if World.boss_at(route, floor_no):
 		add_enemy(enemies, special.get_center(), 3, floor_no, level, run_id)
+		enemies[special.get_center()]["storm"] = route == World.Route.ISLANDS
+		enemies[special.get_center()]["boss_route"] = route
 	var cells := tiles.keys()
 	for i in range(cells.size() - 1, 0, -1):
 		var j := rng.randi_range(0, i)
@@ -54,10 +60,10 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 	for pos in cells:
 		if pos.distance_to(exit_pos) < 5 or pos == stairs or enemies.has(pos) or chests.has(pos) or traps.has(pos):
 			continue
-		if enemies.size() < 5 + floor_no * 2:
+		if enemies.size() < 5 + tier * 2:
 			add_enemy(enemies, pos, enemies.size() % 3, floor_no, level, run_id)
 		elif loot.size() < 9:
-			loot[pos] = {"kind": loot.size() % 3, "count": rng.randi_range(3, 9) * floor_no}
+			loot[pos] = {"kind": loot.size() % 3, "count": rng.randi_range(3, 9) * tier}
 		elif ground.size() < 3:
 			ground[pos] = {[Balance.Item.BLADE, Balance.Item.MAIL, Balance.Item.KNIFE][ground.size()]: 1}
 	for pos in tiles:
@@ -80,7 +86,7 @@ static func connect_cells(tiles: Dictionary, start: Vector2i, end: Vector2i, hor
 
 static func add_enemy(enemies: Dictionary, pos: Vector2i, kind: int, depth: int, level: int, run_id: String) -> void:
 	var ordinal := enemies.size()
-	var stats := Balance.enemy_stats(kind, level, depth)
+	var stats := Balance.enemy_stats(kind, level + mini(50, maxi(0, depth - 3)), mini(3, depth))
 	enemies[pos] = {"id": ordinal, "uid": enemy_uid(run_id, depth, ordinal), "kind": kind, "hp": stats.x, "damage": stats.y}
 
 static func door_axis(tiles: Dictionary, pos: Vector2i) -> int:

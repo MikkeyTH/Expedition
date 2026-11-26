@@ -39,14 +39,14 @@ static func resolve(game) -> bool:
 		var detected: bool = game.visible(p)
 		if detected:
 			e.alert = true
-		var caster: bool = e.kind == 1
+		var caster: bool = e.kind == 1 or e.get("storm", false)
 		var ranged: bool = caster and dist <= Balance.CASTER_RANGE and detected
 		var retreat: Vector2i = p + (p - Vector2i(game.hero)).sign()
 		if ranged and dist <= 2 and game.legal(p, retreat) and not game.enemies.has(retreat) and game.doors.get(retreat, true):
 			game.enemies.erase(p)
 			game.enemies[retreat] = e
 		elif ranged or (not caster and dist <= 1.5 and game.legal(p, game.hero)):
-			var damage := Balance.incoming_damage(e.damage, game.worn[1], game.hero_class, game.perks[2], game.perks[5] + game.relic_guard() + (2 if game.ward_turns > 0 else 0))
+			var damage := Balance.incoming_damage(e.damage, game.worn[1], game.hero_class, game.perks[2], game.perks[5] + game.relic_guard() + int(game.companion_active and game.companion == 1) + (2 if game.ward_turns > 0 else 0))
 			game.train(5)
 			if caster:
 				game.weakened_turns = 3
