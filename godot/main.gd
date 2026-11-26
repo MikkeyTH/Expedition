@@ -556,7 +556,7 @@ func _process(delta):
 	if game.base:
 		route.clear()
 		route_paused = false
-	elif game.hero != destination and (before == game.hero or not game.combat.is_empty()):
+	elif game.hero != destination and (before == game.hero or not game.combat.is_empty() or (game.traps.get(route.front(), false) if not route.is_empty() else false)):
 		route_paused = true
 	else:
 		for at in game.enemies:
@@ -900,12 +900,22 @@ func draw_dungeon():
 					draw_rect(Rect2(at + Vector2(15, 15), Vector2(3, 3)), Color("f6ca83"))
 			if pos == game.exit_pos or pos == game.stairs:
 				world_sprite(at, 0 if pos == game.exit_pos else 1, 6)
+			if game.special_room.has_point(pos):
+				draw_rect(Rect2(at, Vector2(32, 32)), Color("386c7840") if game.floor_no == 2 else Color("c19c6026"))
+			if game.traps.has(pos):
+				var plate := Rect2(at + Vector2(8, 9), Vector2(16, 14))
+				draw_rect(plate, Color("36353a"))
+				draw_rect(plate, Color("ce926a") if game.traps[pos] else Color("696468"), false, 1)
+				for point in [Vector2(11, 12), Vector2(20, 12), Vector2(11, 18), Vector2(20, 18)]:
+					draw_rect(Rect2(at + point, Vector2(2, 2)), Color("938686"))
+			if game.chests.has(pos):
+				var opened: bool = game.chests[pos].opened
+				world_sprite(at, 2, 6, Vector2(32, 32), Color("797772") if opened else Color.WHITE)
+				if opened:
+					draw_line(at + Vector2(6, 12), at + Vector2(25, 12), Color("161418"), 2.0)
 			if game.loot.has(pos):
 				var drop = game.loot[pos]
-				if posmod(pos.x + pos.y, 3) == 0:
-					world_sprite(at, 2, 6)
-				else:
-					world_sprite(at + Vector2(5, 5), 4 + (0 if drop is int else drop.kind), 7, Vector2(23, 23))
+				world_sprite(at + Vector2(5, 5), 4 + (0 if drop is int else drop.kind), 7, Vector2(23, 23))
 			if game.ground.has(pos) and not game.ground[pos].is_empty():
 				var item: int = game.ground[pos].keys()[0]
 				world_sprite(at + Vector2(5, 5), item, 7, Vector2(22, 22))

@@ -29,6 +29,10 @@ var potions := 2
 var knives := 2
 var ground := {}
 var floors := {}
+var chests := {}
+var traps := {}
+var special_room := Rect2i()
+var room_kind := ""
 var doors := {}
 var equipment: Array = [false, false]
 var worn: Array = [false, false]
@@ -63,6 +67,7 @@ func save_game() -> Error:
 		"quarry_at": quarry_at, "town_job": town_job, "potions": potions,
 		"saved_dungeon": saved_dungeon, "hero_class": hero_class, "timber_at": timber_at,
 		"knives": knives, "ground": ground,
+		"chests": chests, "traps": traps, "special_room": special_room, "room_kind": room_kind,
 		"banked_gear": banked_gear, "doors": doors, "equipment": equipment, "worn": worn, "gear": gear,
 		"perks": perks, "floors": floors, "plots": plots, "ore": ore, "production": production,
 	}
@@ -117,6 +122,7 @@ func restore(state: Dictionary) -> bool:
 			if typeof(enemy.get(key)) != TYPE_INT:
 				return false
 	run_id = str(state.get("run_id", ""))
+	read_floor_features(state)
 	doors = state.get("doors", {})
 	equipment = state.get("equipment", [false, false])
 	worn = state.get("worn", equipment.duplicate())
@@ -201,9 +207,22 @@ func generate(seed_value = null):
 	loot = floor_data.loot
 	ground = floor_data.ground
 	doors = floor_data.doors
+	read_floor_features(floor_data)
 	hero = exit_pos
 	seen = {}
 	update_seen()
+
+func read_floor_features(record: Dictionary) -> void:
+	chests = record.get("chests", {}) if record.get("chests") is Dictionary else {}
+	traps = record.get("traps", {}) if record.get("traps") is Dictionary else {}
+	special_room = record.get("special_room", Rect2i()) if record.get("special_room") is Rect2i else Rect2i()
+	room_kind = str(record.get("room_kind", ""))
+
+func floor_snapshot() -> Dictionary:
+	return {
+		"tiles": tiles, "seen": seen, "loot": loot, "ground": ground, "doors": doors, "enemies": enemies,
+		"chests": chests, "traps": traps, "special_room": special_room, "room_kind": room_kind,
+	}
 
 func new_run_id() -> String:
 	return Crypto.new().generate_random_bytes(16).hex_encode()
@@ -223,12 +242,15 @@ func visible(pos: Vector2i) -> bool:
 	var previous: Vector2i = hero
 	for i in range(1, count + 1):
 		var at := Vector2i(Vector2(hero).lerp(Vector2(pos), float(i) / count).round())
-		if at.x != previous.x and at.y != previous.y and not tiles.has(Vector2i(at.x, previous.y)) and not tiles.has(Vector2i(previous.x, at.y)):
+		if at.x != previous.x and at.y != previous.y and not sight_open(Vector2i(at.x, previous.y)) and not sight_open(Vector2i(previous.x, at.y)):
 			return false
-		if i < count and (not tiles.has(at) or (doors.has(at) and not doors[at])):
+		if i < count and not sight_open(at):
 			return false
 		previous = at
 	return true
+
+func sight_open(pos: Vector2i) -> bool:
+	return tiles.has(pos) and doors.get(pos, true)
 
 func update_seen():
 	for y in range(maxi(0, hero.y - 6), mini(H, hero.y + 7)):
@@ -259,6 +281,7 @@ func start_run(resume := false):
 		loot = saved_dungeon.loot
 		ground = saved_dungeon.get("ground", {})
 		doors = saved_dungeon.get("doors", {})
+		read_floor_features(saved_dungeon)
 		validate_doors()
 		scroll = saved_dungeon.get("scroll", 1)
 		potions = saved_dungeon.get("potions", 2)
@@ -281,10 +304,11 @@ func use_return_scroll() -> bool:
 
 func return_base(success: bool, completed := false):
 	if success and not completed:
-		saved_dungeon = {
-			"floor_no": floor_no, "run_id": run_id, "tiles": tiles, "seen": seen,
-			"enemies": enemies, "loot": loot, "ground": ground, "potions": potions, "knives": knives, "doors": doors, "scroll": scroll, "return_pos": hero, "floors": floors,
-		}
+		saved_dungeon = floor_snapshot()
+		saved_dungeon.merge({
+			"floor_no": floor_no, "run_id": run_id, "potions": potions, "knives": knives,
+			"scroll": scroll, "return_pos": hero, "floors": floors,
+		})
 	if success:
 		banked_gear = gear.duplicate()
 		equipment = worn.duplicate()
@@ -321,7 +345,22 @@ func step(d:Vector2i):
 		attack(p)
 		return
 	else:
+		var entering_room := not room_kind.is_empty() and not special_room.has_point(hero) and special_room.has_point(p)
 		hero = p
+		if entering_room:
+			message = room_kind
+		if traps.get(p, false):
+			traps[p] = false
+			var damage: int = Balance.TRAP_DAMAGE[floor_no - 1]
+			hp -= damage
+			combat.clear()
+			combat.append({"from": p, "to": p, "damage": damage, "style": 0, "hero_hit": true})
+			message = "Плита-ловушка · −%d HP" % damage
+			if hp <= 0:
+				return_base(false)
+			else:
+				turn(false)
+			return
 		var obtained: PackedStringArray = []
 		if loot.has(p):
 			var drop = loot[p]
@@ -343,6 +382,17 @@ func step(d:Vector2i):
 				if quantity > 0:
 					obtained.append("%s ×%d" % [Balance.ITEM_NAMES[i], quantity])
 			ground.erase(p)
+		if chests.has(p) and not chests[p].opened:
+			var chest: Dictionary = chests[p]
+			chest.opened = true
+			pending += int(chest.gold)
+			var item: int = chest.item
+			if item == Balance.Item.POTION:
+				potions += 1
+			else:
+				gear[item - Balance.Item.BLADE] += 1
+			obtained.append("Золото ×%d" % chest.gold)
+			obtained.append("%s ×1" % Balance.ITEM_NAMES[item])
 		if not obtained.is_empty():
 			message = "Подобрано: " + ", ".join(obtained)
 	turn()
@@ -465,7 +515,7 @@ func use_stairs() -> void:
 			message = "Это последний ярус. Обратно — по лестнице вверх."
 
 func enter_floor(number: int, ascending: bool):
-	floors[floor_no] = {"tiles": tiles, "seen": seen, "loot": loot, "ground": ground, "doors": doors, "enemies": enemies}
+	floors[floor_no] = floor_snapshot()
 	floor_no = number
 	if floors.has(number):
 		var record: Dictionary = floors[number]
@@ -475,6 +525,7 @@ func enter_floor(number: int, ascending: bool):
 		ground = record.ground
 		doors = record.doors
 		enemies = record.enemies
+		read_floor_features(record)
 		floors.erase(number)
 	else:
 		generate()

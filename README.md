@@ -29,4 +29,4 @@
 
 Откройте `godot/project.godot` в Godot 4.7.2 Compatibility. Проверка — `godot --headless --path godot --script res://tests/smoke.gd`.
 
-Для Android установите шаблоны экспорта Godot 4.7.2 и настройте Android SDK и JDK в настройках редактора. Затем запустите `bash godot/build_android.sh`. При успешном экспорте файл будет лежать в `godot/build/Shadows-Hero.apk`. Пакет `org.expedition.prototype`, архитектура arm64. Для 0.0.12 использованы Godot 4.7.2, JDK 21 и Android Build Tools 35.0.0. APK требует Android API 24 или выше.
+Для Android установите шаблоны экспорта Godot 4.7.2 и настройте Android SDK и JDK в настройках редактора. Затем запустите `bash godot/build_android.sh`. При успешном экспорте файл будет лежать в `godot/build/Shadows-Hero.apk`. Пакет `org.expedition.prototype`, архитектура arm64. Для 0.0.13 использованы Godot 4.7.2, JDK 21 и Android Build Tools 35.0.0. APK требует Android API 24 или выше.
