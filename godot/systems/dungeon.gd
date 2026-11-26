@@ -64,8 +64,10 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 			add_enemy(enemies, pos, enemies.size() % 3, floor_no, level, run_id)
 		elif loot.size() < 9:
 			loot[pos] = {"kind": loot.size() % 3, "count": rng.randi_range(3, 9) * tier}
-		elif ground.size() < 3:
-			ground[pos] = {[Balance.Item.BLADE, Balance.Item.MAIL, Balance.Item.KNIFE][ground.size()]: 1}
+		elif ground.size() < 4:
+			var drops := [Balance.Item.BLADE, Balance.Item.MAIL, Balance.Item.KNIFE]
+			drops.append(5 + rng.randi_range(0, 7) if ground.size() == 3 else 5)
+			ground[pos] = {drops[ground.size()]: 1}
 	for pos in tiles:
 		if pos.distance_to(exit_pos) < 4 or pos.distance_to(stairs) < 2 or enemies.has(pos) or loot.has(pos) or ground.has(pos) or chests.has(pos) or traps.has(pos):
 			continue

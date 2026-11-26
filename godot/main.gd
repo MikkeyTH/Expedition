@@ -44,6 +44,11 @@ var dragging := false
 var pointer_down := false
 var inventory_open := false
 var chosen_item := 0
+var pack_filter := 0
+var pack_sort := false
+var storage_tab := false
+var gear_tab := false
+const Equipment = preload("res://systems/equipment.gd")
 var throw_item := -1
 var font = ThemeDB.fallback_font
 var buttons := {}
@@ -518,7 +523,63 @@ func find_path(target: Vector2i) -> Array[Vector2i]:
 func attribute_bounds(index: int) -> Rect2:
 	return Rect2(49, 227 + index * 34, 414, 32)
 
+func extra_gear_bounds(slot: int) -> Rect2:
+	return Rect2(48 + (slot % 2) * 213, 262 + floori(slot / 2.0) * 43, 203, 38)
+
+func visible_pack_slots() -> Array[int]:
+	var slots: Array[int] = game.pack_slots()
+	if pack_filter != 0:
+		slots = slots.filter(func(item): return (item < 2) == (pack_filter == 1))
+	if pack_sort:
+		slots.sort_custom(func(a, b):
+			return a > b)
+	return slots
+
 func inventory_tap(at: Vector2):
+	if Rect2(427, 150, 45, 42).has_point(at) or not Rect2(28, 139, 456, 375).has_point(at):
+		inventory_open = false
+		storage_tab = false
+		gear_tab = false
+		return
+	if gear_tab:
+		if Rect2(47, 147, 183, 43).has_point(at):
+			gear_tab = false
+			return
+		for slot in range(Equipment.SLOTS.size()):
+			if extra_gear_bounds(slot).has_point(at):
+				if game.remove_accessory(slot):
+					play_combat()
+					inventory_open = false
+				return
+		return
+	if storage_tab:
+		if Rect2(47, 147, 183, 43).has_point(at):
+			storage_tab = false
+			return
+		for item in range(Balance.ITEM_NAMES.size()):
+			if pack_bounds(item).has_point(at):
+				chosen_item = item
+				return
+		if Rect2(45, 410, 132, 52).has_point(at):
+			game.move_storage(chosen_item, false)
+		elif Rect2(189, 410, 132, 52).has_point(at):
+			game.move_storage(chosen_item, true)
+		elif Rect2(333, 410, 132, 52).has_point(at):
+			game.toggle_item_protection(chosen_item)
+		return
+	if not stats_open and not attribute_tab:
+		if Rect2(47, 307, 125, 28).has_point(at):
+			pack_filter = (pack_filter + 1) % 3
+			return
+		if Rect2(178, 307, 125, 28).has_point(at):
+			pack_sort = not pack_sort
+			return
+		if game.base and game.plots.values().has(5) and Rect2(313, 307, 148, 28).has_point(at):
+			storage_tab = true
+			return
+	if stats_open and not attribute_tab and Rect2(49, 472, 414, 37).has_point(at) and at.x < 150:
+		gear_tab = true
+		return
 	if Rect2(47, 147, 183, 43).has_point(at):
 		attribute_tab = not attribute_tab
 		return
@@ -557,7 +618,7 @@ func inventory_tap(at: Vector2):
 				game.select_hand(hand)
 				return
 		return
-	var slots: Array[int] = game.pack_slots()
+	var slots := visible_pack_slots()
 	for i in range(mini(slots.size(), Balance.PACK_CAPACITY)):
 		if pack_bounds(i).has_point(at):
 			chosen_item = slots[i]
@@ -582,11 +643,41 @@ func hand_bounds(hand: int) -> Rect2:
 	return Rect2(49 + hand * 208, 250, 200, 34)
 
 func item_icon(item: int) -> int:
-	return 2 if item == Balance.Item.GREATSWORD else item
+	return [3, 3, 3, 3, 3, 4, 4, 6][item - Equipment.FIRST_ITEM] if item >= Equipment.FIRST_ITEM else 2 if item == Balance.Item.GREATSWORD else item
 
 func draw_inventory():
-	
 	panel(Rect2(28, 139, 456, 375))
+	if storage_tab or gear_tab:
+		panel(Rect2(47, 147, 183, 43))
+		label_at(Vector2(56, 176), "Назад", 19)
+		tile(Vector2(433, 155), 8, 206)
+		if gear_tab:
+			label_at(Vector2(49, 224), "Экипировка · тап для снятия", 19)
+			var loadout: Dictionary = game.extra_loadout()
+			for slot in range(Equipment.SLOTS.size()):
+				var bounds := extra_gear_bounds(slot)
+				panel(bounds)
+				var item: int = loadout.get(slot, -1)
+				var name: String = Balance.ITEM_NAMES[item] if item >= 0 else "пусто"
+				if slot == 8 and not game.relic.is_empty() and game.relic.equipped:
+					name = "Печать хранителя"
+				label_at(bounds.position + Vector2(5, 14), Equipment.SLOTS[slot], 13)
+				label_at(bounds.position + Vector2(5, 31), name, 14)
+		else:
+			for item in range(Balance.ITEM_NAMES.size()):
+				var bounds := pack_bounds(item)
+				panel(bounds)
+				if chosen_item == item:
+					draw_rect(bounds, Color("e9be84"), false, 2)
+				world_sprite(bounds.position + Vector2(3, 3), item_icon(item), 7)
+				label_at(bounds.position + Vector2(29, 41), str(game.storage.get(item, 0)), 12)
+			label_at(Vector2(49, 347), Balance.ITEM_NAMES[chosen_item], 19)
+			label_at(Vector2(49, 377), "Рюкзак %d · склад %d" % [game.item_count(chosen_item), game.storage.get(chosen_item, 0)], 17)
+			for index in range(3):
+				var bounds := Rect2(45 + index * 144, 410, 132, 52)
+				panel(bounds)
+				label_at(bounds.position + Vector2(7, 32), ["Положить", "Забрать", "Снять защиту" if game.protected_item(chosen_item) else "Защитить"][index], 15)
+		return
 	panel(Rect2(47, 147, 183, 43))
 	label_at(Vector2(56, 176), "Назад" if attribute_tab else "Характеристики", 18)
 	panel(Rect2(237, 151, 178, 36))
@@ -622,12 +713,14 @@ func draw_inventory():
 			label_at(bounds.position + Vector2(7, 25), "%s %d%s" % [Balance.PERK_NAMES[i], game.perks[i], mark], 16)
 		label_at(Vector2(49, 440), Balance.PERK_INFO[perk_focus], 16)
 		label_at(Vector2(49, 464), "Очки: %d · повторный тап улучшает" % game.free_perks(), 16)
-		panel(Rect2(49, 472, 230, 37))
+		panel(Rect2(49, 472, 97, 37))
+		panel(Rect2(150, 472, 129, 37))
 		panel(Rect2(285, 472, 178, 37))
-		label_at(Vector2(56, 497), "Снять оружие", 16)
+		label_at(Vector2(55, 497), "Слоты", 16)
+		label_at(Vector2(155, 497), "Снять оружие", 15)
 		label_at(Vector2(292, 497), "Снять кольчугу", 16)
 		return
-	var slots: Array[int] = game.pack_slots()
+	var slots := visible_pack_slots()
 	var drawn_counts := {}
 	for i in range(Balance.PACK_CAPACITY):
 		var bounds := pack_bounds(i)
@@ -643,14 +736,21 @@ func draw_inventory():
 			var quantity := mini(total, Balance.STACK_LIMIT)
 			drawn_counts[item] = int(drawn_counts.get(item, 0)) + quantity
 			label_at(bounds.position + Vector2(33, 37), str(quantity), 14)
-	label_at(Vector2(47, 329), Balance.ITEM_NAMES[chosen_item] + " · " + Balance.ITEM_RARITY[chosen_item], 18)
-	label_at(Vector2(47, 356), Balance.ITEM_DETAILS[chosen_item], 17)
+	for x in [47, 178]:
+		panel(Rect2(x, 307, 125, 28))
+	label_at(Vector2(53, 327), ["Все", "Расходники", "Экипировка"][pack_filter], 15)
+	label_at(Vector2(184, 327), "По типу ↓" if pack_sort else "По типу ↑", 15)
+	if game.base and game.plots.values().has(5):
+		panel(Rect2(313, 307, 148, 28))
+		label_at(Vector2(320, 327), "Склад", 15)
+	label_at(Vector2(47, 354), Balance.ITEM_NAMES[chosen_item] + " · " + Balance.ITEM_RARITY[chosen_item], 18)
+	label_at(Vector2(47, 377), Balance.ITEM_DETAILS[chosen_item], 17)
 	if Balance.ITEM_POWER.has(chosen_item):
 		var loadout: Array = game.banked_hands if game.base else game.hands
 		var difference: int = Balance.ITEM_POWER[chosen_item] - Balance.ITEM_POWER.get(loadout[game.active_hand], 0)
-		label_at(Vector2(47, 383), "Сравнение с активной рукой: %+d урона" % difference, 16)
+		label_at(Vector2(47, 400), "Сравнение с активной рукой: %+d урона" % difference, 16)
 	else:
-		label_at(Vector2(47, 383), "Занято %d / %d" % [slots.size(), Balance.PACK_CAPACITY], 16)
+		label_at(Vector2(47, 400), "Занято %d / %d" % [slots.size(), Balance.PACK_CAPACITY], 16)
 	for i in range(3):
 		var bounds := Rect2(45 + i * 144, 410, 132, 52)
 		panel(bounds)
@@ -881,12 +981,15 @@ func shop_tap(at: Vector2) -> void:
 		match shop_page:
 			0:
 				if index == 0:
-					shop_item = (shop_item + 1) % Economy.BUY.size()
+					shop_item = (shop_item + 1) % Balance.ITEM_NAMES.size()
 					return
 				if index in [1, 2, 3]:
 					changed = game.trade(shop_item, index - 1)
 				if index == 4:
 					game.cycle_auto_tidy()
+					return
+				if index == 5:
+					game.toggle_item_protection(shop_item)
 					return
 			1:
 				if index < 4:
@@ -942,7 +1045,7 @@ func draw_shop() -> void:
 	var status := ""
 	match shop_page:
 		0:
-			rows = [Balance.ITEM_NAMES[shop_item], "Купить · %d зол." % Economy.BUY[shop_item], "Продать · %d зол." % Economy.SELL[shop_item], "Разобрать на руду", "Лишние ножи: " + ["хранить", "продать", "разобрать"][game.auto_tidy]]
+			rows = [Balance.ITEM_NAMES[shop_item], "Купить · %d зол." % Economy.BUY[shop_item] if Economy.BUY.has(shop_item) else "Нет в продаже", "Под защитой" if game.protected_item(shop_item) else "Продать · %d зол." % game.sale_price(shop_item), "Разобрать на руду", "Лишние ножи: " + ["хранить", "продать", "разобрать"][game.auto_tidy], "Снять защиту" if game.protected_item(shop_item) else "Защитить тип"]
 			status = "В рюкзаке: %d · золото: %d" % [game.item_count(shop_item), game.gold]
 		1:
 			rows = ["Исследовать · 4д 3к 8з", "2 зелья · 2д 2з", "Печать · 4д 6к 12з", "Свиток · 2д 2к 6з", "Забрать зелье ×%d" % game.finished_potions, "Создать руну", "Создать камень", "Объединить руны", "Объединить камни"]
@@ -1008,7 +1111,7 @@ func draw_main_menu():
 	soft_mask(Rect2(16, 20, 480, 470), true)
 	tile(Vector2(200, 105), 0, 132, Vector2(112, 132))
 	label_at(Vector2(76, 304), "Shadows Hero", 48)
-	label_at(Vector2(116, 338), "0.9.0 · Предрелизная сборка", 17)
+	label_at(Vector2(116, 338), ProjectSettings.get_setting("application/config/version") + " · Предрелизная сборка", 17)
 	panel(MENU_PLAY)
 	label_at(Vector2(122, 405), "Начать" if game.hero_class < 0 else "Продолжить", 24)
 	if game.base:

@@ -40,6 +40,13 @@ var gear := [0, 0]
 var banked_gear := [0, 0]
 var greatswords := 0
 var banked_greatswords := 0
+const Equipment = preload("res://systems/equipment.gd")
+var accessories := {}
+var banked_accessories := {}
+var accessory_slots := {}
+var banked_accessory_slots := {}
+var storage := {}
+var protected_types := {}
 var hands := [-1, -1]
 var banked_hands := [-1, -1]
 var active_hand := 0
@@ -129,6 +136,9 @@ func save_game() -> Error:
 		"crafted_blades": crafted_blades, "resident_assignment": resident_assignment, "town_clock": town_clock,
 		"chests": chests, "traps": traps, "special_room": special_room, "room_kind": room_kind,
 		"banked_gear": banked_gear, "greatswords": greatswords, "banked_greatswords": banked_greatswords,
+		"accessories": accessories, "banked_accessories": banked_accessories,
+		"accessory_slots": accessory_slots, "banked_accessory_slots": banked_accessory_slots,
+		"storage": storage, "protected_types": protected_types,
 		"ranged_style": ranged_style, "hands": hands, "banked_hands": banked_hands, "active_hand": active_hand,
 		"banked_supplies": banked_supplies, "carried_supplies": carried_supplies, "doors": doors, "equipment": equipment, "worn": worn, "gear": gear,
 		"perks": perks, "floors": floors, "plots": plots, "ore": ore, "production": production,
@@ -221,7 +231,7 @@ func restore(state: Dictionary) -> bool:
 						return false
 				elif not entry is int:
 					return false
-	for key in ["plots", "production", "relic"]:
+	for key in ["plots", "production", "relic", "accessories", "banked_accessories", "accessory_slots", "banked_accessory_slots", "storage", "protected_types"]:
 		if state.has(key) and not state[key] is Dictionary:
 			return false
 	for name in ["artisan_tasks", "construction_queue", "production_queue"]:
@@ -234,6 +244,16 @@ func restore(state: Dictionary) -> bool:
 				return false
 			if name == "artisan_tasks" and not Economy.ORDERS.has(task.get("kind")):
 				return false
+	for key in ["accessory_slots", "banked_accessory_slots"]:
+		for slot in state.get(key, {}):
+			var item = state[key][slot]
+			if not slot is int or not item is int or slot not in Equipment.slots_for(item):
+				return false
+	for key in ["accessories", "banked_accessories", "storage"]:
+		for item in state.get(key, {}):
+			var count = state[key][item]
+			if not item is int or item < (0 if key == "storage" else Equipment.FIRST_ITEM) or item >= Balance.ITEM_NAMES.size() or not count is int or count < 0:
+				return false
 	run_id = str(state.get("run_id", ""))
 	read_floor_features(state)
 	doors = state.get("doors", {})
@@ -242,6 +262,12 @@ func restore(state: Dictionary) -> bool:
 	gear = state.get("gear", [0, 0])
 	banked_gear = state.get("banked_gear", [0, 0])
 	greatswords = int(state.get("greatswords", 0))
+	accessories = state.get("accessories", {})
+	banked_accessories = state.get("banked_accessories", {})
+	accessory_slots = state.get("accessory_slots", {})
+	banked_accessory_slots = state.get("banked_accessory_slots", {})
+	storage = state.get("storage", {})
+	protected_types = state.get("protected_types", {})
 	banked_greatswords = int(state.get("banked_greatswords", 0))
 	hands = state.get("hands", [Balance.Item.BLADE if worn[0] else -1, -1])
 	banked_hands = state.get("banked_hands", [Balance.Item.BLADE if equipment[0] else -1, -1])
@@ -288,7 +314,7 @@ func restore(state: Dictionary) -> bool:
 	mastery = state.get("mastery", [0, 0, 0, 0, 0, 0])
 	unlocked_classes = state.get("unlocked_classes", [hero_class] if hero_class >= 0 else [])
 	spells = state.get("spells", ["bolt"] if hero_class == 2 else [])
-	mana = clampi(int(state.get("mana", max_mana())), 0, max_mana())
+	
 	power_cooldown = int(state.get("power_cooldown", 0))
 	ward_turns = int(state.get("ward_turns", 0))
 	weakened_turns = int(state.get("weakened_turns", 0))
@@ -298,6 +324,7 @@ func restore(state: Dictionary) -> bool:
 	gold = state.gold
 	weapon = state.weapon
 	base = state.base
+	mana = clampi(int(state.get("mana", max_mana())), 0, max_mana())
 	floor_no = state.floor_no
 	pending = state.pending
 	scroll = state.scroll
@@ -386,7 +413,7 @@ func raise_attribute(index: int) -> bool:
 	return true
 
 func max_mana() -> int:
-	return 8 + 2 * int(attributes[4]) + (2 if companion_active and companion == 3 else 0)
+	return 8 + 2 * int(attributes[4]) + 2 * int(extra_loadout().has(5)) + int(extra_loadout().has(9)) + (2 if companion_active and companion == 3 else 0)
 
 func ability(action: int, target: Vector2i) -> bool:
 	if base:
@@ -421,7 +448,7 @@ func ability(action: int, target: Vector2i) -> bool:
 func attack_power() -> int:
 	var equipped: Array = banked_hands if base else hands
 	var selected: int = equipped[active_hand]
-	return Balance.attack_power(weapon, level, perks[0], false) + int(Balance.ITEM_POWER.get(selected, 0)) + relic_damage() + int(companion_active and companion == 2)
+	return Balance.attack_power(weapon, level, perks[0], false) + int(Balance.ITEM_POWER.get(selected, 0)) + relic_damage() + int(extra_loadout().has(1)) + int(extra_loadout().has(6)) + int(extra_loadout().has(7)) + int(companion_active and companion == 2)
 
 func relic_damage() -> int:
 	if relic.is_empty() or not relic.equipped:
@@ -446,7 +473,7 @@ func relic_guard() -> int:
 	return bonus
 
 func max_hp():
-	return Balance.max_hp(level, perks[1], perks[7], hero_class) + 3 * int(attributes[2]) + 3 * rebirths
+	return Balance.max_hp(level, perks[1], perks[7], hero_class) + 3 * int(attributes[2]) + 3 * rebirths + 2 * int(extra_loadout().has(3))
 func generate(seed_value = null):
 	if seed_value != null:
 		rng.seed = seed_value
@@ -504,7 +531,7 @@ func sight_open(pos: Vector2i) -> bool:
 	return tiles.has(pos) and doors.get(pos, true)
 
 func sight_radius() -> int:
-	return 6 + mini(4, int(attributes[5]))
+	return 6 + mini(4, int(attributes[5])) + int(extra_loadout().has(4))
 
 func update_seen():
 	var radius := sight_radius()
@@ -529,6 +556,8 @@ func start_run(resume := false):
 	knives = 2
 	gear = banked_gear.duplicate()
 	greatswords = banked_greatswords
+	accessories = banked_accessories.duplicate()
+	accessory_slots = banked_accessory_slots.duplicate()
 	hands = banked_hands.duplicate()
 	carried_supplies = banked_supplies.duplicate()
 	worn = equipment.duplicate()
@@ -587,6 +616,8 @@ func return_base(success: bool, completed := false):
 		relic_blueprint = relic_blueprint or pending_blueprint
 		banked_gear = gear.duplicate()
 		banked_greatswords = greatswords
+		banked_accessories = accessories.duplicate()
+		banked_accessory_slots = accessory_slots.duplicate()
 		banked_hands = hands.duplicate()
 		banked_supplies = [potions, knives]
 		equipment = worn.duplicate()
@@ -608,7 +639,7 @@ func return_base(success: bool, completed := false):
 	pending_egg = false
 	pending_frontier_clear = false
 	pending_blueprint = false
-	if success and auto_tidy > 0:
+	if success and auto_tidy > 0 and not protected_item(1):
 		var surplus := maxi(0, knives - 5)
 		banked_supplies[1] -= surplus
 		if auto_tidy == 1:
@@ -718,7 +749,7 @@ func item_count(item: int) -> int:
 		1: return banked_supplies[1] if base else knives
 		2, 3: return (banked_gear if base else gear)[item - 2]
 		4: return banked_greatswords if base else greatswords
-	return 0
+	return int((banked_accessories if base else accessories).get(item, 0))
 
 func pack_slots() -> Array[int]:
 	var slots: Array[int] = []
@@ -751,6 +782,86 @@ func change_item_count(item: int, amount: int) -> void:
 				banked_greatswords += amount
 			else:
 				greatswords += amount
+
+		_:
+			if item >= Equipment.FIRST_ITEM and item < Balance.ITEM_NAMES.size():
+				var counts: Dictionary = banked_accessories if base else accessories
+				counts[item] = int(counts.get(item, 0)) + amount
+
+func extra_loadout() -> Dictionary:
+	return banked_accessory_slots if base else accessory_slots
+
+func equip_accessory(item: int) -> bool:
+	var choices := Equipment.slots_for(item)
+	if choices.is_empty() or item_count(item) <= 0:
+		return false
+	var loadout := extra_loadout()
+	var slot: int = choices[0]
+	for candidate in choices:
+		if not loadout.has(candidate):
+			slot = candidate
+			break
+	var previous: int = loadout.get(slot, -1)
+	change_item_count(item, -1)
+	if previous >= 0:
+		change_item_count(previous, 1)
+	loadout[slot] = item
+	finish_equipment_change("Надето: " + Balance.ITEM_NAMES[item])
+	return true
+
+func remove_accessory(slot: int) -> bool:
+	var loadout := extra_loadout()
+	if slot == 8:
+		if not base or relic.is_empty() or not relic.equipped:
+			return false
+		relic.equipped = false
+		finish_equipment_change("Печать снята")
+		return true
+	if not loadout.has(slot) or not can_take_item(loadout[slot]):
+		return false
+	var item: int = loadout[slot]
+	loadout.erase(slot)
+	change_item_count(item, 1)
+	finish_equipment_change("Снято: " + Balance.ITEM_NAMES[item])
+	return true
+
+func finish_equipment_change(notice: String) -> void:
+	hp = mini(hp, max_hp())
+	mana = mini(mana, max_mana())
+	message = notice
+	if base:
+		save_game()
+	else:
+		turn()
+
+func move_storage(item: int, withdraw: bool) -> bool:
+	if not base or not plots.values().has(5) or item < 0 or item >= Balance.ITEM_NAMES.size():
+		return false
+	var count := int(storage.get(item, 0))
+	if withdraw:
+		if count <= 0 or not can_take_item(item):
+			return false
+		change_item_count(item, 1)
+		storage[item] = count - 1
+	else:
+		if item_count(item) <= 0:
+			return false
+		change_item_count(item, -1)
+		storage[item] = count + 1
+	save_game()
+	return true
+
+func toggle_item_protection(item: int) -> void:
+	if base and item >= 0 and item < Balance.ITEM_NAMES.size():
+		protected_types[item] = not protected_item(item)
+		save_game()
+
+func protected_item(item: int) -> bool:
+	return protected_types.get(item, item >= Balance.Item.GREATSWORD)
+
+func accessory_defense() -> int:
+	var slots := extra_loadout()
+	return int(slots.has(0)) + int(slots.has(2))
 
 func equip_item(item: int, hand: int) -> bool:
 	if item < Balance.Item.BLADE or item > Balance.Item.GREATSWORD or item_count(item) <= 0 or hand not in [0, 1]:
@@ -822,6 +933,8 @@ func item_action(item: int, action: String, target: Vector2i) -> bool:
 	if item_count(item) <= 0:
 		return false
 	if action == "use":
+		if item >= Equipment.FIRST_ITEM:
+			return equip_accessory(item)
 		if item >= Balance.Item.BLADE:
 			return equip_item(item, active_hand)
 		if base or item != 0 or hp >= max_hp():
@@ -1182,18 +1295,18 @@ func pay_materials(timber: int, rock: int, coins: int, metal := 0) -> bool:
 	return true
 
 func trade(item: int, action: int) -> bool:
-	if not base or not Economy.BUY.has(item) or action not in [0, 1, 2]:
+	if not base or item < 0 or item >= Balance.ITEM_NAMES.size() or action not in [0, 1, 2]:
 		return false
 	if action == 0:
-		if not can_take_item(item) or not pay_materials(0, 0, Economy.BUY[item]):
+		if not Economy.BUY.has(item) or not can_take_item(item) or not pay_materials(0, 0, Economy.BUY[item]):
 			return false
 		change_item_count(item, 1)
 	else:
-		if item_count(item) <= 0:
+		if item_count(item) <= 0 or protected_item(item):
 			return false
 		change_item_count(item, -1)
 		if action == 1:
-			gold += Economy.SELL[item]
+			gold += sale_price(item)
 		else:
 			ore += 2 if item >= 2 else 1
 	message = "Сделка завершена"
@@ -1306,3 +1419,6 @@ func reincarnate() -> bool:
 	message = "Реинкарнация · постоянный бонус +3 HP"
 	save_game()
 	return true
+
+func sale_price(item: int) -> int:
+	return Economy.SELL[item] if item < Economy.SELL.size() else 6 + 2 * int(item == 12)
