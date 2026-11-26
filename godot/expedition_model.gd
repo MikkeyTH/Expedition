@@ -21,6 +21,10 @@ var pending = 0
 var weapon = 5
 var scroll = 1
 var potions := 2
+var knives := 2
+var ground := {}
+const ITEM_NAMES := ["Лечебное зелье", "Метательный нож"]
+const ITEM_DETAILS := ["Восстанавливает до 14 HP.", "При броске наносит 6 урона цели."]
 var base = true
 var wood := 0
 var stone := 0
@@ -47,7 +51,7 @@ func save_game() -> Error:
 		"pending_stone": pending_stone, "workshop": workshop,
 		"quarry_at": quarry_at, "town_job": town_job, "potions": potions,
 		"saved_dungeon": saved_dungeon, "hero_class": hero_class, "timber_at": timber_at,
-		"surface_ready": surface_ready,
+		"surface_ready": surface_ready, "knives": knives, "ground": ground,
 	}
 	var temporary := save_path + ".tmp"
 	var file := FileAccess.open(temporary, FileAccess.WRITE)
@@ -121,6 +125,8 @@ func restore(state: Dictionary) -> bool:
 	seen = state.seen
 	enemies = state.enemies
 	loot = state.loot
+	knives = maxi(0, int(state.get("knives", 2)))
+	ground = state.get("ground", {}) if state.get("ground") is Dictionary else {}
 	rng.state = state.rng_state
 	potions = maxi(0, int(state.get("potions", 2)))
 	wood = maxi(0, int(state.get("wood", 0)))
@@ -162,6 +168,9 @@ func gather(resource: String) -> void:
 		message = "Добыт камень ×2"
 	save_game()
 
+func attack_power() -> int:
+	return int(weapon) + int((level - 1) / 3)
+
 func max_hp():
 	return 30 + (level-1)*5
 func carve(p:Vector2i):
@@ -169,7 +178,7 @@ func carve(p:Vector2i):
 func generate(seed_value = null):
 	if seed_value != null:
 		rng.seed = seed_value
-	tiles.clear(); seen.clear(); enemies.clear(); loot.clear()
+	tiles = {}; seen = {}; enemies = {}; loot = {}; ground = {}
 	var last = exit_pos
 	for i in range(8):
 		var c = Vector2i(rng.randi_range(3,W-4),rng.randi_range(3,H-4))
@@ -199,8 +208,10 @@ func generate(seed_value = null):
 				"hp": 25 + level * 2 if boss else 4 + kind + level + floor_no * 2,
 				"damage": 5 + (level >> 2) if boss else 1 + floor_no + (level >> 2),
 			}
-		elif loot.size()<9:
+		elif loot.size() < 9:
 			loot[p] = {"kind": loot.size() % 3, "count": rng.randi_range(3, 9) * floor_no}
+		elif ground.size() < 3:
+			ground[p] = {ground.size() % 2: 1}
 	update_seen()
 func visible(pos: Vector2i) -> bool:
 	if hero.distance_to(pos) > 5:
@@ -229,6 +240,7 @@ func start_run(resume := false):
 	pending_wood = 0
 	pending_stone = 0
 	potions = 2
+	knives = 2
 	scroll = 1
 	hp = max_hp()
 	if resume and not saved_dungeon.is_empty():
@@ -237,6 +249,9 @@ func start_run(resume := false):
 		seen = saved_dungeon.seen
 		enemies = saved_dungeon.enemies
 		loot = saved_dungeon.loot
+		ground = saved_dungeon.get("ground", {})
+		potions = saved_dungeon.get("potions", 2)
+		knives = saved_dungeon.get("knives", 2)
 		hero = exit_pos
 		update_seen()
 	else:
@@ -248,7 +263,7 @@ func return_base(success: bool, completed := false):
 	if success and not completed:
 		saved_dungeon = {
 			"floor_no": floor_no, "tiles": tiles, "seen": seen,
-			"enemies": enemies, "loot": loot,
+			"enemies": enemies, "loot": loot, "ground": ground, "potions": potions, "knives": knives,
 		}
 	if success:
 		gold += pending
@@ -283,6 +298,11 @@ func step(d:Vector2i):
 					1: pending_wood += drop.count
 					2: pending_stone += drop.count
 			loot.erase(p)
+		if ground.has(p):
+			potions += ground[p].get(0, 0)
+			knives += ground[p].get(1, 0)
+			ground.erase(p)
+			message = "Предмет подобран"
 	turn()
 func can_shoot(target: Vector2i) -> bool:
 	if base or hero_class < 1 or not enemies.has(target) or not visible(target):
@@ -290,12 +310,52 @@ func can_shoot(target: Vector2i) -> bool:
 	var delta: Vector2i = target - hero
 	return maxi(absi(delta.x), absi(delta.y)) <= ATTACK_RANGE[hero_class]
 
-func attack(target: Vector2i, ranged := false) -> void:
-	if not enemies.has(target) or (not can_shoot(target) if ranged else not legal(hero, target)):
+func item_count(item: int) -> int:
+	return potions if item == 0 else knives if item == 1 else 0
+
+func item_action(item: int, action: String, target: Vector2i) -> bool:
+	if base or item_count(item) <= 0:
+		return false
+	if action == "use":
+		if item != 0 or hp >= max_hp():
+			return false
+		act(KEY_H)
+		return true
+	if action != "drop" and action != "throw":
+		return false
+	if action == "drop":
+		target = hero
+	else:
+		var offset: Vector2i = (target - Vector2i(hero)).abs()
+		if maxi(offset.x, offset.y) > 5 or not tiles.has(target) or not visible(target):
+			message = "Выберите видимую клетку в пределах 5 шагов"
+			return false
+	if item == 0:
+		potions -= 1
+	else:
+		knives -= 1
+	var stack: Dictionary = ground.get(target, {})
+	stack[item] = stack.get(item, 0) + 1
+	ground[target] = stack
+	if action == "drop":
+		combat.clear()
+		message = "Предмет оставлен на полу"
+		save_game()
+	elif item == 1 and enemies.has(target):
+		attack(target, false, 6)
+	else:
+		combat.clear()
+		combat.append({"from": hero, "to": target, "damage": 0, "style": 1, "hero_hit": false})
+		message = "Предмет брошен"
+		turn(false)
+	return true
+
+func attack(target: Vector2i, ranged := false, thrown := 0) -> void:
+	if not enemies.has(target) or (thrown == 0 and (not can_shoot(target) if ranged else not legal(hero, target))):
 		return
 	combat.clear()
-	var damage := int(weapon) if not ranged else maxi(2, weapon - 1)
-	combat.append({"from": hero, "to": target, "damage": damage, "style": hero_class if ranged else 0, "hero_hit": false})
+	var damage: int = thrown if thrown else attack_power() - (1 if ranged else 0)
+	combat.append({"from": hero, "to": target, "damage": damage, "style": 1 if thrown else hero_class if ranged else 0, "hero_hit": false})
 	enemies[target].hp -= damage
 	if enemies[target].hp <= 0:
 		var kind: int = enemies[target].kind

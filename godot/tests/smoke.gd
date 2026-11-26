@@ -121,7 +121,7 @@ func check_scene():
 	root.add_child(scene)
 	verify(scene.choosing, "Starting class preview did not open")
 	var tap := InputEventMouseButton.new()
-	tap.pressed = true
+	tap.pressed = false
 	tap.button_index = MOUSE_BUTTON_LEFT
 	tap.position = Vector2(90, 303)
 	scene._unhandled_input(tap)
@@ -155,11 +155,25 @@ func check_scene():
 		var pos := Vector2i(x, 2)
 		scene.game.tiles[pos] = true
 		scene.game.seen[pos] = true
-	tap.position = Vector2(192, 144)
+	tap.position = Vector2(148, 124)
 	scene._unhandled_input(tap)
 	for i in range(8):
 		scene._process(0.15)
 	verify(scene.game.hero == Vector2i(5, 2), "Map tap did not follow the multi-tile route")
+	verify(scene.find_path(Vector2i(2, 2)).all(func(at): return at.y == 2), "Clear corridor route zigzags")
+	scene.command(KEY_I)
+	verify(scene.inventory_open, "Backpack did not open")
+	tap.position = Vector2(220, 435)
+	scene._unhandled_input(tap)
+	verify(scene.game.potions == 1 and scene.game.ground[Vector2i(5, 2)][0] == 1, "Dropping did not place a potion at the hero")
+	scene.command(KEY_I)
+	tap.position = Vector2(280, 237)
+	scene._unhandled_input(tap)
+	tap.position = Vector2(400, 435)
+	scene._unhandled_input(tap)
+	tap.position = Vector2(100, 124)
+	scene._unhandled_input(tap)
+	verify(scene.game.knives == 1 and scene.game.ground[Vector2i(3, 2)][1] == 1, "Throwing did not place a knife on the selected tile")
 	scene.game.hero = Vector2i(2, 2)
 	scene.game.enemies = {Vector2i(5, 2): {"id": 4, "kind": 1, "damage": 2, "hp": 20}}
 	scene.game.attack(Vector2i(5, 2), true)
