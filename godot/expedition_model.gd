@@ -78,6 +78,18 @@ var enchant_scrolls := 0
 var inserts := [[0, 0], [0, 0]]
 var forge_mastery := 0
 var auto_tidy := 0
+const World = preload("res://systems/world.gd")
+var route_kind := 0
+var next_route := 0
+var highest_floor := 1
+var frontier_cleared := false
+var pending_frontier_clear := false
+var egg := 0
+var pending_egg := false
+var companion := 0
+var recruited: Array = []
+var companion_active := true
+var rebirths := 0
 var hero_class := -1
 var attributes := [0, 0, 0, 0, 0, 0, 0]
 var mastery := [0, 0, 0, 0, 0, 0]
@@ -102,6 +114,8 @@ func save_game() -> Error:
 		"artisan_tasks": artisan_tasks, "studied": studied, "relic_blueprint": relic_blueprint, "relic": relic,
 		"pending_blueprint": pending_blueprint, "finished_potions": finished_potions, "enchant_scrolls": enchant_scrolls,
 		"inserts": inserts, "forge_mastery": forge_mastery, "auto_tidy": auto_tidy,
+		"route_kind": route_kind, "next_route": next_route, "highest_floor": highest_floor, "frontier_cleared": frontier_cleared, "pending_frontier_clear": pending_frontier_clear,
+		"egg": egg, "pending_egg": pending_egg, "companion": companion, "recruited": recruited, "companion_active": companion_active, "rebirths": rebirths,
 		"attributes": attributes, "mastery": mastery, "unlocked_classes": unlocked_classes,
 		"spells": spells, "mana": mana, "power_cooldown": power_cooldown, "ward_turns": ward_turns,
 		"weakened_turns": weakened_turns, "saved_dungeon": saved_dungeon, "hero_class": hero_class, "timber_at": timber_at,
@@ -155,7 +169,8 @@ func restore(state: Dictionary) -> bool:
 		return false
 	if state.level < 1 or state.gold < 0 or state.weapon < 1 or state.hp < 1:
 		return false
-	if state.floor_no < 1 or state.floor_no > Balance.MAX_DEPTH:
+	var loaded_route := int(state.get("route_kind", 0))
+	if loaded_route < 0 or loaded_route >= World.ROUTES.size() or state.floor_no < 1 or (loaded_route != World.Route.ABYSS and state.floor_no > Balance.MAX_DEPTH):
 		return false
 	for key in ["attributes", "mastery"]:
 		if state.has(key):
@@ -214,6 +229,17 @@ func restore(state: Dictionary) -> bool:
 	inserts = state.get("inserts", [[0, 0], [0, 0]])
 	forge_mastery = int(state.get("forge_mastery", 0))
 	auto_tidy = int(state.get("auto_tidy", 0))
+	route_kind = loaded_route
+	next_route = clampi(int(state.get("next_route", 0)), 0, World.ROUTES.size() - 1)
+	highest_floor = maxi(state.floor_no, int(state.get("highest_floor", 1)))
+	frontier_cleared = state.get("frontier_cleared", false) == true
+	pending_frontier_clear = state.get("pending_frontier_clear", false) == true
+	egg = int(state.get("egg", 0))
+	pending_egg = state.get("pending_egg", false) == true
+	companion = clampi(int(state.get("companion", 0)), 0, 3)
+	recruited = state.get("recruited", [companion] if companion > 0 else [])
+	companion_active = state.get("companion_active", true) == true
+	rebirths = maxi(0, int(state.get("rebirths", 0)))
 	attributes = state.get("attributes", [0, 0, 0, 0, 0, 0, 0])
 	mastery = state.get("mastery", [0, 0, 0, 0, 0, 0])
 	unlocked_classes = state.get("unlocked_classes", [hero_class] if hero_class >= 0 else [])
@@ -316,7 +342,7 @@ func raise_attribute(index: int) -> bool:
 	return true
 
 func max_mana() -> int:
-	return 8 + 2 * int(attributes[4])
+	return 8 + 2 * int(attributes[4]) + (2 if companion_active and companion == 3 else 0)
 
 func ability(action: int, target: Vector2i) -> bool:
 	if base:
@@ -351,7 +377,7 @@ func ability(action: int, target: Vector2i) -> bool:
 func attack_power() -> int:
 	var equipped: Array = banked_hands if base else hands
 	var selected: int = equipped[active_hand]
-	return Balance.attack_power(weapon, level, perks[0], false) + int(Balance.ITEM_POWER.get(selected, 0)) + relic_damage()
+	return Balance.attack_power(weapon, level, perks[0], false) + int(Balance.ITEM_POWER.get(selected, 0)) + relic_damage() + int(companion_active and companion == 2)
 
 func relic_damage() -> int:
 	if relic.is_empty() or not relic.equipped:
@@ -376,13 +402,13 @@ func relic_guard() -> int:
 	return bonus
 
 func max_hp():
-	return Balance.max_hp(level, perks[1], perks[7], hero_class) + 3 * int(attributes[2])
+	return Balance.max_hp(level, perks[1], perks[7], hero_class) + 3 * int(attributes[2]) + 3 * rebirths
 func generate(seed_value = null):
 	if seed_value != null:
 		rng.seed = seed_value
 	if run_id.is_empty():
 		run_id = new_run_id()
-	var floor_data := Dungeon.generate(rng, exit_pos, stairs, floor_no, level, run_id)
+	var floor_data := Dungeon.generate(rng, exit_pos, stairs, floor_no, level, run_id, route_kind)
 	tiles = floor_data.tiles
 	enemies = floor_data.enemies
 	loot = floor_data.loot
@@ -444,6 +470,10 @@ func update_seen():
 			if visible(pos):
 				seen[pos] = true
 func start_run(resume := false):
+	pending_frontier_clear = false
+	pending_egg = false
+	route_kind = next_route
+	highest_floor = 1
 	pending_blueprint = false
 	base = false
 	floor_no = 1
@@ -466,7 +496,9 @@ func start_run(resume := false):
 	weakened_turns = 0
 	if resume and not saved_dungeon.is_empty():
 		run_id = saved_dungeon.get("run_id", run_id)
+		route_kind = int(saved_dungeon.get("route_kind", 0))
 		floor_no = saved_dungeon.floor_no
+		highest_floor = int(saved_dungeon.get("highest_floor", floor_no))
 		floors = saved_dungeon.get("floors", {})
 		tiles = saved_dungeon.tiles
 		seen = saved_dungeon.seen
@@ -501,10 +533,13 @@ func return_base(success: bool, completed := false):
 	if success and not completed:
 		saved_dungeon = floor_snapshot()
 		saved_dungeon.merge({
-			"floor_no": floor_no, "run_id": run_id, "potions": potions, "knives": knives,
+			"floor_no": floor_no, "run_id": run_id, "route_kind": route_kind, "highest_floor": highest_floor, "potions": potions, "knives": knives,
 			"scroll": scroll, "return_pos": hero, "floors": floors,
 		})
 	if success:
+		frontier_cleared = frontier_cleared or pending_frontier_clear
+		if pending_egg:
+			egg = 1
 		relic_blueprint = relic_blueprint or pending_blueprint
 		banked_gear = gear.duplicate()
 		banked_greatswords = greatswords
@@ -526,6 +561,8 @@ func return_base(success: bool, completed := false):
 	ward_turns = 0
 	weakened_turns = 0
 	power_cooldown = 0
+	pending_egg = false
+	pending_frontier_clear = false
 	pending_blueprint = false
 	if success and auto_tidy > 0:
 		var surplus := maxi(0, knives - 5)
@@ -567,7 +604,7 @@ func step(d:Vector2i):
 			message = room_kind
 		if traps.get(p, false):
 			traps[p] = false
-			var damage: int = Balance.TRAP_DAMAGE[floor_no - 1]
+			var damage: int = Balance.TRAP_DAMAGE[mini(3, floor_no) - 1]
 			hp -= damage
 			combat.clear()
 			combat.append({"from": p, "to": p, "damage": damage, "style": 0, "hero_hit": true})
@@ -797,10 +834,14 @@ func resolve_attack(target: Vector2i, damage: int, style: int) -> void:
 	enemies[target].hp -= damage
 	if enemies[target].hp <= 0:
 		var kind: int = enemies[target].kind
+		if kind == 3 and route_kind == World.Route.FRONTIER and 1 not in recruited and egg == 0:
+			pending_egg = true
+		if kind == 3 and route_kind == World.Route.FRONTIER:
+			pending_frontier_clear = true
 		if kind == 3 and not relic_blueprint:
 			pending_blueprint = true
 		enemies.erase(target)
-		pending += (15 if kind == 3 else 3 * floor_no) + 2 * int(perks[6]) + int(attributes[6])
+		pending += (15 if kind == 3 else 3 * mini(12, floor_no)) + 2 * int(perks[6]) + int(attributes[6])
 		xp += 8 if kind == 3 else 2
 		while xp >= xp_goal():
 			xp -= xp_goal()
@@ -848,19 +889,24 @@ func use_stairs() -> void:
 	if base:
 		return
 	if hero == exit_pos:
-		if floor_no == 1:
+		if floor_no == earliest_floor():
 			return_base(true)
 		else:
 			enter_floor(floor_no - 1, true)
 	elif hero == stairs:
-		if floor_no < Balance.MAX_DEPTH:
+		if route_kind == World.Route.ABYSS or floor_no < Balance.MAX_DEPTH:
 			enter_floor(floor_no + 1, false)
 		else:
 			message = "Это последний ярус. Обратно — по лестнице вверх."
 
+func earliest_floor() -> int:
+	return maxi(1, highest_floor - World.RETAINED_FLOORS + 1) if route_kind == World.Route.ABYSS else 1
+
 func enter_floor(number: int, ascending: bool):
 	floors[floor_no] = floor_snapshot()
 	floor_no = number
+	highest_floor = maxi(highest_floor, number)
+	floors.erase(earliest_floor() - 1)
 	if floors.has(number):
 		var record: Dictionary = floors[number]
 		tiles = record.tiles
@@ -1162,3 +1208,57 @@ func cycle_auto_tidy() -> void:
 	if base:
 		auto_tidy = (auto_tidy + 1) % 3
 		save_game()
+
+func select_route(route: int) -> bool:
+	if not base or route < 0 or route >= World.ROUTES.size() or (route == World.Route.ISLANDS and not frontier_cleared):
+		return false
+	next_route = route
+	message = "Маршрут: %s" % World.ROUTES[route]
+	save_game()
+	return true
+
+func recruit_companion(kind: int) -> bool:
+	if not base or companion == kind:
+		return false
+	if kind not in recruited and not unlock_companion(kind):
+		return false
+	companion = kind
+	companion_active = true
+	mana = max_mana()
+	save_game()
+	return true
+
+func unlock_companion(kind: int) -> bool:
+	match kind:
+		1:
+			if egg <= 0: return false
+			egg -= 1
+		2:
+			if not frontier_cleared or not pay_materials(3, 0, 8): return false
+		3:
+			if not studied or enchant_scrolls <= 0: return false
+			enchant_scrolls -= 1
+		_: return false
+	recruited.append(kind)
+	return true
+
+func toggle_companion() -> void:
+	if base and companion > 0:
+		companion_active = not companion_active
+		mana = max_mana()
+		save_game()
+
+func reincarnate() -> bool:
+	if not base or level < World.REBIRTH_LEVEL:
+		return false
+	rebirths += 1
+	level = 1
+	xp = 0
+	attributes.fill(0)
+	perks.fill(0)
+	mastery.fill(0)
+	hp = max_hp()
+	mana = max_mana()
+	message = "Реинкарнация · постоянный бонус +3 HP"
+	save_game()
+	return true

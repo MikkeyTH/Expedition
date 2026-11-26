@@ -65,11 +65,17 @@ var ability_open := false
 var shop_page := 0
 var shop_item := 0
 var shop_socket := 0
+var confirm_rebirth := false
 const Economy = preload("res://systems/economy.gd")
+const World = preload("res://systems/world.gd")
 const Forge = preload("res://systems/forge.gd")
 var pending_ability := -1
 var attribute_tab := false
 var redraw_elapsed := 0.0
+var audio_muted := false
+var sfx: AudioStreamPlayer
+var strike_sound: AudioStreamWAV
+var step_sound: AudioStreamWAV
 const Progression = preload("res://systems/progression.gd")
 var choosing := false
 const MENU_PLAY := Rect2(96, 366, 320, 62)
@@ -81,6 +87,13 @@ const HUD_KEYS := [KEY_ENTER, KEY_M, KEY_H, KEY_SPACE, KEY_I, KEY_P, KEY_B, KEY_
 const HUD_NAMES := ["Новая вылазка", "Продолжить данж", "Выпить зелье", "Пропустить ход", "Рюкзак", "Продолжить маршрут", "Планировка", "Главное меню", "Способности"]
 
 func _ready():
+	var settings := ConfigFile.new()
+	if settings.load("user://settings.cfg") == OK:
+		audio_muted = bool(settings.get_value("audio", "muted", false))
+	sfx = AudioStreamPlayer.new()
+	add_child(sfx)
+	strike_sound = make_sound(180.0, 0.13)
+	step_sound = make_sound(92.0, 0.045)
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	game.rng.randomize()
 	game.load_game()
@@ -151,6 +164,7 @@ func clamp_camera(value: Vector2) -> Vector2:
 
 func command(key):
 	if key == KEY_ESCAPE and (ability_open or pending_ability >= 0):
+		confirm_rebirth = false
 		ability_open = false
 		pending_ability = -1
 		refresh()
@@ -229,7 +243,27 @@ func command(key):
 		slide()
 	refresh()
 
+func make_sound(frequency: float, duration: float) -> AudioStreamWAV:
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = 22050
+	var samples := int(wav.mix_rate * duration)
+	var bytes := PackedByteArray()
+	bytes.resize(samples * 2)
+	for i in range(samples):
+		var progress := float(i) / samples
+		var envelope := minf(progress * 20.0, 1.0) * (1.0 - progress)
+		bytes.encode_s16(i * 2, int(sin(TAU * frequency * i / wav.mix_rate) * envelope * 2200))
+	wav.data = bytes
+	return wav
+
+func play_sound(stream: AudioStreamWAV) -> void:
+	if not audio_muted:
+		sfx.stream = stream
+		sfx.play()
+
 func slide():
+	play_sound(step_sound)
 	if movement:
 		movement.kill()
 	movement = create_tween()
@@ -747,7 +781,7 @@ func _draw():
 	else:
 		draw_dungeon()
 		draw_combat()
-	label_at(Vector2(20, 33), "УБЕЖИЩЕ" if game.base and not death_replay() else "ЯРУС %02d" % game.floor_no, 19)
+	label_at(Vector2(20, 33), "УБЕЖИЩЕ" if game.base and not death_replay() else "%s · %02d" % [World.biome(game.route_kind, game.floor_no), game.floor_no], 19)
 	draw_rect(world_rect(), Color("666260"), false, 2)
 	draw_hud()
 	if inventory_open or choosing or main_menu or ability_open:
@@ -810,11 +844,13 @@ func shop_row(index: int) -> Rect2:
 
 func shop_tap(at: Vector2) -> void:
 	if not Rect2(28, 146, 456, 409).has_point(at):
+		confirm_rebirth = false
 		ability_open = false
 		refresh()
 		return
-	for page in range(3):
-		if Rect2(45 + page * 142, 161, 134, 42).has_point(at):
+	for page in range(4):
+		if Rect2(45 + page * 106, 161, 102, 42).has_point(at):
+			confirm_rebirth = false
 			shop_page = page
 			return
 	for index in range(12):
@@ -847,15 +883,36 @@ func shop_tap(at: Vector2) -> void:
 				elif index == 11:
 					game.toggle_relic()
 					return
+			3:
+				if index < 4:
+					changed = game.select_route(index)
+				elif index < 7:
+					changed = game.recruit_companion(index - 3)
+				elif index == 7:
+					game.toggle_companion()
+					return
+				elif index == 8:
+					if confirm_rebirth:
+						changed = game.reincarnate()
+						confirm_rebirth = false
+					elif game.level >= World.REBIRTH_LEVEL:
+						confirm_rebirth = true
+						return
+				elif index == 9:
+					audio_muted = not audio_muted
+					var settings := ConfigFile.new()
+					settings.set_value("audio", "muted", audio_muted)
+					settings.save("user://settings.cfg")
+					return
 		if not changed:
 			game.message = "Действие недоступно · проверьте условия и ресурсы"
 		return
 
 func draw_shop() -> void:
 	panel(Rect2(28, 146, 456, 409))
-	var pages := ["Торговец", "Ремесло", "Печать"]
-	for page in range(3):
-		var bounds := Rect2(45 + page * 142, 161, 134, 42)
+	var pages := ["Торговец", "Ремесло", "Печать", "Мир"]
+	for page in range(4):
+		var bounds := Rect2(45 + page * 106, 161, 102, 42)
 		panel(bounds)
 		if shop_page == page:
 			draw_rect(bounds, Color("dab287"), false, 2)
@@ -882,6 +939,12 @@ func draw_shop() -> void:
 			else:
 				var item: Dictionary = game.relic
 				status = "Ур. %d +%d · %s %d · перековки %d · %s" % [item.level, item.temper, Forge.PREFIXES[item.affix], item.roll, item.reforges, "надета" if item.equipped else "снята"]
+		3:
+			rows = World.ROUTES.duplicate()
+			if not game.frontier_cleared:
+				rows[2] = "Острова · победите дозорного"
+			rows.append_array(["Яйцо: скальный птенец", "Приручить лиса · 3д 8з", "Призвать светляка · свиток", "Спутник: " + ("с героем" if game.companion_active and game.companion > 0 else "в убежище"), "Подтвердить сброс уровня" if confirm_rebirth else "Реинкарнация · ур. 100", "Звук: " + ("выкл." if audio_muted else "вкл.")])
+			status = "Маршрут: %s · спутник: %s" % [World.ROUTES[game.next_route], ["—", "птенец", "лис", "светляк"][game.companion]]
 	for index in range(rows.size()):
 		var bounds := shop_row(index)
 		panel(bounds)
@@ -962,6 +1025,8 @@ func draw_classes():
 	label_at(Vector2(120, 577), "Выбрать героя" if game.class_available(i) else "%s %d / %d" % [Progression.TRAINS[i], game.mastery[i], Progression.THRESHOLDS[i]], 22)
 
 func play_combat():
+	if not game.combat.is_empty():
+		play_sound(strike_sound)
 	enemy_motion.clear()
 	for pos in game.enemies:
 		var id = game.enemies[pos].get("uid", game.enemies[pos].id)
@@ -1150,7 +1215,14 @@ func draw_dungeon():
 				if not lit:
 					draw_rect(Rect2(at, Vector2(32, 32)), Color("110f1b9a"))
 				continue
-			world_sprite(at, 2 * (game.floor_no - 1) + variation, 0)
+			var terrain: int = 2 * ((game.floor_no - 1) % 3)
+			if game.route_kind == World.Route.FRONTIER and game.floor_no == 1:
+				terrain = 6
+			elif game.route_kind == World.Route.ISLANDS:
+				terrain = 2
+			world_sprite(at, terrain + variation, 0)
+			if game.route_kind == World.Route.ISLANDS:
+				draw_rect(Rect2(at, Vector2(32, 32)), Color("638bd03d"))
 			if posmod(pos.x * 13 + pos.y * 17, 11) == 5:
 				world_sprite(at, 5, 6)
 			if posmod(pos.x * 11 + pos.y * 7, 19) == 3:
@@ -1218,6 +1290,10 @@ func draw_dungeon():
 	if hero_pose == 0 and hit_flash and impact_color == Color("ffd69c"):
 		hero_pose = 3
 	var tint := Color(1, 1, 1, clampf((effects_until - clock) / 0.36, 0, 1)) if death_replay() else Color.WHITE
+	if game.companion_active and game.companion > 0:
+		var buddy := (hero_at + Vector2(-4, 14 + sin(clock * 8.0) * 3)).round()
+		draw_rect(Rect2(buddy, Vector2(8, 6)), Color("272532"))
+		draw_rect(Rect2(buddy + Vector2(1, 1), Vector2(6, 4)), [Color.WHITE, Color("9cab8a"), Color("dc8a56"), Color("9dd7da")][game.companion])
 	pixel_sprite(hero_at, 4, movement != null and movement.is_running(), hero_pose, tint)
 	var elapsed := clock - impact_time
 	if elapsed < 0.28 and game.visible(impact_at):

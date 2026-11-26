@@ -17,6 +17,7 @@ func _initialize():
 	check_inventory_and_town()
 	check_progression()
 	check_economy_and_forge()
+	check_world_expansion()
 	var model := Model.new()
 	model.save_path = "user://smoke.dat"
 	DirAccess.remove_absolute(model.save_path)
@@ -185,6 +186,70 @@ func _initialize():
 	if failures == 0:
 		print("PASS Godot model: 100 seeds × 3 floors, loot, traps, fog memory, diagonals, three cycles, resume, death, stable enemy turns, offline town, failed write, corrupt save")
 	call_deferred("check_scene")
+
+func check_world_expansion() -> void:
+	var generator = preload("res://systems/dungeon.gd")
+	var rng := RandomNumberGenerator.new()
+	for route in range(1, 4):
+		for seed_value in range(100):
+			rng.seed = seed_value
+			var entry := Vector2i(2, 2)
+			var exit := Vector2i(22, 16)
+			var map: Dictionary = generator.generate(rng, entry, exit, 10 if route == 3 else 3, 1, "test", route)
+			var queue: Array[Vector2i] = [entry]
+			var visited := {entry: true}
+			var cursor := 0
+			while cursor < queue.size():
+				var cell := queue[cursor]
+				cursor += 1
+				for direction in [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]:
+					var neighbor: Vector2i = cell + direction
+					if map.tiles.has(neighbor) and not visited.has(neighbor):
+						visited[neighbor] = true
+						queue.append(neighbor)
+			verify(visited.has(exit) and visited.size() == map.tiles.size(), "New route generated a disconnected path")
+
+	var game := Model.new()
+	game.save_path = "user://world-smoke.dat"
+	verify(not game.select_route(2) and game.select_route(1), "Islands gate failed")
+	game.start_run()
+	game.enter_floor(3, false)
+	var boss: Vector2i = game.special_room.get_center()
+	verify(game.enemies[boss].boss_route == 1, "Frontier boss missing")
+	game.enemies[boss].hp = 1
+	game.resolve_attack(boss, 1, 0)
+	verify(game.pending_egg and game.egg == 0, "Egg was banked before evacuation")
+	game.use_return_scroll()
+	verify(game.egg == 1 and game.recruit_companion(1) and game.select_route(2), "Frontier rewards or egg recruitment failed")
+	game.start_run()
+	game.enter_floor(3, false)
+	boss = game.special_room.get_center()
+	verify(game.enemies[boss].storm, "Island storm boss missing")
+	game.use_return_scroll()
+	verify(game.select_route(3), "Abyss route selection failed")
+	game.start_run()
+	for depth in range(2, 13):
+		game.enter_floor(depth, false)
+	verify(game.floor_no == 12 and game.floors.size() == 7 and game.earliest_floor() == 5, "Abyss retention bound failed")
+	var loaded := Model.new()
+	loaded.save_path = game.save_path
+	loaded.load_game()
+	verify(loaded.floor_no == 12 and loaded.route_kind == 3 and loaded.companion == 1, "Deep run was not restored")
+	loaded.use_return_scroll()
+	loaded.start_run(true)
+	verify(loaded.floor_no == 12 and loaded.route_kind == 3 and loaded.scroll == 0, "Parked Abyss reset route or scroll")
+	loaded.return_base(true)
+	loaded.level = 99
+	verify(not loaded.reincarnate(), "Rebirth unlocked too early")
+	loaded.level = 100
+	loaded.spells = ["bolt"]
+	loaded.mastery[2] = 9
+	loaded.attributes[0] = 4
+	loaded.gold = 27
+	verify(loaded.reincarnate() and loaded.level == 1 and loaded.rebirths == 1, "Rebirth did not reset level")
+	verify(loaded.mastery[2] == 0 and loaded.attributes[0] == 0 and loaded.gold == 27 and loaded.spells.has("bolt") and loaded.companion == 1, "Rebirth lost permanent progress")
+	DirAccess.remove_absolute(game.save_path)
+	DirAccess.remove_absolute(game.save_path + ".bak")
 
 func check_economy_and_forge() -> void:
 	var game := Model.new()
@@ -418,6 +483,7 @@ func check_scene():
 	DirAccess.remove_absolute(scene.game.save_path)
 	DirAccess.remove_absolute(scene.game.save_path + ".bak")
 	root.add_child(scene)
+	scene.audio_muted = true
 	verify(scene.main_menu and not scene.choosing, "Main menu did not open")
 	scene.command(KEY_ENTER)
 	verify(scene.choosing and Balance.CLASSES.size() == 6, "Six-class preview did not open")
@@ -532,9 +598,9 @@ func check_scene():
 	scene.game.hero = scene.game.exit_pos
 	scene.command(KEY_ENTER)
 	verify(scene.game.base and scene.hero_display == Vector2(scene.TOWN_START), "Evacuation did not restore the town hero")
-	scene.queue_free()
 	DirAccess.remove_absolute(scene.game.save_path)
 	DirAccess.remove_absolute(scene.game.save_path + ".bak")
+	scene.free()
 	if failures == 0:
 		print("PASS Godot scene: simulated town gate tap, multi-tile movement, evacuation")
 	quit(int(failures > 0))
