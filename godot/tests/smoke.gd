@@ -18,6 +18,7 @@ func _initialize():
 	check_progression()
 	check_economy_and_forge()
 	check_world_expansion()
+	check_branches_combat_and_companion()
 	check_pre_release_save()
 	check_equipment_storage()
 	check_item_instances_and_staff()
@@ -280,6 +281,58 @@ func check_pre_release_save() -> void:
 	verify(SaveStore.write_snapshot(game.save_path, newer) == OK, "Failed to create forward save fixture")
 	game.load_game()
 	verify(game.save_write_locked and game.save_game() == ERR_INVALID_DATA and SaveStore.read_raw(game.save_path) == newer, "Downgrade overwrote a future save")
+	DirAccess.remove_absolute(game.save_path)
+	DirAccess.remove_absolute(game.save_path + ".bak")
+
+func check_branches_combat_and_companion() -> void:
+	var game := Model.new()
+	game.save_path = "user://branch-companion-smoke.dat"
+	game.select_route(1)
+	game.start_run()
+	var fork := Vector2i(21, 12)
+	verify(game.tiles.has(fork) and game.features[fork] == "fork", "Branch entrance is missing")
+	game.hero = fork
+	game.use_stairs()
+	verify(game.floor_no == 2 and game.branch and game.room_kind.begins_with("Крипта"), "Fork did not select a distinct branch")
+	var loaded := Model.new()
+	loaded.save_path = game.save_path
+	loaded.load_game()
+	verify(loaded.branch and loaded.floor_no == 2, "Branch did not survive a reload")
+	loaded.enemies.clear()
+	for pos in loaded.features:
+		if loaded.features[pos] == "altar":
+			loaded.hero = pos
+			loaded.hp -= 12
+			loaded.use_stairs()
+			verify(loaded.features[pos] == "spent" and loaded.hp == loaded.max_hp() - 3, "Altar did not heal exactly once")
+			loaded.use_stairs()
+			verify(loaded.hp == loaded.max_hp() - 3, "Altar was reusable")
+	loaded.return_base(true)
+	loaded.companion = 2
+	loaded.companion_xp[2] = 3
+	loaded.start_run(true)
+	loaded.enemies.clear()
+	var target: Vector2i = loaded.hero + Vector2i.RIGHT
+	loaded.tiles[target] = true
+	loaded.doors.erase(target)
+	loaded.enemies[target] = {"id": 1, "hp": 1, "kind": 0, "damage": 1}
+	verify(loaded.companion_skill(target) and loaded.companion_rank() == 2 and loaded.bestiary.get("0", 0) == 1, "Companion kill did not advance its rank and bestiary")
+	verify(loaded.companion_timer == 4 and not loaded.companion_skill(target), "Companion cooldown failed")
+	loaded.enemies[target] = {"id": 2, "hp": 30, "kind": 3, "damage": 1}
+	var before: int = loaded.hp
+	loaded.turn()
+	verify(loaded.enemies[target].windup and loaded.hp == before, "Boss windup caused immediate damage")
+	loaded.turn()
+	verify(not loaded.enemies[target].windup and loaded.hp < before, "Boss did not resolve its telegraphed attack")
+	loaded.enemies.clear()
+	for pos in loaded.features:
+		if loaded.features[pos] == "portal":
+			loaded.hero = pos
+			loaded.use_stairs()
+			verify(loaded.base and loaded.saved_dungeon.features[pos] == "spent", "Portal did not evacuate or persist")
+			break
+	game.load_game()
+	verify(game.companion_rank() == 2 and game.bestiary.get("0", 0) == 1, "Companion development and bestiary were lost")
 	DirAccess.remove_absolute(game.save_path)
 	DirAccess.remove_absolute(game.save_path + ".bak")
 

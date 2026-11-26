@@ -13,19 +13,25 @@ static func carve(tiles: Dictionary, pos: Vector2i) -> void:
 	if pos.x > 0 and pos.x < W - 1 and pos.y > 0 and pos.y < H - 1:
 		tiles[pos] = true
 
-static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vector2i, floor_no: int, level: int, run_id: String, route := 0) -> Dictionary:
+static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vector2i, floor_no: int, level: int, run_id: String, route := 0, branch := false) -> Dictionary:
 	var tiles := {}
 	var neighbors := [[0, 1], [1, 2], [0, 3], [1, 4], [2, 5], [3, 4], [4, 5]]
 	var centers := [Vector2i(4, 4), Vector2i(12, 4), Vector2i(20, 4), Vector2i(4, 13), Vector2i(12, 13), Vector2i(20, 14)]
 	var tier := mini(3, floor_no)
 	var room_kind: String = ["Караульная", "Затопленная кладовая", "Зал хранителя"][tier - 1] if route == World.Route.CAVERNS else World.biome(route, floor_no)
-	if route != World.Route.CAVERNS:
-		neighbors.remove_at(rng.randi_range(0, neighbors.size() - 1))
+	var terrain_rng := rng
+	if route == World.Route.FRONTIER and floor_no == 1:
+		terrain_rng = RandomNumberGenerator.new()
+		terrain_rng.seed = 0x53484F52
+	if branch:
+		neighbors = [[0, 3], [3, 4], [4, 1], [1, 2], [2, 5]]
+	elif route != World.Route.CAVERNS:
+		neighbors.remove_at(terrain_rng.randi_range(0, neighbors.size() - 1))
 	var special_index: int = [2, 3, 4][tier - 1]
 	var special := Rect2i()
 	for index in range(centers.size()):
 		var center: Vector2i = centers[index]
-		var half := Vector2i(rng.randi_range(2, 3), rng.randi_range(2, 3))
+		var half := Vector2i(terrain_rng.randi_range(2, 3), terrain_rng.randi_range(2, 3))
 		if index == special_index:
 			half = Vector2i(3, 2) if floor_no == 2 else Vector2i(3, 3)
 		var room := Rect2i(center - half, half * 2 + Vector2i.ONE)
@@ -35,17 +41,27 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 		if index == special_index:
 			special = room
 	for link in neighbors:
-		connect_cells(tiles, centers[link[0]], centers[link[1]], rng.randi_range(0, 1) == 0)
+		connect_cells(tiles, centers[link[0]], centers[link[1]], terrain_rng.randi_range(0, 1) == 0)
 	connect_cells(tiles, exit_pos, centers[0], true)
 	connect_cells(tiles, stairs, centers[5], false)
 
+	var fork := Vector2i(21, 12)
+	var altar := special.get_center() + Vector2i(-1, -1)
+	var portal := special.get_center() + Vector2i(1, 2) if route != World.Route.CAVERNS else Vector2i(-1, -1)
+	var features := {altar: "altar"}
+	if floor_no == 1 and route != World.Route.ABYSS:
+		features[fork] = "fork"
+	if portal != Vector2i(-1, -1):
+		features[portal] = "portal"
+	if branch:
+		room_kind = "Крипта · " + room_kind
 	var enemies := {}
 	var loot := {}
 	var ground := {}
 	var ground_traits := {}
 	var doors := {}
 	var chest_pos := special.get_center() + Vector2i(1, -1)
-	var chests := {chest_pos: {"gold": Balance.CHEST_GOLD[tier - 1], "item": Balance.CHEST_ITEMS[tier - 1], "opened": false}}
+	var chests := {chest_pos: {"gold": Balance.CHEST_GOLD[tier - 1] + (8 if branch else 0), "item": Balance.CHEST_ITEMS[tier - 1], "opened": false}}
 	var traps := {}
 	for offset in [Vector2i(-2, 1), Vector2i(2, 1)]:
 		traps[special.get_center() + offset] = true
@@ -60,10 +76,14 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 		cells[i] = cells[j]
 		cells[j] = cell
 	for pos in cells:
-		if pos.distance_to(exit_pos) < 5 or pos == stairs or enemies.has(pos) or chests.has(pos) or traps.has(pos):
+		if pos.distance_to(exit_pos) < 5 or pos == stairs or enemies.has(pos) or chests.has(pos) or traps.has(pos) or features.has(pos):
 			continue
-		if enemies.size() < 5 + tier * 2:
+		if enemies.size() < 5 + tier * 2 + (2 if branch else 0):
 			add_enemy(enemies, pos, enemies.size() % 3, floor_no, level, run_id)
+			if enemies.size() == 3 and (branch or route > 0):
+				enemies[pos]["elite"] = true
+				enemies[pos].hp += 5
+				enemies[pos].damage += 1
 		elif loot.size() < 9:
 			loot[pos] = {"kind": loot.size() % 3, "count": rng.randi_range(3, 9) * tier}
 		elif ground.size() < 4:
@@ -74,13 +94,13 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 			if item >= 2:
 				ground_traits[pos] = {item: [Traits.create(rng, "%s:%d:%d:%d" % [run_id, floor_no, pos.x, pos.y])]}
 	for pos in tiles:
-		if pos.distance_to(exit_pos) < 4 or pos.distance_to(stairs) < 2 or enemies.has(pos) or loot.has(pos) or ground.has(pos) or chests.has(pos) or traps.has(pos):
+		if pos.distance_to(exit_pos) < 4 or pos.distance_to(stairs) < 2 or enemies.has(pos) or loot.has(pos) or ground.has(pos) or chests.has(pos) or traps.has(pos) or features.has(pos):
 			continue
 		if door_axis(tiles, pos) != 0 and doors.keys().all(func(other): return Vector2i(other).distance_to(pos) >= 4):
 			doors[pos] = false
 	return {
 		"tiles": tiles, "enemies": enemies, "loot": loot, "ground": ground, "ground_traits": ground_traits, "doors": doors,
-		"chests": chests, "traps": traps, "special_room": special, "room_kind": room_kind,
+		"chests": chests, "traps": traps, "special_room": special, "room_kind": room_kind, "features": features, "branch": branch,
 	}
 
 static func connect_cells(tiles: Dictionary, start: Vector2i, end: Vector2i, horizontal_first: bool) -> void:

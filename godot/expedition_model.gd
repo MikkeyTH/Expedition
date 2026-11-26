@@ -109,6 +109,13 @@ var companion := 0
 var recruited: Array = []
 var companion_active := true
 var rebirths := 0
+var features := {}
+var branch := false
+var companion_xp := {}
+var companion_modes := {}
+var companion_timer := 0
+var bestiary := {}
+
 var hero_class := -1
 var attributes := [0, 0, 0, 0, 0, 0, 0]
 var mastery := [0, 0, 0, 0, 0, 0]
@@ -140,7 +147,8 @@ func save_game() -> Error:
 		"inserts": inserts, "forge_mastery": forge_mastery, "auto_tidy": auto_tidy,
 		"route_kind": route_kind, "next_route": next_route, "highest_floor": highest_floor, "frontier_cleared": frontier_cleared, "pending_frontier_clear": pending_frontier_clear,
 		"egg": egg, "pending_egg": pending_egg, "companion": companion, "recruited": recruited, "companion_active": companion_active, "rebirths": rebirths,
-		"attributes": attributes, "mastery": mastery, "unlocked_classes": unlocked_classes,
+		"features": features, "branch": branch, "companion_xp": companion_xp, "companion_modes": companion_modes,
+		"companion_timer": companion_timer, "bestiary": bestiary, "attributes": attributes, "mastery": mastery, "unlocked_classes": unlocked_classes,
 		"spells": spells, "mana": mana, "power_cooldown": power_cooldown, "ward_turns": ward_turns,
 		"weakened_turns": weakened_turns, "saved_dungeon": saved_dungeon, "hero_class": hero_class, "timber_at": timber_at,
 		"knives": knives, "ground": ground,
@@ -334,6 +342,10 @@ func restore(state: Dictionary) -> bool:
 	recruited = state.get("recruited", [companion] if companion > 0 else [])
 	companion_active = state.get("companion_active", true) == true
 	rebirths = maxi(0, int(state.get("rebirths", 0)))
+	companion_xp = state.get("companion_xp", {}) if state.get("companion_xp") is Dictionary else {}
+	companion_modes = state.get("companion_modes", {}) if state.get("companion_modes") is Dictionary else {}
+	bestiary = state.get("bestiary", {}) if state.get("bestiary") is Dictionary else {}
+	companion_timer = maxi(0, int(state.get("companion_timer", 0)))
 	attributes = state.get("attributes", [0, 0, 0, 0, 0, 0, 0])
 	mastery = state.get("mastery", [0, 0, 0, 0, 0, 0])
 	unlocked_classes = state.get("unlocked_classes", [hero_class] if hero_class >= 0 else [])
@@ -440,6 +452,8 @@ func max_mana() -> int:
 	return 8 + trait_bonus(2) + 2 * int(attributes[4]) + 2 * int(extra_loadout().has(5)) + int(extra_loadout().has(9)) + (2 if companion_active and companion == 3 else 0)
 
 func ability(action: int, target: Vector2i) -> bool:
+	if action == 4:
+		return companion_skill(target)
 	if base:
 		return false
 	if action == 2:
@@ -472,7 +486,7 @@ func ability(action: int, target: Vector2i) -> bool:
 func attack_power() -> int:
 	var equipped: Array = banked_hands if base else hands
 	var selected: int = equipped[active_hand]
-	return Balance.attack_power(weapon, level, perks[0], false) + int(Balance.ITEM_POWER.get(selected, 0)) + relic_damage() + trait_bonus(0) + int(extra_loadout().has(1)) + int(extra_loadout().has(6)) + int(extra_loadout().has(7)) + int(companion_active and companion == 2)
+	return Balance.attack_power(weapon, level, perks[0], false) + int(Balance.ITEM_POWER.get(selected, 0)) + relic_damage() + trait_bonus(0) + int(extra_loadout().has(1)) + int(extra_loadout().has(6)) + int(extra_loadout().has(7)) + (companion_rank() if companion_active and companion == 2 else 0)
 
 func relic_damage() -> int:
 	if relic.is_empty() or not relic.equipped:
@@ -503,7 +517,7 @@ func generate(seed_value = null):
 		rng.seed = seed_value
 	if run_id.is_empty():
 		run_id = new_run_id()
-	var floor_data := Dungeon.generate(rng, exit_pos, stairs, floor_no, level, run_id, route_kind)
+	var floor_data := Dungeon.generate(rng, exit_pos, stairs, floor_no, level, run_id, route_kind, branch)
 	tiles = floor_data.tiles
 	enemies = floor_data.enemies
 	loot = floor_data.loot
@@ -515,6 +529,8 @@ func generate(seed_value = null):
 	update_seen()
 
 func read_floor_features(record: Dictionary) -> void:
+	features = record.get("features", {}) if record.get("features") is Dictionary else {}
+	branch = record.get("branch", false) == true
 	ground_traits = record.get("ground_traits", {})
 	chests = record.get("chests", {}) if record.get("chests") is Dictionary else {}
 	traps = record.get("traps", {}) if record.get("traps") is Dictionary else {}
@@ -524,7 +540,7 @@ func read_floor_features(record: Dictionary) -> void:
 func floor_snapshot() -> Dictionary:
 	return {
 		"tiles": tiles, "seen": seen, "loot": loot, "ground": ground, "doors": doors, "enemies": enemies,
-		"chests": chests, "traps": traps, "special_room": special_room, "room_kind": room_kind, "ground_traits": ground_traits,
+		"chests": chests, "traps": traps, "special_room": special_room, "room_kind": room_kind, "ground_traits": ground_traits, "features": features, "branch": branch,
 	}
 
 func new_run_id() -> String:
@@ -566,6 +582,8 @@ func update_seen():
 			if visible(pos):
 				seen[pos] = true
 func start_run(resume := false):
+	branch = false
+	companion_timer = 0
 	pending_frontier_clear = false
 	pending_egg = false
 	route_kind = next_route
@@ -705,6 +723,10 @@ func step(d:Vector2i):
 	else:
 		var entering_room := not room_kind.is_empty() and not special_room.has_point(hero) and special_room.has_point(p)
 		hero = p
+		match features.get(p, ""):
+			"altar": message = "Алтарь · коснитесь клетки ещё раз"
+			"portal": message = "Портал · коснитесь клетки ещё раз"
+			"fork": message = "Спуск в крипту · коснитесь клетки ещё раз"
 		if entering_room:
 			message = room_kind
 		if traps.get(p, false):
@@ -1108,6 +1130,19 @@ func resolve_attack(target: Vector2i, damage: int, style: int) -> void:
 			pending_frontier_clear = true
 		if kind == 3 and not relic_blueprint:
 			pending_blueprint = true
+		var entry: String = "boss_%d" % route_kind if kind == 3 else str(kind)
+		bestiary[entry] = int(bestiary.get(entry, 0)) + 1
+		if companion_active and companion > 0:
+			companion_xp[companion] = int(companion_xp.get(companion, 0)) + (3 if kind == 3 else 1)
+		if enemies[target].get("elite", false):
+			pending += 4
+			var reward := 5 + rng.randi_range(0, 7)
+			var stack: Dictionary = ground.get(target, {})
+			stack[reward] = stack.get(reward, 0) + 1
+			ground[target] = stack
+			if not ground_traits.has(target):
+				ground_traits[target] = {}
+			append_trait(ground_traits[target], reward, Traits.create(rng))
 		enemies.erase(target)
 		pending += (15 if kind == 3 else 3 * mini(12, floor_no)) + 2 * int(perks[6]) + int(attributes[6])
 		xp += 8 if kind == 3 else 2
@@ -1126,6 +1161,7 @@ func turn(reset_combat := true):
 	if not Turns.resolve(self):
 		return_base(false)
 		return
+	companion_timer = maxi(0, companion_timer - 1)
 	power_cooldown = maxi(0, power_cooldown - 1)
 	ward_turns = maxi(0, ward_turns - 1)
 	weakened_turns = maxi(0, weakened_turns - 1)
@@ -1156,6 +1192,31 @@ func drink_potion() -> void:
 func use_stairs() -> void:
 	if base:
 		return
+	match features.get(hero, ""):
+		"altar":
+			if hp >= max_hp() and mana >= max_mana():
+				message = "Алтарь пока не нужен"
+				return
+			hp = mini(max_hp(), hp + 9)
+			mana = mini(max_mana(), mana + 3)
+			features[hero] = "spent"
+			message = "Алтарь восстановил силы"
+			turn()
+			return
+		"portal":
+			if enemies.values().any(func(enemy): return enemy.kind == 3):
+				message = "Портал закрыт, пока жив хранитель яруса"
+				return
+			features[hero] = "spent"
+			combat.clear()
+			return_base(true)
+			return
+		"fork":
+			if floors.has(floor_no + 1):
+				message = "Маршрут уже выбран. Используйте нижнюю лестницу."
+				return
+			enter_floor(floor_no + 1, false, true)
+			return
 	if hero == exit_pos:
 		if floor_no == earliest_floor():
 			return_base(true)
@@ -1170,7 +1231,7 @@ func use_stairs() -> void:
 func earliest_floor() -> int:
 	return maxi(1, highest_floor - World.RETAINED_FLOORS + 1) if route_kind == World.Route.ABYSS else 1
 
-func enter_floor(number: int, ascending: bool):
+func enter_floor(number: int, ascending: bool, side_path := false):
 	floors[floor_no] = floor_snapshot()
 	floor_no = number
 	highest_floor = maxi(highest_floor, number)
@@ -1186,6 +1247,7 @@ func enter_floor(number: int, ascending: bool):
 		read_floor_features(record)
 		floors.erase(number)
 	else:
+		branch = side_path or (branch and not ascending)
 		generate()
 	var landing: Vector2i = stairs if ascending else exit_pos
 	hero = landing
@@ -1581,4 +1643,39 @@ func buy_material(kind: int) -> bool:
 		2: ore += 2
 	message = "Материалы доставлены на склад"
 	save_game()
+	return true
+
+func companion_rank() -> int:
+	return mini(5, 1 + floori(int(companion_xp.get(companion, 0)) / 4.0))
+
+func companion_mode() -> int:
+	return posmod(int(companion_modes.get(companion, 0)), 3)
+
+func cycle_companion_mode() -> void:
+	if base and companion > 0:
+		companion_modes[companion] = (companion_mode() + 1) % 3
+		save_game()
+
+func companion_skill(target: Vector2i) -> bool:
+	if base or not companion_active or companion <= 0 or companion_timer > 0:
+		return false
+	if companion_mode() == 2:
+		if hp >= max_hp() and mana >= max_mana():
+			return false
+		hp = mini(max_hp(), hp + 2 + companion_rank())
+		mana = mini(max_mana(), mana + 1)
+		companion_timer = 5
+		message = "Спутник помог восстановиться"
+		turn()
+		return true
+	if companion_mode() == 1:
+		companion_timer = 5
+		ward_turns = maxi(ward_turns, 2 + int(companion_rank() >= 3))
+		message = "Спутник прикрывает героя"
+		turn()
+		return true
+	if not enemies.has(target) or not visible(target) or hero.distance_to(target) > 4:
+		return false
+	companion_timer = 5
+	resolve_attack(target, 2 + companion_rank(), 1)
 	return true
