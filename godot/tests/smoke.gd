@@ -19,6 +19,7 @@ func _initialize():
 	check_economy_and_forge()
 	check_world_expansion()
 	check_pre_release_save()
+	check_equipment_storage()
 	var model := Model.new()
 	model.save_path = "user://smoke.dat"
 	DirAccess.remove_absolute(model.save_path)
@@ -187,6 +188,34 @@ func _initialize():
 	if failures == 0:
 		print("PASS Godot model: 100 seeds × 3 floors, loot, traps, fog memory, diagonals, three cycles, resume, death, stable enemy turns, offline town, failed write, corrupt save")
 	call_deferred("check_scene")
+
+func check_equipment_storage() -> void:
+	var game := Model.new()
+	game.save_path = "user://expanded-equipment-smoke.dat"
+	game.plots[Vector2i(3, 4)] = 5
+	game.change_item_count(11, 2)
+	game.change_item_count(12, 1)
+	verify(game.protected_item(12) and not game.trade(12, 1) and not game.trade(12, 2), "Rare item protection failed")
+	game.toggle_item_protection(12)
+	verify(not game.protected_item(12), "Default protection could not be disabled")
+	verify(game.move_storage(12, false) and game.item_count(12) == 0 and game.storage[12] == 1, "Warehouse deposit failed")
+	verify(game.equip_accessory(11) and game.equip_accessory(11) and game.extra_loadout() == {6: 11, 7: 11}, "Both ring slots were not used")
+	var loaded := Model.new()
+	loaded.save_path = game.save_path
+	loaded.load_game()
+	verify(loaded.move_storage(12, true) and loaded.storage[12] == 0 and loaded.item_count(12) == 1, "Warehouse withdrawal after reload failed")
+	loaded.start_run()
+	loaded.enemies.clear()
+	verify(loaded.equip_accessory(12) and loaded.extra_loadout()[9] == 12, "Second artifact slot failed")
+	loaded.return_base(false)
+	verify(not loaded.extra_loadout().has(9) and loaded.item_count(12) == 1, "Death changed the banked accessory loadout")
+	loaded.start_run()
+	loaded.enemies.clear()
+	verify(loaded.equip_accessory(12) and loaded.use_return_scroll(), "Could not equip and evacuate")
+	verify(loaded.extra_loadout()[9] == 12 and loaded.item_count(12) == 0, "Evacuation did not bank the new loadout")
+	verify(loaded.remove_accessory(9) and loaded.item_count(12) == 1, "Accessory could not be removed")
+	DirAccess.remove_absolute(game.save_path)
+	DirAccess.remove_absolute(game.save_path + ".bak")
 
 func check_pre_release_save() -> void:
 	var game := Model.new()

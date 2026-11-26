@@ -8,11 +8,12 @@ const BUILD_SECONDS := [12, 20, 25, 30, 30, 18]
 const BUILD_STONE := [0, 0, 2, 4, 5, 2]
 # Numeric codes are serialized in ground stacks. Keep existing values stable.
 enum Item { POTION = 0, KNIFE = 1, BLADE = 2, MAIL = 3, GREATSWORD = 4 }
-const ITEM_NAMES := ["Лечебное зелье", "Метательный нож", "Клинок рубежа", "Кольчуга", "Двуручник хранителя"]
-const ITEM_DETAILS := ["Восстанавливает до 14 HP.", "При броске наносит 6 урона цели.", "Оружейная накладка · +2 урона.", "Броня · −1 входящего урона.", "Две руки · +4 урона."]
+const Equipment = preload("res://systems/equipment.gd")
+const ITEM_NAMES := ["Лечебное зелье", "Метательный нож", "Клинок рубежа", "Кольчуга", "Двуручник хранителя"] + Equipment.NAMES
+const ITEM_DETAILS := ["Восстанавливает до 14 HP.", "При броске наносит 6 урона цели.", "Оружейная накладка · +2 урона.", "Броня · −1 входящего урона.", "Две руки · +4 урона."] + Equipment.DETAILS
 const PACK_CAPACITY := 16
 const STACK_LIMIT := 5
-const ITEM_RARITY := ["Обычное", "Обычное", "Необычное", "Необычное", "Редкое"]
+const ITEM_RARITY := ["Обычное", "Обычное", "Необычное", "Необычное", "Редкое", "Обычное", "Обычное", "Обычное", "Обычное", "Необычное", "Необычное", "Необычное", "Редкое"]
 const ITEM_POWER := {Item.BLADE: 2, Item.GREATSWORD: 4}
 const CLASSES := ["Страж", "Следопыт", "Маг", "Дуэлянт", "Алхимик", "Хранитель"]
 const ATTACK_RANGE := [1, 5, 5, 1, 1, 1]
