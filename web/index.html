@@ -54,7 +54,7 @@ body{display:block}main{width:100%;padding:0;margin:auto}main>#world>header{just
 <aside id="building" hidden><div><strong id="building-name"></strong><p id="building-detail"></p></div><button id="upgrade" aria-label="Улучшить оружие" title="Улучшить оружие">⚒</button><button id="build" aria-label="Построить мастерскую" title="Построить мастерскую">+</button><button id="quarry" aria-label="Построить каменоломню" title="Построить каменоломню">+</button><button id="craft" aria-label="Заказать меч" title="Заказать меч">†</button><button id="change" aria-label="Сменить класс" title="Сменить класс">↻</button><button id="close" aria-label="Закрыть" title="Закрыть">×</button><div id="build-list" hidden><button id="build-0"></button><button id="build-1"></button><button id="build-2"></button><button id="build-3"></button><button id="build-4"></button></div></aside>
 <section id="pack" hidden aria-label="Рюкзак"><header><h2>Рюкзак</h2><button id="pack-tab">Вещи</button><button id="stats-tab">Герой</button><button id="pack-close" aria-label="Закрыть рюкзак">×</button></header>
 <div id="pack-items"><button id="potion-slot">Зелье</button><button id="knife-slot">Нож</button><button id="blade-slot">Клинок</button><button id="armor-slot">Броня</button></div><h3 id="item-name"></h3><p id="item-detail"></p>
-<div id="pack-actions"><button id="use-item">Использовать</button><button id="drop-item">Выбросить</button><button id="throw-item">Кинуть</button></div>
+<div id="pack-actions"><button id="use-item">Использовать</button><button id="drop-item">Выбросить</button><button id="throw-item">Кинуть</button><button id="return-scroll">Свиток возвращения ×1</button></div>
 <section id="character" hidden><canvas id="portrait" width="32" height="32" aria-label="Герой в экипировке"></canvas><div id="char-stats"></div><div id="wearing"></div><div id="perk-count"></div>
 <div id="perk-tree"><button id="perk-0"></button><button id="perk-1"></button><button id="perk-2"></button><button id="perk-3"></button><button id="perk-4"></button><button id="perk-5"></button><button id="perk-6"></button><button id="perk-7"></button><button id="perk-8"></button></div></section>
 </section>
@@ -218,7 +218,7 @@ function art64(index,row,x,y){
   g.drawImage(atlas,index*64,row,64,64,Math.round(x),Math.round(y),32,32);
 }
 function spark(at,color){impact={...at,t:performance.now(),color}}
-let profile={level:1,xp:0,gold:0,wood:0,stone:0,weapon:1,workshop:false,quarry:false,job:null,heroClass:-1,timberAt:0,surfaceReady:{},plots:{},ore:0,equipment:[false,false],perks:Array(9).fill(0)};try{Object.assign(profile,JSON.parse(localStorage.getItem('expedition-web-v1')||'{}'))}catch{}
+let profile={level:1,xp:0,gold:0,wood:0,stone:0,weapon:1,workshop:false,quarry:false,job:null,heroClass:-1,timberAt:0,surfaceReady:{},plots:{},ore:0,equipment:[false,false],bankedGear:[0,0],perks:Array(9).fill(0)};try{Object.assign(profile,JSON.parse(localStorage.getItem('expedition-web-v1')||'{}'))}catch{}
 const town={forge:{x:3,y:3},home:{x:11,y:3},stock:{x:3,y:8},workshop:{x:11,y:8},gate:{x:7,y:1},quarry:{x:7,y:9}};
 let townHero={x:7,y:6},route=[],routeFrame=0,animation=null,savedDungeon=null;
 let base=true,depth=1,hp=28,potions=2,scroll=1,pending={gold:0,wood:0,stone:0},p={x:2,y:2},tiles=new Set,seen=new Set,enemies=[],loot=[],stairs={x:24,y:18},ox=0,oy=0,msg='Безопасное поселение';
@@ -228,7 +228,9 @@ function save(){
     depth,hp,potions,scroll,pending,p,tiles:[...tiles],seen:[...seen],enemies,loot,knives,ground,gear,worn,doors,floors
   };
   try{
-    localStorage.setItem('expedition-web-v2',JSON.stringify({version:2,profile,expedition,savedDungeon}));
+    const snapshot=JSON.stringify({version:2,profile,expedition,savedDungeon});
+    localStorage.setItem('expedition-web-v2',snapshot);
+    try{localStorage.setItem('expedition-web-v2-backup',snapshot)}catch{}
     saveUnavailable=false;
     return true;
   }catch{
@@ -237,11 +239,25 @@ function save(){
   }
 }
 let saveUnavailable=false;
+function readSnapshot(){
+  for(const keyName of ['expedition-web-v2','expedition-web-v2-backup']){
+    try{
+      const data=JSON.parse(localStorage.getItem(keyName)||'null');
+      if(data?.version!==2||!data.profile||!Number.isInteger(data.profile.level)||data.profile.level<1)continue;
+      const run=data.expedition;
+      if(run&&(!Array.isArray(run.tiles)||!Array.isArray(run.seen)||!Array.isArray(run.enemies)||!Array.isArray(run.loot)||
+          !run.p||!run.tiles.includes(key(run.p.x,run.p.y))||!Number.isFinite(run.hp)||run.hp<1||run.depth<1||run.depth>3))continue;
+      return data;
+    }catch{}
+  }
+  return null;
+}
 function restore(){
   try{
-    const data=JSON.parse(localStorage.getItem('expedition-web-v2')||'null');
-    if(data?.version!==2||!data.profile)return;
+    const data=readSnapshot();
+    if(!data)return;
     Object.assign(profile,data.profile);
+    profile.bankedGear=data.profile.bankedGear??data.savedDungeon?.gear??[0,0];
     profile.perks=Array.from({length:9},(_,i)=>Number(profile.perks?.[i])||0);
     if(!data.profile.plots){
       if(typeof profile.quarry==='number')profile.plots.quarry=1;
@@ -255,8 +271,7 @@ function restore(){
     }
     savedDungeon=data.savedDungeon||null;
     const run=data.expedition;
-    if(!run||!Array.isArray(run.tiles)||!Array.isArray(run.seen)||!Array.isArray(run.enemies)||!Array.isArray(run.loot))return;
-    if(!run.p||!run.tiles.includes(key(run.p.x,run.p.y))||run.hp<1||run.depth<1||run.depth>3)return;
+    if(!run)return;
     ({depth,hp,potions,scroll,pending,p,enemies,loot}=run);
     knives=run.knives??2;ground=run.ground??{};gear=run.gear??[0,0];worn=run.worn??[...profile.equipment];doors=run.doors??{};floors=run.floors??{};
     tiles=new Set(run.tiles);
@@ -318,18 +333,18 @@ function start(resume=false){
   hp=maxhp();
   potions=profile.heroClass===4?4:2;
   knives=2;
-  gear=[0,0];worn=[...profile.equipment];pausedTarget=null;
+  gear=[...profile.bankedGear];worn=[...profile.equipment];pausedTarget=null;
   panned=false;cameraTo(0,0);
   scroll=1;
   pending={gold:0,wood:0,stone:0};
   if(resume&&savedDungeon){
     ({depth,enemies,loot}=savedDungeon);
     floors=savedDungeon.floors??{};
-    ground=savedDungeon.ground??{};potions=savedDungeon.potions??2;knives=savedDungeon.knives??2;gear=savedDungeon.gear??[0,0];doors=savedDungeon.doors??{};
+    ground=savedDungeon.ground??{};potions=savedDungeon.potions??2;knives=savedDungeon.knives??2;scroll=savedDungeon.scroll??1;doors=savedDungeon.doors??{};
     tiles=new Set(savedDungeon.tiles);
     seen=new Set(savedDungeon.seen);
     validateDoors();
-    p={x:2,y:2};
+    p=savedDungeon.returnPos??{x:2,y:2};
     observe();
   }else{
     gen();
@@ -340,12 +355,20 @@ function start(resume=false){
   save();
   draw();
 }
+function useReturnScroll(){
+  if(base||scroll<=0)return;
+  scroll--;
+  packOpen=false;
+  effects=[];
+  lockedUntil=0;
+  home(true);
+}
 function home(ok,completed=false){
   cancelRoute();animation=null;
   townHero={x:7,y:6};
-  if(ok&&!completed)savedDungeon={depth,tiles:[...tiles],seen:[...seen],enemies,loot,ground,potions,knives,gear,doors,floors};
+  if(ok&&!completed)savedDungeon={depth,tiles:[...tiles],seen:[...seen],enemies,loot,ground,potions,knives,scroll,returnPos:p,doors,floors};
   pausedTarget=null;
-  if(ok)profile.equipment=[...worn];
+  if(ok){profile.equipment=[...worn];profile.bankedGear=[...gear]}
   if(ok)for(const k in pending)profile[k]+=pending[k];
   pending={gold:0,wood:0,stone:0};
   base=true;
@@ -356,7 +379,7 @@ function home(ok,completed=false){
   draw();
 }
 function legal(a,x,y){
-  if(!floor(x,y))return false;
+  if(!floor(x,y)||(x===a.x&&y===a.y))return false;
   if(x===a.x||y===a.y)return true;
   if(key(a.x,a.y) in doors||key(x,y) in doors)return false;
   return floor(x,a.y)&&doors[key(x,a.y)]!==false||floor(a.x,y)&&doors[key(a.x,y)]!==false;
@@ -436,7 +459,14 @@ function enterFloor(number,ascending){
     tiles=new Set(record.tiles);seen=new Set(record.seen);
     delete floors[number];
   }else gen();
-  p=ascending?{...stairs}:{x:2,y:2};
+  const landing=ascending?{...stairs}:{x:2,y:2};
+  const occupied=at=>enemies.some(enemy=>dist(enemy,at)===0);
+  p=landing;
+  if(occupied(landing)){
+    const nearby=[[0,-1],[1,0],[0,1],[-1,0],[1,1],[1,-1],[-1,1],[-1,-1]].map(([dx,dy])=>({x:landing.x+dx,y:landing.y+dy}))
+      .find(at=>legal(landing,at.x,at.y)&&doors[key(at.x,at.y)]!==false&&!occupied(at));
+    if(nearby)p=nearby;
+  }
   panned=false;
   cameraTo(p.x-columns()/2,p.y-rows()/2);
   observe();
@@ -836,6 +866,7 @@ function draw(){
     $(id).hidden=statTab;
   }
   for(const id of ['item-name','item-detail','pack-actions'])$(id).hidden=statTab;
+  $('return-scroll').hidden=base||scroll<=0;
   $('character').hidden=!statTab;
   $('char-stats').textContent='Ур. '+profile.level+' · HP '+hp+'/'+maxhp()+' · Урон '+power()+' · Броня '+armor();
   const eq=base?profile.equipment:worn;
@@ -954,6 +985,7 @@ $('potion-slot').onclick=()=>{itemSelected=0;draw()};
 $('knife-slot').onclick=()=>{itemSelected=1;draw()};
 $('blade-slot').onclick=()=>{itemSelected=2;draw()};
 $('armor-slot').onclick=()=>{itemSelected=3;draw()};
+$('return-scroll').onclick=useReturnScroll;
 $('use-item').onclick=()=>{if(itemAction('use')){packOpen=false;draw()}};
 $('drop-item').onclick=()=>{if(itemAction('drop')){packOpen=false;draw()}};
 $('throw-item').onclick=()=>{if(countItem(itemSelected)>0){throwItem=itemSelected;packOpen=false;msg='Куда кинуть? Тап по видимой клетке';draw()}};

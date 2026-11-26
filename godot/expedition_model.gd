@@ -31,6 +31,7 @@ var doors := {}
 var equipment: Array = [false, false]
 var worn: Array = [false, false]
 var gear := [0, 0]
+var banked_gear := [0, 0]
 var perks := [0, 0, 0, 0, 0, 0, 0, 0, 0]
 var plots := {}
 var ore := 0
@@ -68,28 +69,38 @@ func save_game() -> Error:
 		"quarry_at": quarry_at, "town_job": town_job, "potions": potions,
 		"saved_dungeon": saved_dungeon, "hero_class": hero_class, "timber_at": timber_at,
 		"knives": knives, "ground": ground,
-		"doors": doors, "equipment": equipment, "worn": worn, "gear": gear,
+		"banked_gear": banked_gear, "doors": doors, "equipment": equipment, "worn": worn, "gear": gear,
 		"perks": perks, "floors": floors, "plots": plots, "ore": ore, "production": production,
 	}
-	var temporary := save_path + ".tmp"
-	var file := FileAccess.open(temporary, FileAccess.WRITE)
-	if not file:
-		last_save_error = FileAccess.get_open_error()
-		return last_save_error
-	file.store_var(state)
-	file.flush()
-	last_save_error = file.get_error()
-	file.close()
+	last_save_error = write_snapshot(save_path, state)
 	if last_save_error == OK:
-		last_save_error = DirAccess.rename_absolute(temporary, save_path)
+		write_snapshot(save_path + ".bak", state)
 	return last_save_error
 
+func write_snapshot(path: String, state: Dictionary) -> Error:
+	var temporary := path + ".tmp"
+	var file := FileAccess.open(temporary, FileAccess.WRITE)
+	if not file:
+		return FileAccess.get_open_error()
+	file.store_var(state)
+	file.flush()
+	var result := file.get_error()
+	file.close()
+	return DirAccess.rename_absolute(temporary, path) if result == OK else result
+
 func load_game() -> void:
-	if FileAccess.file_exists(save_path):
-		var file := FileAccess.open(save_path, FileAccess.READ)
+	var found := false
+	for path in [save_path, save_path + ".bak"]:
+		if not FileAccess.file_exists(path):
+			continue
+		found = true
+		var file := FileAccess.open(path, FileAccess.READ)
 		var state = file.get_var() if file else null
 		if state is Dictionary and state.get("version") == 1 and restore(state):
+			if path != save_path:
+				message = "Восстановлено из резервной копии"
 			return
+	if found:
 		message = "Сохранение повреждено"
 		return
 	if save_path != "user://expedition-v1.dat" or not FileAccess.file_exists(LEGACY_SAVE):
@@ -127,6 +138,7 @@ func restore(state: Dictionary) -> bool:
 	equipment = state.get("equipment", [false, false])
 	worn = state.get("worn", equipment.duplicate())
 	gear = state.get("gear", [0, 0])
+	banked_gear = state.get("banked_gear", [0, 0])
 	var prior_perks = state.get("perks", [])
 	if prior_perks is Array:
 		for i in range(mini(prior_perks.size(), perks.size())):
@@ -169,6 +181,8 @@ func restore(state: Dictionary) -> bool:
 	if dungeon is Dictionary and dungeon.get("floor_no") is int:
 		if dungeon.get("tiles") is Dictionary and dungeon.get("seen") is Dictionary and dungeon.get("loot") is Dictionary and dungeon.get("enemies") is Dictionary:
 			saved_dungeon = dungeon
+			if not state.has("banked_gear"):
+				banked_gear = dungeon.get("gear", [0, 0])
 	message = "Поселение" if base else "Вылазка восстановлена"
 	if not state.has("plots"):
 		if quarry_at > 0:
@@ -287,7 +301,7 @@ func start_run(resume := false):
 	pending_stone = 0
 	potions = 4 if hero_class == 4 else 2
 	knives = 2
-	gear = [0, 0]
+	gear = banked_gear.duplicate()
 	worn = equipment.duplicate()
 	scroll = 1
 	hp = max_hp()
@@ -301,23 +315,32 @@ func start_run(resume := false):
 		ground = saved_dungeon.get("ground", {})
 		doors = saved_dungeon.get("doors", {})
 		validate_doors()
-		gear = saved_dungeon.get("gear", [0, 0])
+		scroll = saved_dungeon.get("scroll", 1)
 		potions = saved_dungeon.get("potions", 2)
 		knives = saved_dungeon.get("knives", 2)
-		hero = exit_pos
+		hero = saved_dungeon.get("return_pos", exit_pos)
 		update_seen()
 	else:
 		generate()
 	saved_dungeon.clear()
 	message = "Вылазка началась"
 	save_game()
+func use_return_scroll() -> bool:
+	if base or scroll <= 0:
+		return false
+	scroll -= 1
+	combat.clear()
+	return_base(true)
+	return true
+
 func return_base(success: bool, completed := false):
 	if success and not completed:
 		saved_dungeon = {
 			"floor_no": floor_no, "tiles": tiles, "seen": seen,
-			"enemies": enemies, "loot": loot, "ground": ground, "potions": potions, "knives": knives, "doors": doors, "gear": gear, "floors": floors,
+			"enemies": enemies, "loot": loot, "ground": ground, "potions": potions, "knives": knives, "doors": doors, "scroll": scroll, "return_pos": hero, "floors": floors,
 		}
 	if success:
+		banked_gear = gear.duplicate()
 		equipment = worn.duplicate()
 		gold += pending
 		wood += pending_wood
@@ -329,6 +352,8 @@ func return_base(success: bool, completed := false):
 func legal(from: Vector2i, to: Vector2i) -> bool:
 	var delta := to - from
 	if absi(delta.x) > 1 or absi(delta.y) > 1 or not tiles.has(to):
+		return false
+	if delta == Vector2i.ZERO:
 		return false
 	if delta.x == 0 or delta.y == 0:
 		return true
@@ -526,6 +551,8 @@ func act(k):
 	else:
 		var dirs={KEY_W:Vector2i(0,-1),KEY_S:Vector2i(0,1),KEY_A:Vector2i(-1,0),KEY_D:Vector2i(1,0),KEY_Q:Vector2i(-1,-1),KEY_E:Vector2i(1,-1),KEY_Z:Vector2i(-1,1),KEY_C:Vector2i(1,1),KEY_UP:Vector2i(0,-1),KEY_DOWN:Vector2i(0,1),KEY_LEFT:Vector2i(-1,0),KEY_RIGHT:Vector2i(1,0)}
 		if dirs.has(k): step(dirs[k])
+		elif k == KEY_R:
+			use_return_scroll()
 		elif k == KEY_SPACE:
 			turn()
 		elif k == KEY_H and potions > 0 and hp < max_hp():
@@ -559,7 +586,14 @@ func enter_floor(number: int, ascending: bool):
 		floors.erase(number)
 	else:
 		generate()
-	hero = stairs if ascending else exit_pos
+	var landing: Vector2i = stairs if ascending else exit_pos
+	hero = landing
+	if enemies.has(landing):
+		for direction in CHASE_DIRS:
+			var nearby: Vector2i = landing + direction
+			if legal(landing, nearby) and not enemies.has(nearby) and doors.get(nearby, true):
+				hero = nearby
+				break
 	update_seen()
 	message = "Подъём на ярус %d" % floor_no if ascending else "Спуск на ярус %d" % floor_no
 	save_game()

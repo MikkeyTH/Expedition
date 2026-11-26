@@ -163,7 +163,7 @@ func command(key):
 		return
 	if inventory_open:
 		return
-	if choosing or (not game.base and clock < effects_until):
+	if choosing or (not game.base and clock < effects_until and key != KEY_R):
 		return
 	route.clear()
 	var before: Vector2i = game.hero
@@ -175,6 +175,9 @@ func command(key):
 	if not game.base and game.hp != previous_hp:
 		show_impact(game.hero, Color("ed826f") if game.hp < previous_hp else Color("9fd7ab"))
 	if game.base != was_base or previous_floor != game.floor_no:
+		if key == KEY_R or previous_floor != game.floor_no:
+			effects.clear()
+			effects_until = clock
 		enemy_motion.clear()
 		camera_panned = false
 		camera_cell = Vector2.ZERO
@@ -397,6 +400,10 @@ func find_path(target: Vector2i) -> Array[Vector2i]:
 	return []
 
 func inventory_tap(at: Vector2):
+	if not stats_open and not game.base and game.scroll > 0 and Rect2(45, 466, 420, 38).has_point(at):
+		inventory_open = false
+		command(KEY_R)
+		return
 	if Rect2(237, 151, 178, 36).has_point(at):
 		stats_open = not stats_open
 		return
@@ -406,7 +413,7 @@ func inventory_tap(at: Vector2):
 			game.spend_perk(index)
 		perk_focus = index
 		return
-	if not Rect2(28, 139, 456, 358).has_point(at) or Rect2(427, 150, 45, 42).has_point(at):
+	if not Rect2(28, 139, 456, 375).has_point(at) or Rect2(427, 150, 45, 42).has_point(at):
 		inventory_open = false
 		return
 	for i in range(4):
@@ -428,7 +435,7 @@ func inventory_tap(at: Vector2):
 
 func draw_inventory():
 	draw_rect(Rect2(0, 0, 512, 720), Color("171423cf"))
-	panel(Rect2(28, 139, 456, 358))
+	panel(Rect2(28, 139, 456, 375))
 	label_at(Vector2(47, 179), "Рюкзак", 28)
 	panel(Rect2(237, 151, 178, 36))
 	label_at(Vector2(248, 177), "Рюкзак" if stats_open else "Персонаж", 19)
@@ -462,6 +469,10 @@ func draw_inventory():
 		var bounds := Rect2(45 + i * 144, 410, 132, 52)
 		panel(bounds)
 		label_at(bounds.position + Vector2(8, 32), ["Использовать", "Выбросить", "Кинуть"][i], 17)
+
+	if not game.base and game.scroll > 0:
+		panel(Rect2(45, 466, 420, 38))
+		label_at(Vector2(55, 492), "Свиток возвращения ×1 · Использовать", 17)
 
 func town_floor(pos: Vector2i) -> bool:
 	return Rect2i(Vector2i.ZERO, MAP_SIZE).has_point(pos) and not game.plots.has(pos)

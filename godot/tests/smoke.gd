@@ -11,6 +11,8 @@ func verify(condition: bool, description: String):
 func _initialize():
 	var model := Model.new()
 	model.save_path = "user://smoke.dat"
+	DirAccess.remove_absolute(model.save_path)
+	DirAccess.remove_absolute(model.save_path + ".bak")
 	for seed_value in range(100):
 		model.generate(seed_value)
 		var reachable := {model.exit_pos: true}
@@ -31,17 +33,38 @@ func _initialize():
 	model.tiles = {model.hero: true, Vector2i(2, 2): true}
 	verify(not model.legal(model.hero, Vector2i(2, 2)), "Blocked diagonal opened")
 	verify(not model.visible(Vector2i(2, 2)), "Sight passed a blocked diagonal")
+	var movement_model := Model.new()
+	movement_model.save_path = "user://movement-smoke.dat"
+	var center := Vector2i(5, 5)
+	movement_model.base = false
+	for y in range(4, 7):
+		for x in range(4, 7):
+			movement_model.tiles[Vector2i(x, y)] = true
+	var directions := {KEY_W: Vector2i.UP, KEY_A: Vector2i.LEFT, KEY_S: Vector2i.DOWN, KEY_D: Vector2i.RIGHT, KEY_Q: Vector2i(-1, -1), KEY_E: Vector2i(1, -1), KEY_Z: Vector2i(-1, 1), KEY_C: Vector2i(1, 1)}
+	for keycode in directions:
+		movement_model.hero = center
+		var expected: Vector2i = center + directions[keycode]
+		movement_model.act(keycode)
+		verify(movement_model.hero == expected, "Directional keyboard action failed")
+	DirAccess.remove_absolute(movement_model.save_path)
+	DirAccess.remove_absolute(movement_model.save_path + ".bak")
 	for i in range(3):
 		model.act(KEY_ENTER)
 		verify(not model.base, "Expedition did not open")
-		model.pending = 6
+		var drop_pos: Vector2i = model.hero + Vector2i.RIGHT
+		model.tiles[drop_pos] = true
+		model.doors.erase(drop_pos)
+		model.loot[drop_pos] = {"kind": 0, "count": 6}
+		model.act(KEY_D)
+		verify(model.hero == drop_pos and model.pending == 6 and not model.loot.has(drop_pos), "Loot was not collected by stepping onto it")
 		model.hp = 17
 		verify(model.save_game() == OK, "Expedition save failed")
 		var restored := Model.new()
 		restored.save_path = model.save_path
 		restored.load_game()
 		verify(not restored.base and restored.pending == 6 and restored.hp == 17 and restored.tiles == model.tiles, "Expedition lost on reload")
-		restored.hero = restored.exit_pos
+		restored.act(KEY_A)
+		verify(restored.hero == restored.exit_pos, "Could not walk back to exit")
 		restored.act(KEY_ENTER)
 		verify(restored.base and restored.gold == (i + 1) * 6, "Evacuation lost or duplicated gold")
 		restored.act(KEY_R)
@@ -61,6 +84,18 @@ func _initialize():
 	model.enemies = {enemy_pos: {"id": 1, "hp": 3, "damage": 2, "kind": 0}}
 	model.turn()
 	verify(model.base and model.gold == 18 and model.pending == 0, "Death lost banked gold or retained pending loot")
+	model.act(KEY_ENTER)
+	model.pending = 4
+	model.gear = [1, 0]
+	model.enemies[enemy_pos] = {"id": 1, "hp": 3, "damage": 99, "kind": 0}
+	model.tiles[enemy_pos] = true
+	model.hp = 1
+	verify(model.use_return_scroll() and model.base and model.gold == 22 and model.combat.is_empty(), "Scroll triggered an enemy turn or lost loot")
+	model.act(KEY_M)
+	verify(model.scroll == 0 and model.gear[0] == 1 and not model.use_return_scroll(), "Resume duplicated the scroll or lost gear")
+	model.return_base(true)
+	model.act(KEY_ENTER)
+	verify(model.gear[0] == 1, "New expedition lost banked unequipped gear")
 	var early := Vector2i(4, 2)
 	var late := Vector2i(3, 2)
 	model.base = false
@@ -121,7 +156,12 @@ func _initialize():
 	var fresh := Model.new()
 	fresh.save_path = model.save_path
 	fresh.load_game()
-	verify(fresh.base and fresh.gold == 0 and fresh.message == "Сохранение повреждено", "Corrupt save was not rejected")
+	verify(fresh.base and fresh.gold == 10 and fresh.message == "Восстановлено из резервной копии", "Corrupt primary did not recover")
+	DirAccess.remove_absolute(model.save_path + ".bak")
+	var no_backup := Model.new()
+	no_backup.save_path = model.save_path
+	no_backup.load_game()
+	verify(no_backup.base and no_backup.gold == 0 and no_backup.message == "Сохранение повреждено", "Corrupt save was not rejected")
 	DirAccess.remove_absolute(model.save_path)
 	if failures == 0:
 		print("PASS Godot model: 100 seeds, diagonals, three cycles, resume, death, stable enemy turns, offline town, failed write, corrupt save")
@@ -130,6 +170,8 @@ func _initialize():
 func check_scene():
 	var scene = load("res://main.tscn").instantiate()
 	scene.game.save_path = "user://scene-smoke.dat"
+	DirAccess.remove_absolute(scene.game.save_path)
+	DirAccess.remove_absolute(scene.game.save_path + ".bak")
 	root.add_child(scene)
 	verify(scene.main_menu and not scene.choosing, "Main menu did not open")
 	scene.command(KEY_ENTER)
@@ -233,6 +275,7 @@ func check_scene():
 	verify(scene.game.base and scene.hero_display == Vector2(scene.TOWN_START), "Evacuation did not restore the town hero")
 	scene.queue_free()
 	DirAccess.remove_absolute(scene.game.save_path)
+	DirAccess.remove_absolute(scene.game.save_path + ".bak")
 	if failures == 0:
 		print("PASS Godot scene: simulated town gate tap, multi-tile movement, evacuation")
 	quit(int(failures > 0))
