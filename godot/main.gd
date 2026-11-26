@@ -75,6 +75,7 @@ var shop_page := 0
 var shop_item := 0
 var shop_socket := 0
 var confirm_rebirth := false
+var bestiary_open := false
 var confirm_new_run := false
 const Economy = preload("res://systems/economy.gd")
 const World = preload("res://systems/world.gd")
@@ -372,14 +373,16 @@ func _unhandled_input(event):
 		if game.base:
 			shop_tap(overlay_point)
 			return
-		for i in range(4):
+		for i in range(5):
 			if ability_bounds(i).has_point(overlay_point):
 				ability_open = false
 				if i == 3:
 					game.cycle_ranged_style()
-				elif i == 2:
+				elif i == 2 or (i == 4 and game.companion_mode() != 0):
 					if game.ability(i, game.hero):
 						play_combat()
+					else:
+						game.message = "Способность пока недоступна"
 				else:
 					pending_ability = i
 					game.message = "Выберите противника"
@@ -898,7 +901,7 @@ func _process(delta):
 		route_paused = true
 	else:
 		for at in game.enemies:
-			if not threat and game.visible(at) and game.hero != destination:
+			if (not threat or game.enemies[at].get("windup", false)) and game.visible(at) and game.hero != destination:
 				route_paused = true
 				break
 	next_step = 0.29
@@ -1018,6 +1021,9 @@ func shop_row(index: int) -> Rect2:
 	return Rect2(45 + (index % 2) * 213, 219 + floori(index / 2.0) * 44, 207, 40)
 
 func shop_tap(at: Vector2) -> void:
+	if bestiary_open:
+		bestiary_open = false
+		return
 	if not Rect2(28, 146, 456, 409).has_point(at):
 		confirm_rebirth = false
 		ability_open = false
@@ -1082,6 +1088,12 @@ func shop_tap(at: Vector2) -> void:
 					settings.set_value("audio", "muted", audio_muted)
 					settings.save("user://settings.cfg")
 					return
+				elif index == 10:
+					game.cycle_companion_mode()
+					return
+				elif index == 11:
+					bestiary_open = true
+					return
 			4:
 				if index < 3:
 					changed = game.hire_worker(index)
@@ -1097,6 +1109,15 @@ func shop_tap(at: Vector2) -> void:
 
 func draw_shop() -> void:
 	panel(Rect2(28, 146, 456, 409))
+	if bestiary_open:
+		label_at(Vector2(48, 192), "Бестиарий · тап для выхода", 21)
+		var names := {"0": "Слизень", "1": "Заклинатель", "2": "Дозорный", "boss_0": "Хранитель", "boss_1": "Хранитель Северной тропы", "boss_2": "Грозовой хранитель", "boss_3": "Хранитель Разлома"}
+		var row := 0
+		for key in names:
+			var total: int = game.bestiary.get(key, 0)
+			label_at(Vector2(48, 237 + row * 38), "%s · %d" % [names[key] if total > 0 else "Неизвестный противник", total], 17)
+			row += 1
+		return
 	var pages := ["Торговец", "Ремесло", "Печать", "Мир", "Посёлок"]
 	for page in range(5):
 		var bounds := Rect2(45 + page * 85, 161, 82, 42)
@@ -1130,7 +1151,7 @@ func draw_shop() -> void:
 			rows = World.ROUTES.duplicate()
 			if not game.frontier_cleared:
 				rows[2] = "Острова · победите дозорного"
-			rows.append_array(["Яйцо: скальный птенец", "Приручить лиса · 3д 8з", "Призвать светляка · свиток", "Спутник: " + ("с героем" if game.companion_active and game.companion > 0 else "в убежище"), "Подтвердить сброс уровня" if confirm_rebirth else "Реинкарнация · ур. 100", "Звук: " + ("выкл." if audio_muted else "вкл.")])
+			rows.append_array(["Яйцо: скальный птенец", "Приручить лиса · 3д 8з", "Призвать светляка · свиток", "Спутник: " + ("с героем" if game.companion_active and game.companion > 0 else "в убежище"), "Подтвердить сброс уровня" if confirm_rebirth else "Реинкарнация · ур. 100", "Звук: " + ("выкл." if audio_muted else "вкл."), ["Атака", "Оборона", "Поддержка"][game.companion_mode()] + " · ранг %d" % game.companion_rank(), "Бестиарий"])
 			status = "Маршрут: %s · спутник: %s" % [World.ROUTES[game.next_route], ["—", "птенец", "лис", "светляк"][game.companion]]
 		4:
 			for role in range(3):
@@ -1145,16 +1166,17 @@ func draw_shop() -> void:
 	draw_multiline_string(font, Vector2(45, 532), game.message, HORIZONTAL_ALIGNMENT_LEFT, 417, 14, 1, Color("e8d4ad"))
 
 func ability_bounds(index: int) -> Rect2:
-	return Rect2(48, 226 + index * 60, 416, 51)
+	return Rect2(48, 218 + index * 53, 416, 47)
 
 func draw_abilities():
-	panel(Rect2(28, 160, 456, 321))
+	panel(Rect2(28, 160, 456, 338))
 	label_at(Vector2(48, 200), "Способности", 25)
 	var captions := [
 		"Сильный удар · отдых %d" % game.power_cooldown,
 		"Искра · 3 маны" if game.spells.has("bolt") else "Искра · 3 действия магией",
 		"Оберег · 2 маны" if game.spells.has("ward") else "Оберег · 3 действия обороны",
 		"Стрельба · %s" % ["По классу", "Лук", "Посох"][game.ranged_style],
+		"Спутник · отдых %d" % game.companion_timer if game.companion > 0 and game.companion_active else "Спутник недоступен",
 	]
 	for i in range(captions.size()):
 		var bounds := ability_bounds(i)
@@ -1460,6 +1482,14 @@ func draw_dungeon():
 				world_sprite(at, 2, 6, Vector2(32, 32), Color("797772") if opened else Color.WHITE)
 				if opened:
 					draw_line(at + Vector2(6, 12), at + Vector2(25, 12), Color("161418"), 2.0)
+			match game.features.get(pos, ""):
+				"fork": world_sprite(at, 1, 6, Vector2(32, 32), Color("e7b478"))
+				"altar":
+					draw_rect(Rect2(at + Vector2(8, 13), Vector2(16, 12)), Color("826d91"))
+					draw_line(at + Vector2(9, 13), at + Vector2(23, 13), Color("ebc7e8"), 2)
+				"portal":
+					draw_arc(at + Vector2(16, 15), 10, 0, TAU, 20, Color("75bfc4"), 3)
+				"spent": draw_rect(Rect2(at + Vector2(12, 17), Vector2(8, 4)), Color("57505b"))
 			if game.loot.has(pos):
 				var drop = game.loot[pos]
 				world_sprite(at + Vector2(5, 5), 4 + (0 if drop is int else drop.kind), 7, Vector2(23, 23))
@@ -1481,6 +1511,10 @@ func draw_dungeon():
 			continue
 		var kind: int = game.enemies[pos].kind
 		pixel_sprite(sprite_at, kind, not sprite_at.is_equal_approx(at), combat_pose(pos, false))
+		if game.enemies[pos].get("elite", false):
+			draw_circle(sprite_at + Vector2(26, 6), 3, Color("efbb70"))
+		if game.enemies[pos].get("windup", false):
+			draw_rect(Rect2(at + Vector2(3, 3), Vector2(26, 26)), Color("df725b"), false, 2)
 		if kind == 3:
 			draw_rect(Rect2(sprite_at + Vector2(6, 3), Vector2(20, 3)), Color("e1a962"))
 	var hero_render := Vector2(game.hero) if death_replay() else hero_display

@@ -39,6 +39,19 @@ static func resolve(game) -> bool:
 		var detected: bool = game.visible(p)
 		if detected:
 			e.alert = true
+		if e.get("windup", false):
+			e.windup = false
+			if dist <= 2.3 and detected:
+				var slam := Balance.incoming_damage(e.damage + 3, game.worn[1], game.hero_class, game.perks[2], game.accessory_defense())
+				game.combat.append({"from": p, "to": game.hero, "damage": slam, "style": 0, "hero_hit": true})
+				game.hp -= slam
+				if game.hp <= 0:
+					return false
+			continue
+		if e.kind == 3 and not e.get("storm", false) and detected and dist <= 1.5:
+			e.windup = true
+			game.message = "Хранитель замахивается · отойдите"
+			continue
 		var caster: bool = e.kind == 1 or e.get("storm", false)
 		var ranged: bool = caster and dist <= Balance.CASTER_RANGE and detected
 		var retreat: Vector2i = p + (p - Vector2i(game.hero)).sign()
