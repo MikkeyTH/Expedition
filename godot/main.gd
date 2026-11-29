@@ -992,7 +992,7 @@ func draw_quickbar_editor() -> void:
 		label_at(bounds.position + Vector2(106, 37), Balance.ITEM_NAMES[item] if item >= 0 else "Свободный слот", 16, 210)
 		if item >= 0:
 			panel(clear)
-			label_at(clear.position + Vector2(12, 36), "Очистить", 12, 55)
+			label_at(clear.position + Vector2(10, 36), "Убрать", 13, 59)
 	var back := Rect2(48, 488, 151, 50)
 	panel(back)
 	label_at(back.position + Vector2(15, 32), "К рюкзаку", 16)

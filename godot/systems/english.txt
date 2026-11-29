@@ -461,3 +461,4 @@ HP %d/%d · ур. %d|HP %d/%d · Lv. %d
 Бросок отменён|Throw canceled
 Здоровье уже полное|Health is already full
 Этот предмет сейчас нельзя надеть|This item cannot be equipped now
+Убрать|Remove
