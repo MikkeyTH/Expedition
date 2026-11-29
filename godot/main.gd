@@ -90,6 +90,9 @@ var pinch_scale := 1.5
 var pinching := false
 var route_paused := false
 var chest_open := false
+var previous_crash_report := ""
+var diagnostic_copied := false
+const DIAGNOSTIC_BUTTON := Rect2(48, 437, 416, 41)
 var destination := Vector2i(-1, -1)
 enum InventoryPage { PACK, DEVELOPMENT }
 enum GearMark { EMPTY = -1, BOW = -2, STAFF = -3, SEAL = -4 }
@@ -251,6 +254,8 @@ const HUD_NAMES := ["Новая вылазка", "Продолжить данж"
 
 func _ready():
 	configure_campaign(game)
+	game.session_trace.begin_session()
+	previous_crash_report = game.session_trace.report()
 	var settings := ConfigFile.new()
 	if settings.load("user://settings.cfg") == OK:
 		locale.language = "en" if settings.get_value("display", "language", "ru") == "en" else "ru"
@@ -643,6 +648,8 @@ func command(key):
 		return
 	if not game.base and key == KEY_ENTER and game.chests.has(game.hero) and not game.chests[game.hero].opened:
 		chest_open = true
+		game.session_trace.action = "Открытие окна сундука"
+		game.session_trace.checkpoint(game.floor_no, "Окно открыто")
 		route.clear()
 		refresh()
 		return
@@ -839,6 +846,8 @@ func _unhandled_input(event):
 				game.message = "Подобрано: " + ", ".join(loot)
 				game.turn()
 				play_combat()
+				if game.base:
+					reset_town_after_route()
 		elif Rect2(318, 391, 136, 47).has_point(overlay_point) or not Rect2(40, 248, 432, 206).has_point(overlay_point):
 			chest_open = false
 		refresh()
@@ -3220,6 +3229,10 @@ func save_preferences() -> void:
 	settings.save("user://settings.cfg")
 
 func settings_tap(at: Vector2) -> void:
+	if DIAGNOSTIC_BUTTON.has_point(at):
+		DisplayServer.clipboard_set(previous_crash_report)
+		diagnostic_copied = true
+		return
 	if OVERLAY_BACK.has_point(at):
 		settings_open = false
 		return
@@ -3243,6 +3256,8 @@ func draw_settings() -> void:
 	label_at(Vector2(116, 139), "Настройки", 25)
 	label_at(Vector2(48, 209), "Язык", 21)
 	label_at(Vector2(48, 324), "Частота кадров", 21)
+	panel(DIAGNOSTIC_BUTTON)
+	label_at(DIAGNOSTIC_BUTTON.position + Vector2(12, 27), "Скопировано" if diagnostic_copied else "Скопировать диагностику", 17, 385)
 	for index in range(2):
 		var button: Rect2 = SETTING_LANGUAGE[index]
 		panel(button)

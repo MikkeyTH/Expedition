@@ -11,6 +11,7 @@ var run_id := ""
 const LEGACY_SAVE = "user://expedition.json"
 var save_path := "user://expedition-v1.dat"
 var last_save_error := OK
+var session_trace = preload("res://systems/session_trace.gd").new()
 var rng = RandomNumberGenerator.new()
 var tiles = {}
 var seen = {}
@@ -199,9 +200,10 @@ func save_game() -> Error:
 		"banked_supplies": banked_supplies, "carried_supplies": carried_supplies, "doors": doors, "equipment": equipment, "worn": worn, "gear": gear,
 		"perks": perks, "floors": floors, "plots": plots, "ore": ore, "production": production,
 	}
-	last_save_error = SaveStore.write_snapshot(save_path, state)
+	var snapshot := var_to_bytes(state)
+	last_save_error = SaveStore.write_payload(save_path, snapshot)
 	if last_save_error == OK:
-		last_backup_error = SaveStore.write_snapshot(save_path + ".bak", state)
+		last_backup_error = SaveStore.write_payload(save_path + ".bak", snapshot)
 	return last_save_error
 
 func load_game() -> void:
@@ -1031,6 +1033,7 @@ func enemy_can_step(from: Vector2i, to: Vector2i) -> bool:
 func step(d:Vector2i):
 	var p=hero+d
 	if not legal(hero, p): return
+	session_trace.action = "Шаг"
 	if doors.has(p) and not doors[p]:
 		if locked_door(p):
 			if not has_floor_key("vault"):
@@ -1124,6 +1127,7 @@ func step(d:Vector2i):
 func open_floor_chest(cell: Vector2i) -> Array[String]:
 	if not chests.has(cell) or chests[cell].opened:
 		return []
+	session_trace.action = "Сбор из сундука"
 	var chest: Dictionary = chests[cell]
 	var item: int = chest.item
 	if chest.get("sealed", false) and enemies.values().any(func(enemy): return enemy.get("reliquary_guard", false)):
@@ -1814,6 +1818,7 @@ func award_experience(amount: int) -> void:
 func turn(reset_combat := true):
 	if base:
 		return
+	session_trace.checkpoint(floor_no, "Обработка хода")
 	if reset_combat:
 		combat.clear()
 	apply_clouds_at(hero)
@@ -1837,7 +1842,10 @@ func turn(reset_combat := true):
 	ward_turns = maxi(0, ward_turns - 1)
 	weakened_turns = maxi(0, weakened_turns - 1)
 	update_seen()
-	save_game()
+	session_trace.checkpoint(floor_no, "Автосохранение")
+	var result := save_game()
+	session_trace.checkpoint(floor_no, "Ход завершён" if result == OK else "Ошибка записи %d" % result)
+	session_trace.action = "Другое действие"
 
 func upgrade_weapon() -> void:
 	if not base or not plots.values().has(3):

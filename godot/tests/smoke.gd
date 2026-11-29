@@ -1984,6 +1984,27 @@ func check_scene():
 	scene.route.assign([door, beyond])
 	scene._process(1.0)
 	verify(scene.route_paused and scene.game.hero == door, "Enemy revealed by entering the door did not pause the route")
+	scene.game.floor_no = 1
+	scene.game.enemies.clear()
+	scene.game.session_trace.enabled = true
+	scene.game.chests[scene.game.hero] = {"item": 0, "gold": 3, "opened": false}
+	var potion_count: int = scene.game.item_count(0)
+	var gold_before: int = scene.game.pending
+	scene.command(KEY_ENTER)
+	verify(scene.chest_open, "Chest did not open after moving on floor one")
+	var claim := InputEventMouseButton.new()
+	claim.button_index = MOUSE_BUTTON_LEFT
+	claim.position = scene.overlay_offset() + Vector2(100, 413)
+	scene._unhandled_input(claim)
+	verify(not scene.chest_open and scene.game.item_count(0) == potion_count + 1, "Floor one chest claim did not return the player to the map")
+	scene._unhandled_input(claim)
+	verify(scene.game.pending == gold_before + 3, "A second tap claimed the chest twice")
+	var trace = preload("res://systems/session_trace.gd").new()
+	trace.enabled = true
+	trace.begin_session()
+	verify("этаж 1 | Сбор из сундука | Ход завершён" in trace.report(), "Restart did not recover the chest checkpoint")
+	var persisted := SaveStore.read_snapshot(scene.game.save_path)
+	verify(persisted.get("pending") == gold_before + 3 and persisted.get("chests", {}).get(scene.game.hero, {}).get("opened", false), "Autosave lost the chest claim")
 	DirAccess.remove_absolute(original_path)
 	DirAccess.remove_absolute(original_path + ".bak")
 	for slot in range(1, 3):

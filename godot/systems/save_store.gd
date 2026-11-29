@@ -56,11 +56,16 @@ static func clear_slot(path: String) -> Error:
 	return OK
 
 static func write_snapshot(path: String, state: Dictionary) -> Error:
+	return write_payload(path, var_to_bytes(state))
+
+static func write_payload(path: String, payload: PackedByteArray) -> Error:
 	var temporary := path + ".tmp"
 	var file := FileAccess.open(temporary, FileAccess.WRITE)
 	if not file:
 		return FileAccess.get_open_error()
-	var stored := file.store_var(state)
+	# FileAccess.get_var expects the serialized payload length first.
+	file.store_32(payload.size())
+	var stored := file.store_buffer(payload)
 	file.flush()
 	var result := file.get_error()
 	if not stored and result == OK:
