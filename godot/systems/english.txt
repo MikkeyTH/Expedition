@@ -406,3 +406,41 @@ HP %d/%d · ур. %d|HP %d/%d · Lv. %d
 Уязвимость: магия, +2 урона. Не оставайтесь рядом после предупреждения о замахе.|Weakness: magic deals 2 extra damage. Back away when it winds up.
 %dз · %dд · %dк · %dр|%dg · %dw · %ds · %do
 %dз · %dд · %dк|%dg · %dw · %ds
+Мастерство · растёт от действий|Mastery · grows through practice
+Метание|Throwing
+Ближний бой|Melee
+Магия|Magic
+Алхимия|Alchemy
+8 ударов: перезарядка мощного удара −1|8 hits: powerful strike cooldown −1
+8 выстрелов: дальность лука +1|8 shots: bow range +1
+3 действия: Искра · 8: стоимость −1 мана|3 actions unlock Spark · 8 reduce its mana cost by 1
+8 попаданий: урон ножа +1|8 hits: throwing knife damage +1
+8 выпитых зелий: зелье даёт +1 ману|8 potions: healing potions also restore 1 mana
+3 полученных удара: открывает Оберег|Take 3 hits to unlock Ward
+Нужно получить 3 удара|Take 3 hits to unlock
+Оберег наложен|Ward applied
++1 урон в ближнем бою|+1 melee damage
++1 урон луком|+1 bow damage
+Ослабление короче на 1 ход (до 2)|Weakness lasts 1 less turn (up to 2)
++1 урон посохом и Искрой|+1 staff and Spark damage
++2 к запасу маны|+2 maximum mana
++1 клетка обзора (до 4)|+1 sight tile (up to 4)
+Вещь из сундука: +5% к шансу усиления|Chest gear: +5% chance of a stronger trait
+Охотник|Hunter
+Дальний прицел|Long Aim
+Долгий оберег|Lingering Ward
+Дальний разряд|Long Spark
++1 урон по элите и боссам за ранг|+1 damage against elites and bosses per rank
++5 к максимуму здоровья за ранг|+5 maximum health per rank
+−1 урон от атак врагов за ранг|−1 damage from enemy attacks per rank
++2 урона луком и посохом с 4 клеток|+2 bow and staff damage from 4 tiles or more
++6 здоровья от лечебного зелья|+6 health from healing potions
++2 хода при наложении Оберега|+2 turns when casting Ward
++1 клетка дальности Искры|+1 tile of Spark range
+Сразу доступны Охотник, Живучесть и Защита.|Hunter, Vitality and Defense are available first.
+Для Следопыта: Охотник открывает Дальний прицел.|Ranger tip: Hunter unlocks Long Aim.
+Для Дуэлянта: Охотник усиливает удары по элите и боссам.|Duelist tip: Hunter increases damage against elites and bosses.
+Для Хранителя: Защита открывает Долгий оберег.|Warden tip: Defense unlocks Lingering Ward.
+Радиус: %d клеток · мана: %d|Range: %d tiles · mana: %d
+Оберег: −2 урона · ходов: %d · мана: %d|Ward: −2 damage · turns: %d · mana: %d
+Под ударом|Under Fire

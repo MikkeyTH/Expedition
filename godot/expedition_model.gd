@@ -367,6 +367,8 @@ func restore(state: Dictionary) -> bool:
 	bestiary = state.get("bestiary", {}) if state.get("bestiary") is Dictionary else {}
 	companion_timer = maxi(0, int(state.get("companion_timer", 0)))
 	attributes = state.get("attributes", [0, 0, 0, 0, 0, 0, 0])
+	for index in Progression.ATTRIBUTE_CAPS:
+		attributes[index] = mini(attributes[index], Progression.ATTRIBUTE_CAPS[index])
 	mastery = state.get("mastery", [0, 0, 0, 0, 0, 0])
 	var saved_specialization := str(state.get("specialization", ""))
 	specialization_id = saved_specialization if not Specializations.find(hero_class, saved_specialization).is_empty() else ""
@@ -474,9 +476,9 @@ func choose_specialization(id: String) -> bool:
 
 func train(skill: int) -> void:
 	mastery[skill] += 1
-	if mastery[2] >= 3 and not spells.has("bolt"):
+	if mastery[2] >= Progression.SPELL_THRESHOLD and not spells.has("bolt"):
 		spells.append("bolt")
-	if mastery[5] >= 3 and not spells.has("ward"):
+	if mastery[5] >= Progression.SPELL_THRESHOLD and not spells.has("ward"):
 		spells.append("ward")
 
 func attribute_points() -> int:
@@ -485,12 +487,13 @@ func attribute_points() -> int:
 		available -= rank
 	return maxi(0, available)
 
+func can_raise_attribute(index: int) -> bool:
+	return index >= 0 and index < attributes.size() and attribute_points() > 0 and attributes[index] < Progression.ATTRIBUTE_CAPS.get(index, 2147483647)
+
 func raise_attribute(index: int) -> bool:
-	if index < 0 or index >= attributes.size() or attribute_points() == 0:
+	if not can_raise_attribute(index):
 		return false
 	attributes[index] += 1
-	if index == 2:
-		hp += 3
 	if index == 4:
 		mana += 2
 	update_seen()
@@ -509,9 +512,9 @@ func ability_block(action: int) -> String:
 				return "Перезарядка: %d ход." % power_cooldown
 		1, 2:
 			var spell := "bolt" if action == 1 else "ward"
-			var cost := Progression.BOLT_COST if action == 1 else Progression.WARD_COST
+			var cost := spark_cost() if action == 1 else Progression.WARD_COST
 			if not spells.has(spell):
-				return "Нужно 3 действия магией" if action == 1 else "Нужно 3 действия обороны"
+				return "Нужно 3 действия магией" if action == 1 else "Нужно получить 3 удара"
 			if mana < cost:
 				return "Нужно маны: %d" % cost
 		4:
@@ -533,7 +536,7 @@ func valid_ability_target(action: int, target: Vector2i) -> bool:
 		0: return legal(hero, target)
 		1:
 			var delta: Vector2i = (target - hero).abs()
-			return maxi(delta.x, delta.y) <= 5 + int(perks[8])
+			return maxi(delta.x, delta.y) <= spark_range()
 		4: return hero.distance_to(target) <= 4
 	return false
 
@@ -544,21 +547,20 @@ func ability(action: int, target: Vector2i) -> bool:
 		return false
 	match action:
 		0:
-			power_cooldown = 4
+			power_cooldown = 4 - practice_bonus(Progression.Practice.BLADE)
 			train(0)
-			train(3)
 			resolve_attack(target, attack_power() + 3 + int(attributes[0]) + specialization_bonus("melee") + specialization_bonus("power"), 0)
 		1:
-			mana -= Progression.BOLT_COST
+			mana -= spark_cost()
 			train(2)
 			if specialization_bonus("bolt_ward") > 0:
 				ward_turns = maxi(ward_turns, specialization_bonus("bolt_ward"))
-			resolve_attack(target, 6 + int(attributes[3]) + int(mastery[2] / 8.0) + specialization_bonus("bolt"), 2)
+			resolve_attack(target, 6 + int(attributes[3]) + specialization_bonus("bolt"), 2)
 		2:
 			mana -= Progression.WARD_COST
-			ward_turns = 3
+			ward_turns = ward_duration()
 			train(2)
-			message = "Оберег · защита на три хода"
+			message = "Оберег наложен"
 			turn()
 		4:
 			return companion_skill(target)
@@ -569,7 +571,7 @@ func ability(action: int, target: Vector2i) -> bool:
 func attack_power() -> int:
 	var equipped: Array = banked_hands if base else hands
 	var selected: int = equipped[0]
-	return Balance.attack_power(weapon, level, perks[0], false) + int(Balance.ITEM_POWER.get(selected, 0)) + relic_damage() + trait_bonus(0) + int(extra_loadout().has(1)) + int(extra_loadout().has(6)) + int(extra_loadout().has(7)) + (companion_rank() if companion_active and companion == 2 else 0)
+	return Balance.attack_power(weapon, level, 0, false) + int(Balance.ITEM_POWER.get(selected, 0)) + relic_damage() + trait_bonus(0) + int(extra_loadout().has(1)) + int(extra_loadout().has(6)) + int(extra_loadout().has(7)) + (companion_rank() if companion_active and companion == 2 else 0)
 
 func relic_damage() -> int:
 	if relic.is_empty() or not relic.equipped:
@@ -594,7 +596,7 @@ func relic_guard() -> int:
 	return bonus
 
 func max_hp():
-	return specialization_bonus("hp") + Balance.max_hp(level, perks[1], hero_class) + 3 * int(attributes[2]) + 3 * rebirths + 2 * int(extra_loadout().has(3))
+	return specialization_bonus("hp") + Balance.max_hp(level, perks[1], hero_class) + 3 * rebirths + 2 * int(extra_loadout().has(3))
 func generate(seed_value = null):
 	if seed_value != null:
 		rng.seed = seed_value
@@ -860,7 +862,10 @@ func step(d:Vector2i):
 			if can_take_item(item):
 				chest.opened = true
 				pending += int(chest.gold)
-				give_pack_item(item, Traits.create(rng) if item >= 2 else {})
+				var chest_trait := Traits.create(rng) if item >= Balance.Item.BLADE else {}
+				if not chest_trait.is_empty() and attributes[6] > 0 and rng.randi_range(1, 100) <= mini(30, 5 * attributes[6]):
+					chest_trait.rank += 1
+				give_pack_item(item, chest_trait)
 				obtained.append("Золото ×%d" % chest.gold)
 				obtained.append("%s ×1" % Balance.ITEM_NAMES[item])
 			else:
@@ -876,11 +881,29 @@ func cycle_ranged_style() -> void:
 	message = ["Режим по классу", "Лук в свободном слоте", "Посох в свободном слоте"][ranged_style]
 	save_game()
 
+func practice_bonus(skill: int) -> int:
+	return int(mastery[skill] >= Progression.MASTERY_THRESHOLD)
+
+func spark_range() -> int:
+	return 5 + int(perks[8])
+
+func spark_cost() -> int:
+	return Progression.BOLT_COST - practice_bonus(Progression.Practice.MAGIC)
+
+func ward_duration() -> int:
+	return 3 + 2 * int(perks[5])
+
+func ranged_range() -> int:
+	var style := shot_style()
+	if style == 1:
+		return Balance.ATTACK_RANGE[style] + practice_bonus(Progression.Practice.BOW) + specialization_bonus("arrow_range")
+	return Balance.ATTACK_RANGE[style]
+
 func can_shoot(target: Vector2i) -> bool:
 	if base or hands[0] >= 0 or shot_style() not in [1, 2] or not enemies.has(target) or not visible(target):
 		return false
 	var delta: Vector2i = target - hero
-	return maxi(absi(delta.x), absi(delta.y)) <= Balance.ATTACK_RANGE[shot_style()] + int(perks[8]) + (specialization_bonus("arrow_range") if shot_style() == 1 else 0)
+	return maxi(absi(delta.x), absi(delta.y)) <= ranged_range()
 
 func item_count(item: int) -> int:
 	match item:
@@ -1173,7 +1196,9 @@ func item_action(item: int, action: String, target: Vector2i) -> bool:
 		message = "Предмет оставлен на полу"
 		save_game()
 	elif item == 1 and enemies.has(target):
-		attack(target, false, Balance.KNIFE_DAMAGE + specialization_bonus("knife"))
+		var knife_damage := Balance.KNIFE_DAMAGE + specialization_bonus("knife") + practice_bonus(Progression.Practice.THROWING)
+		train(Progression.Practice.THROWING)
+		attack(target, false, knife_damage)
 	else:
 		combat.clear()
 		combat.append({"from": hero, "to": target, "damage": 0, "style": 1, "hero_hit": false})
@@ -1187,12 +1212,11 @@ func attack(target: Vector2i, ranged := false, thrown := 0) -> void:
 	var style := shot_style() if ranged else 0
 	if thrown == 0:
 		train(style)
-		if not ranged:
-			train(3)
-	var damage: int = thrown if thrown else Balance.attack_damage(attack_power(), ranged, hero_class, perks[3])
+	var aimed := ranged and maxi(absi(target.x - hero.x), absi(target.y - hero.y)) >= 4
+	var damage: int = thrown if thrown else Balance.attack_damage(attack_power(), ranged, hero_class, 2 * perks[3] if aimed else 0)
 	if thrown == 0:
 		damage += specialization_bonus(["melee", "arrow", "staff"][style])
-		damage += int(attributes[style if style < 2 else 3]) + int(mastery[style] / 8.0)
+		damage += int(attributes[style if style < 2 else 3])
 		if not relic.is_empty() and relic.equipped and ((style == 1 and relic.affix == 1) or (style == 2 and relic.affix == 2)):
 			damage += int(relic.roll)
 		damage = maxi(1, damage - int(weakened_turns > 0))
@@ -1203,6 +1227,8 @@ func resolve_attack(target: Vector2i, damage: int, style: int) -> void:
 	var enemy: Dictionary = enemies[target]
 	var entry := Bestiary.key_for(enemy.kind, route_kind)
 	damage += Bestiary.bonus(entry, style)
+	if enemy.kind == 3 or enemy.get("elite", false):
+		damage += int(perks[0])
 	combat.append({"from": hero, "to": target, "damage": damage, "style": style, "hero_hit": false,
 		"target_id": enemy.get("uid", enemy.id), "target_kind": enemy.kind, "defeated": enemy.hp <= damage})
 	enemies[target].hp -= damage
@@ -1230,7 +1256,7 @@ func resolve_attack(target: Vector2i, damage: int, style: int) -> void:
 		enemies.erase(target)
 		if style == 2:
 			mana = mini(max_mana(), mana + specialization_bonus("magic_kill_mana"))
-		pending += (15 if kind == 3 else 3 * mini(12, floor_no)) + 2 * int(perks[6]) + int(attributes[6])
+		pending += (15 if kind == 3 else 3 * mini(12, floor_no)) + 2 * int(perks[6])
 		xp += 8 if kind == 3 else 2
 		while xp >= xp_goal():
 			xp -= xp_goal()
@@ -1276,7 +1302,8 @@ func drink_potion() -> void:
 		return
 	change_item_count(Balance.Item.POTION, -1)
 	hp = mini(max_hp(), hp + potion_healing())
-	train(4)
+	mana = mini(max_mana(), mana + practice_bonus(Progression.Practice.ALCHEMY))
+	train(Progression.Practice.ALCHEMY)
 	message = "Зелье выпито"
 	turn()
 

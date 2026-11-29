@@ -107,7 +107,57 @@ func check_expedition_recovery() -> void:
 	DirAccess.remove_absolute(game.save_path)
 	DirAccess.remove_absolute(game.save_path + ".bak")
 
+func check_distinct_progression() -> void:
+	var game := Model.new()
+	game.save_path = "user://distinct-progression-smoke.dat"
+	game.hero_class = 0
+	game.level = 20
+	var initial_hp: int = game.max_hp()
+	verify(game.raise_attribute(2) and game.raise_attribute(2) and not game.raise_attribute(2), "Endurance cap was ignored")
+	verify(game.max_hp() == initial_hp, "Endurance duplicated Vitality")
+	game.perks[1] = 1
+	verify(game.max_hp() == initial_hp + 5, "Vitality does not raise maximum health")
+	game.ranged_style = 1
+	var initial_bow_range := game.ranged_range()
+	game.perks[8] = 1
+	verify(game.spark_range() == 6 and game.ranged_range() == initial_bow_range, "Spark talent duplicated bow range")
+	game.mastery[1] = 8
+	game.mastery[2] = 8
+	verify(game.ranged_range() == initial_bow_range + 1 and game.spark_cost() == 2, "Bow and magic mastery bonuses failed")
+	game.perks[5] = 1
+	verify(game.ward_duration() == 5, "Ward talent did not extend the spell")
+	game.base = false
+	game.hero = Vector2i(5, 5)
+	var enemy_pos := Vector2i(6, 5)
+	game.tiles = {game.hero: true, enemy_pos: true}
+	game.enemies = {enemy_pos: {"id": 1, "kind": 0, "hp": 100, "damage": 8}}
+	game.perks[0] = 3
+	game.perks[2] = 2
+	game.resolve_attack(enemy_pos, 4, 0)
+	verify(game.combat[0].damage == 4 and game.combat[1].damage == 6, "Hunter and Defense affected the wrong attacks")
+	game.enemies[enemy_pos].elite = true
+	game.resolve_attack(enemy_pos, 4, 0)
+	verify(game.combat[0].damage == 7 and game.combat[1].damage == 6, "Elite damage and defense should be independent of ward duration")
+	game.enemies.clear()
+	game.mana = 4
+	game.hp = 15
+	game.potions = 2
+	game.mastery[4] = 8
+	game.perks[4] = 1
+	var expected_healing := game.potion_healing()
+	game.drink_potion()
+	verify(game.hp == 15 + expected_healing and game.mana == 5, "Healer and Alchemy did not produce separate effects")
+	game.attributes[2] = 8
+	game.save_game()
+	var loaded := Model.new()
+	loaded.save_path = game.save_path
+	loaded.load_game()
+	verify(loaded.attributes[2] == 2 and loaded.attribute_points() == 17 and loaded.perks[5] == 1, "Old attribute ranks were not capped and refunded")
+	DirAccess.remove_absolute(game.save_path)
+	DirAccess.remove_absolute(game.save_path + ".bak")
+
 func _initialize():
+	check_distinct_progression()
 	check_expedition_recovery()
 	check_legacy_weapon_slot()
 	check_defeat_event()

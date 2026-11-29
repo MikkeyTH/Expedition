@@ -167,6 +167,7 @@ const MENU_HERO := Rect2(96, 443, 320, 54)
 const MENU_SAVE := Rect2(96, 510, 156, 54)
 var save_notice := ""
 var perk_focus := 0
+var practice_focus := 0
 const HUD_KEYS := [KEY_ENTER, KEY_M, KEY_H, KEY_SPACE, KEY_I, KEY_P, KEY_B, KEY_ESCAPE, KEY_F, KEY_T, KEY_J]
 const HUD_NAMES := ["Новая вылазка", "Продолжить данж", "Выпить зелье", "Пропустить ход", "Рюкзак", "Продолжить маршрут", "Планировка", "Главное меню", "Способности", "Подсказки", "Бестиарий"]
 
@@ -758,6 +759,9 @@ func pack_action_bounds(index: int) -> Rect2:
 func storage_item_bounds(index: int) -> Rect2:
 	return Rect2(46 + (index % 8) * 52, 207 + floori(index / 8.0) * 48, 47, 44)
 
+func practice_bounds(index: int) -> Rect2:
+	return Rect2(49 + (index % 3) * 138, 506 + floori(index / 3.0) * 34, 131, 31)
+
 func talent_bounds(index: int) -> Rect2:
 	return Rect2(49 + (index % 3) * 138, 268 + floori(index / 3.0) * 42, 131, 37)
 
@@ -1114,7 +1118,7 @@ func draw_gear_details() -> void:
 	if gear_focus == 0 and item == GearMark.EMPTY:
 		details = "Без оружия"
 	elif item in [GearMark.BOW, GearMark.STAFF]:
-		details = "Дальний бой · %d клеток" % (Balance.ATTACK_RANGE[game.shot_style()] + int(game.perks[8]) + (game.specialization_bonus("arrow_range") if item == GearMark.BOW else 0))
+		details = "Дальний бой · %d клеток" % (game.ranged_range())
 	elif item == GearMark.SEAL:
 		details = "Урон +%d · защита +%d" % [game.relic_damage(), game.relic_guard()]
 	elif item >= 0:
@@ -1145,6 +1149,10 @@ func development_tap(at: Vector2) -> void:
 			if attribute_bounds(index).has_point(at):
 				game.raise_attribute(index)
 				return
+		for index in Progression.TRAINS.size():
+			if practice_bounds(index).has_point(at):
+				practice_focus = index
+				return
 	else:
 		for index in game.perks.size():
 			if talent_bounds(index).has_point(at):
@@ -1166,10 +1174,18 @@ func draw_development() -> void:
 		for index in Progression.ATTRIBUTES.size():
 			var bounds := attribute_bounds(index)
 			panel(bounds)
-			label_at(bounds.position + Vector2(7, 20), "%s %d · %s" % [Progression.ATTRIBUTES[index], game.attributes[index], Progression.ATTRIBUTE_TIPS[index]], 16, 380)
-			if game.attribute_points() > 0:
+			label_at(bounds.position + Vector2(7, 20), "%s %d" % [locale.text(Progression.ATTRIBUTES[index]), game.attributes[index]], 14, 130)
+			label_at(bounds.position + Vector2(139, 20), Progression.ATTRIBUTE_TIPS[index], 12, 246)
+			if game.can_raise_attribute(index):
 				label_at(bounds.position + Vector2(392, 20), "+", 18)
-		label_at(Vector2(49, 502), "Мастерство: " + " / ".join(PackedStringArray(game.mastery.map(func(rank): return str(rank)))), 14, 414)
+		label_at(Vector2(49, 497), "Мастерство · растёт от действий", 14, 414)
+		for index in Progression.TRAINS.size():
+			var bounds := practice_bounds(index)
+			panel(bounds)
+			if practice_focus == index:
+				draw_rect(bounds, Color("d4b784"), false, 2)
+			label_at(bounds.position + Vector2(6, 20), "%s %d" % [locale.text(Progression.TRAINS[index]), game.mastery[index]], 14, 119)
+		label_at(Vector2(49, 590), Progression.TRAIN_TIPS[practice_focus], 14, 414)
 	else:
 		label_at(Vector2(49, 257), "Очки талантов: %d" % game.free_perks(), 16)
 		for index in game.perks.size():
@@ -1177,9 +1193,9 @@ func draw_development() -> void:
 			panel(bounds)
 			if perk_focus == index:
 				draw_rect(bounds, Color("d4b784"), false, 2)
-			label_at(bounds.position + Vector2(6, 24), "%s %d" % [Balance.PERK_NAMES[index], game.perks[index]], 15, 118)
+			label_at(bounds.position + Vector2(6, 24), "%s %d" % [locale.text(Balance.PERK_NAMES[index]), game.perks[index]], 14, 119)
 		label_at(Vector2(49, 425), Balance.PERK_NAMES[perk_focus], 18)
-		label_at(Vector2(49, 451), Balance.PERK_INFO[perk_focus], 16)
+		label_at(Vector2(49, 451), Balance.PERK_INFO[perk_focus], 16, 414)
 		var upgrade := Rect2(295, 458, 168, 43)
 		panel(upgrade)
 		label_at(upgrade.position + Vector2(9, 27), "Улучшить · 1 очко" if game.can_spend_perk(perk_focus) else "Недоступно", 15, 151)
@@ -1820,8 +1836,8 @@ func draw_abilities():
 	var companion_modes := ["Удар по врагу до 4 клеток.", "Оберег на героя.", "Восстанавливает здоровье и ману."]
 	var notes := [
 		"Соседняя цель. Дополнительный урон.",
-		locale.text("Выбери врага до %d клеток · 3 маны.") % (5 + int(game.perks[8])),
-		"На себя: −2 урона на 3 хода · 2 маны.",
+		locale.text("Радиус: %d клеток · мана: %d") % [game.spark_range(), game.spark_cost()],
+		locale.text("Оберег: −2 урона · ходов: %d · мана: %d") % [game.ward_duration(), Progression.WARD_COST],
 		locale.text("Сейчас: %s. Тап меняет режим.") % mode,
 		companion_modes[game.companion_mode()],
 	]
@@ -2168,7 +2184,7 @@ func class_detail_rows(index: int, page: int) -> Array[Dictionary]:
 		1:
 			var lines := [
 				"Новый уровень даёт 1 очко таланта.",
-				"Сразу доступны Удар, Живучесть и Защита.",
+				"Сразу доступны Охотник, Живучесть и Защита.",
 				"2-й ранг основы открывает следующий талант.",
 				"1-й ранг среднего таланта открывает последний.",
 				Balance.CLASS_TALENT_TIPS[index],
