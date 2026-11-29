@@ -45,6 +45,16 @@ static func migrate_floor(record: Dictionary, depth, run_id: String) -> void:
 			if floor_data is Dictionary:
 				migrate_floor(floor_data, number, run_id)
 
+static func clear_slot(path: String) -> Error:
+	var marker := {"version": VERSION, "deleted_hero": true}
+	var result := write_snapshot(path, marker)
+	if result != OK:
+		return result
+	# Replacing the primary blocks recovery of the removed hero or legacy save.
+	if write_snapshot(path + ".bak", marker) != OK:
+		DirAccess.remove_absolute(path + ".bak")
+	return OK
+
 static func write_snapshot(path: String, state: Dictionary) -> Error:
 	var temporary := path + ".tmp"
 	var file := FileAccess.open(temporary, FileAccess.WRITE)

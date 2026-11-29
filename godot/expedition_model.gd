@@ -198,6 +198,8 @@ func load_game() -> void:
 			message = "Сохранение создано более новой версией игры"
 			return
 		var state := SaveStore.decode(raw)
+		if state.get("deleted_hero", false) == true:
+			return
 		if not state.is_empty() and restore(state):
 			if path != save_path:
 				message = "Восстановлено из резервной копии"

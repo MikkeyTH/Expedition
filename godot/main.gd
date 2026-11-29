@@ -170,6 +170,11 @@ const SUBCLASS_CONFIRM := Rect2(100, 510, 312, 54)
 var active_slot := 0
 var primary_save_path := ""
 var creating_slot := -1
+var managed_slot := -1
+var replacing_hero := false
+var confirm_slot_delete := false
+const SLOT_REPLACE := Rect2(53, 348, 406, 52)
+const SLOT_DELETE := Rect2(53, 419, 406, 52)
 var slots_open := false
 var new_game_slots := false
 var slot_cards: Array[Dictionary] = []
@@ -440,7 +445,13 @@ func command(key):
 		elif choosing:
 			cancel_class_picker()
 		elif slots_open:
-			slots_open = false
+			if managed_slot >= 0:
+				if confirm_slot_delete:
+					confirm_slot_delete = false
+				else:
+					managed_slot = -1
+			else:
+				slots_open = false
 		else:
 			main_menu = not main_menu
 			inventory_open = false
@@ -682,6 +693,9 @@ func _unhandled_input(event):
 		return
 	if main_menu and not choosing:
 		if slots_open:
+			if managed_slot >= 0:
+				slot_management_tap(overlay_point)
+				return
 			if OVERLAY_BACK.has_point(overlay_point):
 				slots_open = false
 			for index in HERO_SLOTS:
@@ -2196,12 +2210,14 @@ func has_saved_hero() -> bool:
 func open_slots(create: bool) -> void:
 	read_slot_cards()
 	new_game_slots = create
+	managed_slot = -1
+	confirm_slot_delete = false
 	save_notice = ""
 	slots_open = true
 	if create:
 		var free_slot := slot_cards.find_custom(func(card): return not card.occupied)
 		if free_slot < 0:
-			save_notice = "Все слоты заняты"
+			save_notice = "Выберите героя для замены или удаления"
 		elif not slot_cards.any(func(card): return card.occupied):
 			begin_class_picker(free_slot)
 			slots_open = false
@@ -2210,7 +2226,9 @@ func open_slot(index: int) -> void:
 	var card := slot_cards[index]
 	if new_game_slots:
 		if card.occupied:
-			save_notice = "Выберите свободный слот"
+			managed_slot = index
+			confirm_slot_delete = false
+			save_notice = ""
 		else:
 			begin_class_picker(index)
 		return
@@ -2229,7 +2247,35 @@ func open_slot(index: int) -> void:
 	else:
 		activate_hero(loaded, index)
 
-func begin_class_picker(index: int) -> void:
+func slot_management_tap(at: Vector2) -> void:
+	if OVERLAY_BACK.has_point(at):
+		if confirm_slot_delete:
+			confirm_slot_delete = false
+		else:
+			managed_slot = -1
+		return
+	if not confirm_slot_delete and SLOT_REPLACE.has_point(at):
+		begin_class_picker(managed_slot, true)
+	elif SLOT_DELETE.has_point(at):
+		if not confirm_slot_delete:
+			confirm_slot_delete = true
+			return
+		if SaveStore.clear_slot(slot_path(managed_slot)) != OK:
+			save_notice = "Не удалось удалить героя"
+			return
+		if managed_slot == active_slot:
+			var empty := Model.new()
+			empty.save_path = slot_path(active_slot)
+			empty.rng.randomize()
+			game = empty
+		managed_slot = -1
+		confirm_slot_delete = false
+		read_slot_cards()
+		save_notice = "Герой удалён"
+		refresh()
+
+func begin_class_picker(index: int, replace := false) -> void:
+	replacing_hero = replace
 	creating_slot = index
 	choosing = true
 	from_menu = true
@@ -2238,6 +2284,7 @@ func begin_class_picker(index: int) -> void:
 	refresh()
 
 func cancel_class_picker() -> void:
+	replacing_hero = false
 	creating_slot = -1
 	choosing = false
 	main_menu = from_menu or game.hero_class < 0
@@ -2258,7 +2305,8 @@ func create_hero() -> void:
 	var candidate := Model.new()
 	candidate.save_path = game.save_path if index == active_slot else slot_path(index)
 	candidate.rng.randomize()
-	candidate.load_game()
+	if not replacing_hero:
+		candidate.load_game()
 	if candidate.save_write_locked or candidate.hero_class >= 0 or not leave_active_hero(index):
 		main_menu = true
 		cancel_class_picker()
@@ -2284,6 +2332,9 @@ func activate_hero(loaded: Model, index: int, save_previous := true) -> void:
 	attack_target = null
 	bestiary_open = false
 	game = loaded
+	replacing_hero = false
+	managed_slot = -1
+	confirm_slot_delete = false
 	gate_open = false
 	ascend_pending = false
 	active_slot = index
@@ -2334,7 +2385,10 @@ func draw_slots() -> void:
 	panel(Rect2(22, 99, 468, 511))
 	panel(OVERLAY_BACK)
 	label_at(Vector2(43, 138), "Назад", 16)
-	label_at(Vector2(60, 182), "Выберите свободный слот" if new_game_slots else "Выберите сохранение", 24, 390)
+	if managed_slot >= 0:
+		draw_slot_management()
+		return
+	label_at(Vector2(60, 182), "Слоты героев" if new_game_slots else "Выберите сохранение", 24, 390)
 	for index in HERO_SLOTS:
 		var card := slot_cards[index]
 		var bounds := slot_bounds(index)
@@ -2348,6 +2402,21 @@ func draw_slots() -> void:
 			label_at(bounds.position + Vector2(18, 37), "Герой %d" % (index + 1), 22)
 			label_at(bounds.position + Vector2(18, 61), "Сохранение недоступно" if card.occupied else ("Создать персонажа" if new_game_slots else "Свободный слот"), 16)
 	label_at(Vector2(60, 567), save_notice, 16, 392)
+
+func draw_slot_management() -> void:
+	var card := slot_cards[managed_slot]
+	label_at(Vector2(56, 194), "Герой %d" % (managed_slot + 1), 25, 400)
+	if card.hero_class >= 0:
+		hero_sprite(Vector2(56, 213), card.hero_class, 0, Vector2(64, 64))
+		label_at(Vector2(133, 245), Balance.CLASSES[card.hero_class], 22, 325)
+		label_at(Vector2(133, 271), "Уровень %d" % card.level, 16, 325)
+	draw_wrapped(Vector2(56, 302), "Прогресс этого героя будет потерян.", 17, 399, Color("efae9c"))
+	if not confirm_slot_delete:
+		panel(SLOT_REPLACE)
+		label_at(SLOT_REPLACE.position + Vector2(14, 34), "Заменить новым героем", 18, 378)
+	panel(SLOT_DELETE)
+	label_at(SLOT_DELETE.position + Vector2(14, 34), "Подтвердить удаление" if confirm_slot_delete else "Удалить героя", 18, 378, Color("efae9c"))
+	label_at(Vector2(56, 509), save_notice, 16, 399)
 
 func open_subclass() -> void:
 	if game.hero_class < 0:
@@ -2492,7 +2561,7 @@ func draw_classes():
 			draw_rect(bounds, Color("d4b784"), false, 2)
 		label_at(bounds.position + Vector2(10, 22), tabs[page], 16)
 	panel(Rect2(100, 549, 312, 47))
-	label_at(Vector2(120, 579), "Создать героя", 22)
+	label_at(Vector2(120, 579), "Заменить героя" if replacing_hero else "Создать героя", 22, 278)
 
 const BODY_WRAP := TextServer.BREAK_MANDATORY | TextServer.BREAK_WORD_BOUND | TextServer.BREAK_ADAPTIVE
 
@@ -2967,14 +3036,13 @@ func draw_dungeon():
 	if game.companion_active and game.companion > 0:
 		var buddy := (hero_at + Vector2(-4, 14 + sin(clock * 8.0) * 3)).round()
 		world_sprite(buddy - Vector2(4, 5), 9 + game.companion, 3, Vector2(18, 18))
+	var cover_cell := Vector2i(hero_render.round())
+	var in_cover: bool = not game.base and game.tall_grass.has(cover_cell)
+	if in_cover:
+		tint.a *= 0.55
 	pixel_sprite(hero_at, 4, movement != null and movement.is_running(), hero_pose, tint)
-	if not game.base:
-		var cover_cell := Vector2i(hero_render.round())
-		if game.tall_grass.has(cover_cell):
-			draw_grass(tile_position(cover_cell), cover_cell, true)
-			draw_circle(hero_at + Vector2(16, 1), 6, Color("172025"))
-			draw_line(hero_at + Vector2(12, 3), hero_at + Vector2(19, -2), Color("b4cc84"), 2.0)
-			draw_line(hero_at + Vector2(16, 0), hero_at + Vector2(15, -3), Color("b4cc84"), 1.0)
+	if in_cover:
+		draw_grass(tile_position(cover_cell), cover_cell, true)
 	if not game.base and game.tutorial_step == 5 and not (main_menu or inventory_open or ability_open or subclass_open or bestiary_open):
 		for direction in DIRECTIONS:
 			var nearby: Vector2i = game.hero + direction

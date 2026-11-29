@@ -502,3 +502,12 @@ HP %d/%d · ур. %d|HP %d/%d · Lv. %d
 Все слоты заняты|All slots are occupied
 Сохранение недоступно|Save unavailable
 В этом слоте нет доступного героя|No available hero in this slot
+Слоты героев|Hero slots
+Выберите героя для замены или удаления|Choose a hero to replace or delete
+Прогресс этого героя будет потерян.|This hero’s progress will be lost.
+Заменить новым героем|Replace with a new hero
+Заменить героя|Replace hero
+Удалить героя|Delete hero
+Подтвердить удаление|Confirm deletion
+Герой удалён|Hero deleted
+Не удалось удалить героя|Could not delete hero
