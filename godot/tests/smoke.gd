@@ -708,7 +708,20 @@ func check_android_native_stack() -> void:
 	verify(stack.size() == 2 and stack[0] == "Поток: RenderThread" and "pc 123456789 libgodot_android.so" in stack[1], "Android tombstone did not select the crashed thread or lost its relative PC")
 	verify(parser.frames(tombstone.slice(0, tombstone.size() - 1)).is_empty(), "Incomplete tombstone should not produce a frame")
 
+func check_audio_streams() -> void:
+	var sound = preload("res://systems/sound.gd")
+	for voice in sound.VOICES.values():
+		verify(voice is AudioStreamOggVorbis and voice.get_length() > 0.0, "A sound effect still uses the crashing decoder or is empty")
+	var music: AudioStreamOggVorbis = sound.dungeon_music()
+	verify(music.loop and music.get_length() > 23.9, "Dungeon music did not retain its loop")
+	var playback := music.instantiate_playback()
+	playback.start(music.get_length() - 0.05)
+	var samples := playback.mix_audio(1.0, 8192)
+	verify(samples.size() == 8192 and playback.get_loop_count() > 0, "Dungeon music did not play across the loop boundary")
+	playback.stop()
+
 func _initialize():
+	check_audio_streams()
 	check_android_native_stack()
 	check_frost_combat_actions()
 	check_floor_locks()
@@ -1513,7 +1526,7 @@ func check_scene():
 	scene.locale.language = previous_language
 	scene.audio_muted = true
 	verify(scene.ART_TILE == 48 and scene.WORLD_ART.get_size() == Vector2(768, 576), "Native art atlas dimensions changed")
-	verify(scene.sounds.has_all(["stone", "grass", "strike", "arrow", "spell", "loot", "transition", "impact", "dodge", "potion"]) and scene.sounds["impact"].data != scene.sounds["strike"].data, "Distinct sound effects were not loaded")
+	verify(scene.sounds.has_all(["stone", "grass", "strike", "arrow", "spell", "loot", "transition", "impact", "dodge", "potion"]) and scene.sounds["impact"] != scene.sounds["strike"], "Distinct sound effects were not loaded")
 	scene.audio_level = 1
 	scene.apply_sound_level()
 	verify(scene.sfx.volume_db == -20.0 and not scene.sfx.playing, "Mute or volume state failed")

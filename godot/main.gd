@@ -270,7 +270,7 @@ func _ready():
 	music.stream = GameSound.dungeon_music()
 	add_child(music)
 	for voice in GameSound.VOICES:
-		sounds[voice] = GameSound.build(voice)
+		sounds[voice] = GameSound.VOICES[voice]
 		var player := sfx if voice == "stone" else AudioStreamPlayer.new()
 		player.stream = sounds[voice]
 		player.max_polyphony = 2
