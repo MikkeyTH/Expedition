@@ -53,7 +53,7 @@ var game := Model.new()
 var town_hero := TOWN_START
 var town_seconds := 0.0
 var route: Array[Vector2i] = []
-const STEP_TIME := 0.24
+const STEP_TIME := 0.20
 const MAP_HERO_SIZE := 37.0
 var step_started := -1.0
 var step_foot := 0
@@ -2814,20 +2814,20 @@ func play_combat():
 			continue
 		var item: Dictionary = event.duplicate()
 		item.start = clock + delay
-		item.flight = [0.0, 0.29, 0.41][clampi(event.style, 0, 2)]
-		item.impact = item.start + (0.12 if event.style == 0 else item.flight)
+		item.flight = [0.0, 0.24, 0.34][clampi(event.style, 0, 2)]
+		item.impact = item.start + (0.10 if event.style == 0 else item.flight)
 		if event.has("target_id"):
 			impacts[event.target_id] = item.impact
 		effects.append(item)
-		turn_end = maxf(turn_end, item.impact + (0.32 if item.get("defeated", false) else 0.23))
-		delay = item.impact - clock + 0.09
+		turn_end = maxf(turn_end, item.impact + (0.27 if item.get("defeated", false) else 0.17))
+		delay = item.impact - clock + 0.06
 	for pos in game.enemies:
 		var enemy: Dictionary = game.enemies[pos]
 		var id = enemy.get("uid", enemy.id)
 		if enemy_last.has(id) and enemy_last[id] != pos:
 			var start := clock
 			if impacts.has(id):
-				start = float(impacts[id]) + 0.19
+				start = float(impacts[id]) + 0.15
 				turn_end = maxf(turn_end, start + STEP_TIME)
 			enemy_motion[pos] = [enemy_last[id], start]
 	effects_until = maxf(effects_until, turn_end)
@@ -2839,9 +2839,9 @@ func combat_pose(cell: Vector2i, is_hero: bool, enemy_id = null) -> int:
 			continue
 		var since_hit: float = clock - effect.impact
 		var same_target: bool = effect.get("target_id") == enemy_id if effect.has("target_id") else effect.to == cell
-		if same_target and effect.hero_hit == is_hero and since_hit >= 0.0 and since_hit < 0.19:
+		if same_target and effect.hero_hit == is_hero and since_hit >= 0.0 and since_hit < 0.15:
 			return 4
-		if effect.from == cell and effect.hero_hit != is_hero and elapsed < 0.16:
+		if effect.from == cell and effect.hero_hit != is_hero and elapsed < 0.13:
 			return 3
 	return 0
 
@@ -2850,7 +2850,7 @@ func draw_enemy_deaths() -> void:
 		if not event.get("defeated", false) or not game.visible(event.to):
 			continue
 		var since_hit: float = clock - event.impact
-		var dissolve := smoothstep(0.12, 0.46, since_hit)
+		var dissolve := smoothstep(0.08, 0.34, since_hit)
 		var at := tile_position(event.to)
 		var size := Vector2(32.0 + dissolve * 4, 32.0 - dissolve * 22)
 		world_sprite(at + Vector2(-2 * dissolve, 31 - size.y), int(event.target_kind) + 6, 5 if since_hit >= 0 else 1, size, Color(1.0, 0.78, 0.73, 1.0 - dissolve))
