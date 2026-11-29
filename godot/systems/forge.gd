@@ -6,16 +6,46 @@ const ACTIONS := ["Уровень · 3 руды + 4 зол.", "Заточка ·
 static func create(rng: RandomNumberGenerator) -> Dictionary:
 	return {"id": "keeper_seal", "level": 1, "temper": 0, "affix": rng.randi_range(0, 2), "roll": rng.randi_range(1, 3), "reforges": 2, "enchant": false, "sockets": [[], []], "tier": 1, "equipped": true}
 
+static func block(game, action: int, socket: int) -> String:
+	var item: Dictionary = game.relic
+	if not game.base or item.is_empty():
+		return "Создайте печать в мастерской по чертежу хранителя"
+	if not game.plots.values().has(3):
+		return "Постройте кузницу для улучшения печати"
+	match action:
+		0: return game.material_block(0, 0, 4, 3)
+		1:
+			return "Сначала повысьте уровень печати" if item.temper >= item.level else game.material_block(0, 0, game.forge_temper_cost(item.temper), 1)
+		2, 3, 4:
+			if item.affix == action - 2: return "На печати уже это свойство"
+			if item.reforges <= 0: return "Перековки закончились"
+			return game.material_block(0, 0, 5)
+		5:
+			if item.enchant: return "Печать уже зачарована"
+			if game.enchant_scrolls <= 0: return "Создайте свиток зачарования в мастерской"
+		6, 7:
+			if not item.sockets[socket].is_empty(): return "Выберите свободное гнездо"
+			if game.inserts[action - 6][0] + game.inserts[action - 6][1] <= 0: return "Создайте подходящую вставку в ремесле"
+		8:
+			if item.sockets[socket].is_empty(): return "В выбранном гнезде нет вставки"
+			return game.material_block(0, 0, 4)
+		9:
+			if item.tier >= 2: return "Уже открыт комплект II"
+			if not game.relic_blueprint: return "Нужен чертёж хранителя"
+			return game.material_block(0, 0, 12, 6)
+	return ""
+
 static func apply(game, action: int, socket: int) -> bool:
 	var item: Dictionary = game.relic
-	if not game.base or item.is_empty() or not game.plots.values().has(3):
+	game.message = block(game, action, socket)
+	if not game.message.is_empty():
 		return false
 	match action:
 		0:
 			if not game.pay_materials(0, 0, 4, 3): return false
 			item.level += 1
 		1:
-			if item.temper >= item.level or not game.pay_materials(0, 0, 3 + item.temper * 2, 1): return false
+			if item.temper >= item.level or not game.pay_materials(0, 0, game.forge_temper_cost(item.temper), 1): return false
 			item.temper += 1
 		2, 3, 4:
 			if item.reforges <= 0 or item.affix == action - 2 or not game.pay_materials(0, 0, 5): return false

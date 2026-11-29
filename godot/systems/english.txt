@@ -462,3 +462,35 @@ HP %d/%d · ур. %d|HP %d/%d · Lv. %d
 Здоровье уже полное|Health is already full
 Этот предмет сейчас нельзя надеть|This item cannot be equipped now
 Убрать|Remove
+Ворота экспедиций|Expedition Gate
+К верхней лестнице|Go to the stairs up
+Начать новую|Start expedition
+Заменить вылазку|Replace expedition
+Продолжить · ярус %d|Resume · floor %d
+Маршрут применяется к новой вылазке|Route applies to the next new expedition
+Сохранённая вылазка будет заменена|Your saved expedition will be replaced
+До лестницы нет известного пути|There is no known path to the stairs
+Коснись ворот и выбери маршрут вылазки.|Tap the gate and choose an expedition route.
+Можно положить %d · Забрать %d|Can store %d · Withdraw %d
+В рюкзаке ×%d · На складе ×%d|In pack ×%d · In storage ×%d
+Положить ×%d|Store ×%d
+Забрать ×%d|Withdraw ×%d
+Максимум|Maximum
+Открыть ремесло|Open crafting
+Выбрать предмет|Choose item
+Ранг I|Rank I
+Ранг II · уровень 4|Rank II · level 4
+Приём II|Technique II
+Приём I доступен с уровня 2, приём II — с уровня 4.|Rank I unlocks at level 2 and rank II at level 4.
+Щитовой натиск|Shield Rush
+Выстрел из укрытия|Cover Shot
+Рунный разряд|Runic Discharge
+Выпад на опережение|Preemptive Thrust
+Боевая настойка|Battle Tonic
+Клятва защиты|Protective Oath
+Удар вблизи. Поднимает щит на 2 хода.|Melee strike. Raises a ward for 2 turns.
+Выстрел до 5 клеток. Из травы наносит +3 урона.|Shoot up to 5 tiles. Tall grass adds 3 damage.
+До 5 клеток · 2 маны. Лишает цель ответного действия.|Up to 5 tiles · 2 mana. Target misses its response.
+Удар по соседней цели. После победы восстанавливает приём.|Hit a nearby target. A kill resets the cooldown.
+Лечит на 4 и возвращает 1 ману.|Heals 4 HP and restores 1 mana.
+Щит на 3 хода. Разбивает замахи видимых врагов.|Ward for 3 turns. Interrupts visible enemy windups.

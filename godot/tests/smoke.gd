@@ -122,7 +122,7 @@ func check_distinct_progression() -> void:
 	game.ranged_style = 1
 	var initial_bow_range := game.ranged_range()
 	game.perks[8] = 1
-	verify(game.spark_range() == 6 and game.ranged_range() == initial_bow_range, "Spark talent duplicated bow range")
+	verify(game.spark_range() == 5 and game.ranged_range() == initial_bow_range, "Spark talent duplicated bow range")
 	game.mastery[1] = 8
 	game.mastery[2] = 8
 	verify(game.ranged_range() == initial_bow_range + 1 and game.spark_cost() == 2, "Bow and magic mastery bonuses failed")
@@ -197,7 +197,62 @@ func check_stealth_combat() -> void:
 	DirAccess.remove_absolute(game.save_path)
 	DirAccess.remove_absolute(game.save_path + ".bak")
 
+func check_settlement_redesign() -> void:
+	var game := Model.new()
+	game.save_path = "user://settlement-redesign-smoke.dat"
+	game.plots = {Vector2i(3, 4): 5}
+	game.wood = 100
+	game.stone = 100
+	game.gold = 100
+	verify(not game.build_plot(Vector2i(11, 4), 3, 100) and game.message.contains("вылазок"), "Forge ignored the expedition milestone")
+	game.successful_returns = 2
+	verify(game.upgrade_building(5) and game.building_level(5) == 2 and not game.upgrade_building(5), "Warehouse upgrade did not spend once")
+	game.banked_supplies = [1, 0]
+	game.storage[0] = 5
+	game.banked_gear = [15, 0]
+	verify(game.storage_transfer_limit(0, true) == 4 and game.move_storage(0, true, 5), "Bulk transfer ignored stack space in a full pack")
+	verify(game.item_count(0) == 5 and game.storage[0] == 1 and not game.move_storage(0, true), "Bulk transfer overfilled the pack")
+	game.banked_gear = [0, 0]
+	game.give_pack_item(12, game.Traits.create(game.rng))
+	verify(not game.trade(12, 1) and game.message.contains("защищён"), "Merchant did not explain protected item")
+	game.toggle_item_protection(12)
+	var expected: int = game.gold + game.sale_price(12)
+	verify(game.trade(12, 1) and game.gold == expected and game.item_count(12) == 0, "Merchant did not sell an unprotected affixed item")
+	verify(not game.queue_artisan("seal") and game.message.contains("мастерскую"), "Crafting failed without an actionable explanation")
+	game.workshop = true
+	game.studied = true
+	verify(not game.queue_artisan("seal") and game.message.contains("чертёж"), "Seal recipe did not explain missing blueprint")
+	var reloaded := Model.new()
+	reloaded.save_path = game.save_path
+	reloaded.load_game()
+	verify(reloaded.building_level(5) == 2 and reloaded.successful_returns == 2 and reloaded.storage[0] == 1, "Settlement upgrade and stack did not persist")
+	for class_index in range(6):
+		game.hero_class = class_index
+		game.base = false
+		game.hero = Vector2i(4, 4)
+		var target := Vector2i(5, 4)
+		game.tiles = {game.hero: true, target: true}
+		game.enemies = {target: {"id": 1, "kind": 2, "hp": 40, "damage": 3, "facing": Vector2i.LEFT}}
+		game.power_cooldown = 0
+		game.hp = 15
+		game.mana = 6
+		game.ward_turns = 0
+		game.perks[3] = 1
+		game.perks[8] = 1
+		game.tall_grass = {game.hero: true} if class_index == 1 else {}
+		verify(game.ability(0, target), "Class signature ability could not be used")
+		match class_index:
+			0: verify(game.ward_turns == 3 and not game.ability_block(1).is_empty(), "Shield strike did not defend or exposed caster ability")
+			1: verify(game.combat[0].style == 1 and game.combat[0].damage >= game.attack_power() + 5, "Ranger lost its cover bonus")
+			2: verify(game.combat.size() == 1 and game.mana == 5, "Rune did not interrupt or spend the upgraded mana cost")
+			3: verify(game.combat.size() == 1 and game.power_cooldown == 2, "Duelist upgrade did not interrupt and shorten recovery")
+			4: verify(game.hp > 15 and game.mana == mini(9, game.max_mana()), "Tonic did not restore both resources")
+			5: verify(game.ward_turns == 4 and game.hp > 15, "Vow did not grant upgraded healing and ward")
+	DirAccess.remove_absolute(game.save_path)
+	DirAccess.remove_absolute(game.save_path + ".bak")
+
 func _initialize():
+	check_settlement_redesign()
 	check_stealth_combat()
 	check_distinct_progression()
 	check_expedition_recovery()
@@ -768,6 +823,7 @@ func check_progression() -> void:
 	verify(game.mastery[2] == 5 and game.spells.has("bolt") and not game.choose_class(2), "Staff mastery or spell training failed")
 	game.enemies = {target: {"id": 3, "kind": 0, "hp": 20, "damage": 1}}
 	var mana: int = game.mana
+	game.hero_class = 2
 	verify(game.ability(1, target) and game.mana == mana - 3, "Spell mana cost failed")
 	var restored := Model.new()
 	restored.save_path = game.save_path
@@ -788,6 +844,7 @@ func check_inventory_and_town() -> void:
 	game.wood = 30
 	game.stone = 20
 	game.gold = 30
+	game.successful_returns = 1
 	verify(game.build_plot(Vector2i(3, 4), 0, 100), "Could not enqueue sawmill")
 	verify(game.build_plot(Vector2i(11, 4), 4, 100), "Could not enqueue workshop")
 	verify(game.plots.is_empty() and game.construction_queue[1].start == 112, "Construction did not serialize")
@@ -1069,7 +1126,10 @@ func check_scene():
 	scene._unhandled_input(tap)
 	for i in range(8):
 		scene._process(0.15)
-	verify(not scene.game.base and scene.game.hero == scene.game.exit_pos, "Town gate tap did not start a run")
+	verify(scene.game.base and scene.gate_open, "Town gate did not open the route board")
+	tap.position = scene.overlay_offset() + Vector2(340, 440)
+	scene._unhandled_input(tap)
+	verify(not scene.game.base and scene.game.hero == scene.game.exit_pos, "Route board did not start a run")
 	scene.game.enemies.clear()
 	scene.game.tall_grass.clear()
 	scene.game.tiles = {}
@@ -1306,6 +1366,17 @@ func check_scene():
 	scene.game.hp = 10
 	scene.command(KEY_1)
 	verify(scene.game.potions == 1 and scene.game.hp > 10, "Potion in the quick bar did not heal")
+	scene.game.hero = scene.game.exit_pos + Vector2i.RIGHT
+	scene.game.floor_no = 1
+	scene.game.tall_grass.clear()
+	scene.game.tiles = {scene.game.hero: true, scene.game.exit_pos: true}
+	scene.game.seen = scene.game.tiles.duplicate()
+	scene.game.doors.clear()
+	scene.game.features.clear()
+	scene.game.enemies.clear()
+	scene.command(KEY_G)
+	scene._process(1.0)
+	verify(scene.game.base and scene.town_hero == scene.TOWN_START, "Fast ascent did not take the known stairs")
 	for slot in range(1, 3):
 		DirAccess.remove_absolute(scene.slot_path(slot))
 		DirAccess.remove_absolute(scene.slot_path(slot) + ".bak")

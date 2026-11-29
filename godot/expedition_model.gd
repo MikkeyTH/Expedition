@@ -2,6 +2,8 @@ extends RefCounted
 const Balance = preload("res://systems/balance.gd")
 const Dungeon = preload("res://systems/dungeon.gd")
 const SaveStore = preload("res://systems/save_store.gd")
+const ClassTalents = preload("res://systems/class_talents.gd")
+const Settlement = preload("res://systems/settlement.gd")
 const Turns = preload("res://systems/turns.gd")
 const W = Dungeon.W
 const H = Dungeon.H
@@ -26,6 +28,8 @@ var pending = 0
 var weapon = Balance.START_WEAPON
 var scroll = 1
 const DEFAULT_QUICK_ITEMS := [Balance.Item.POTION, Balance.Item.KNIFE, -1]
+var town_upgrades := {}
+var successful_returns := 0
 var quick_items: Array = DEFAULT_QUICK_ITEMS.duplicate()
 var potions := 2
 var knives := 2
@@ -148,7 +152,7 @@ func save_game() -> Error:
 		"loot": loot, "rng_state": rng.state,
 		"wood": wood, "stone": stone, "pending_wood": pending_wood,
 		"pending_stone": pending_stone, "workshop": workshop,
-		"quarry_at": quarry_at, "town_job": town_job, "potions": potions, "quick_items": quick_items,
+		"quarry_at": quarry_at, "town_job": town_job, "potions": potions, "quick_items": quick_items, "town_upgrades": town_upgrades, "successful_returns": successful_returns,
 		"artisan_tasks": artisan_tasks, "studied": studied, "relic_blueprint": relic_blueprint, "relic": relic,
 		"pending_blueprint": pending_blueprint, "finished_potions": finished_potions, "enchant_scrolls": enchant_scrolls,
 		"inserts": inserts, "forge_mastery": forge_mastery, "auto_tidy": auto_tidy,
@@ -214,6 +218,13 @@ func load_game() -> void:
 		save_game()
 
 func restore(state: Dictionary) -> bool:
+	var saved_returns = state.get("successful_returns", 0)
+	var saved_upgrades = state.get("town_upgrades", {})
+	if not saved_returns is int or saved_returns < 0 or not saved_upgrades is Dictionary:
+		return false
+	for kind in saved_upgrades:
+		if not kind is int or kind < 0 or kind >= Balance.BUILD_NAMES.size() or not saved_upgrades[kind] is bool:
+			return false
 	for key in ["level", "xp", "gold", "weapon", "floor_no", "pending", "scroll", "hp", "rng_state"]:
 		if typeof(state.get(key)) != TYPE_INT:
 			return false
@@ -402,6 +413,8 @@ func restore(state: Dictionary) -> bool:
 	ground = state.get("ground", {}) if state.get("ground") is Dictionary else {}
 	rng.state = state.rng_state
 	potions = maxi(0, int(state.get("potions", 2)))
+	town_upgrades = saved_upgrades
+	successful_returns = saved_returns
 	quick_items = DEFAULT_QUICK_ITEMS.duplicate()
 	var shortcuts = state.get("quick_items", [])
 	if shortcuts is Array and shortcuts.size() == quick_items.size():
@@ -521,7 +534,16 @@ func ability_block(action: int) -> String:
 		0:
 			if power_cooldown > 0:
 				return "Перезарядка: %d ход." % power_cooldown
+			if hero_class == 2 and mana < 2 - int(perks[3] > 0):
+				return "Не хватает маны для рунного разряда"
+			if hero_class == 4 and hp >= max_hp() and mana >= max_mana():
+				return "Здоровье и мана уже полны"
+		3:
+			if hero_class in [0, 3, 4, 5]:
+				return "Этот приём предназначен для бойцов дальнего боя"
 		1, 2:
+			if action == 1 and hero_class in [0, 3, 5]:
+				return "У этого класса свой боевой приём"
 			var spell := "bolt" if action == 1 else "ward"
 			var cost := spark_cost() if action == 1 else Progression.WARD_COST
 			if not spells.has(spell):
@@ -538,13 +560,17 @@ func ability_block(action: int) -> String:
 	return ""
 
 func ability_needs_target(action: int) -> bool:
-	return action in [0, 1] or (action == 4 and companion_mode() == 0)
+	return action == 1 or (action == 0 and hero_class not in [4, 5]) or (action == 4 and companion_mode() == 0)
 
 func valid_ability_target(action: int, target: Vector2i) -> bool:
 	if not enemies.has(target) or not visible(target):
 		return false
 	match action:
-		0: return legal(hero, target)
+		0:
+			if hero_class in [1, 2]:
+				var delta: Vector2i = (target - hero).abs()
+				return maxi(delta.x, delta.y) <= 5 + int(perks[8] > 0)
+			return legal(hero, target)
 		1:
 			var delta: Vector2i = (target - hero).abs()
 			return maxi(delta.x, delta.y) <= spark_range()
@@ -558,9 +584,7 @@ func ability(action: int, target: Vector2i) -> bool:
 		return false
 	match action:
 		0:
-			power_cooldown = 4 - practice_bonus(Progression.Practice.BLADE)
-			train(0)
-			resolve_attack(target, attack_power() + 3 + int(attributes[0]) + specialization_bonus("melee") + specialization_bonus("power"), 0)
+			use_class_ability(target)
 		1:
 			mana -= spark_cost()
 			train(2)
@@ -578,6 +602,44 @@ func ability(action: int, target: Vector2i) -> bool:
 		_:
 			return false
 	return true
+
+func use_class_ability(target: Vector2i) -> void:
+	var first := int(perks[3] > 0)
+	var second := int(perks[8] > 0)
+	power_cooldown = 4 - practice_bonus(Progression.Practice.BLADE)
+	match hero_class:
+		1:
+			train(Progression.Practice.BOW)
+			var cover_bonus := (3 + 2 * first) if tall_grass.has(hero) else 0
+			resolve_attack(target, attack_power() + int(attributes[1]) + cover_bonus, 1)
+		2:
+			mana -= 2 - first
+			train(Progression.Practice.MAGIC)
+			resolve_attack(target, 5 + int(attributes[3]), 2, true)
+		4:
+			hp = mini(max_hp(), hp + 4 + 3 * first)
+			mana = mini(max_mana(), mana + 1 + 2 * second)
+			message = ClassTalents.NAMES[4]
+			turn()
+		5:
+			ward_turns = maxi(ward_turns, 3 + 2 * first)
+			for pos in enemies:
+				if visible(pos) and enemies[pos].get("windup", false):
+					enemies[pos].staggered = true
+					enemies[pos].windup = false
+			hp = mini(max_hp(), hp + 4 * second)
+			message = ClassTalents.NAMES[5]
+			turn()
+		_:
+			train(Progression.Practice.BLADE)
+			if hero_class == 0:
+				ward_turns = maxi(ward_turns, 2 + first + second)
+			if hero_class == 3:
+				power_cooldown = maxi(1, power_cooldown - first)
+			resolve_attack(target, attack_power() + 3 + int(attributes[0]) + specialization_bonus("melee") + specialization_bonus("power"), 0, hero_class == 3 and second > 0)
+			if hero_class == 3 and not base and not combat.is_empty() and combat[0].get("defeated", false):
+				power_cooldown = 0
+				save_game()
 
 func attack_power() -> int:
 	var equipped: Array = banked_hands if base else hands
@@ -761,6 +823,8 @@ func return_base(success: bool, completed := false):
 			"scroll": scroll, "return_pos": hero, "floors": floors,
 		})
 	if success:
+		if pending > 0 or pending_wood > 0 or pending_stone > 0 or completed:
+			successful_returns += 1
 		frontier_cleared = frontier_cleared or pending_frontier_clear
 		if pending_egg:
 			egg = 1
@@ -907,7 +971,7 @@ func practice_bonus(skill: int) -> int:
 	return int(mastery[skill] >= Progression.MASTERY_THRESHOLD)
 
 func spark_range() -> int:
-	return 5 + int(perks[8])
+	return 5
 
 func spark_cost() -> int:
 	return Progression.BOLT_COST - practice_bonus(Progression.Practice.MAGIC)
@@ -1047,6 +1111,9 @@ func improve_pack_item(item: int, index: int, action: int) -> bool:
 	if not base or not plots.values().has(3) or item < 2 or index < 0 or index >= item_count(item):
 		return false
 	var instance := pack_trait(item, index)
+	message = Traits.block(self, instance, action)
+	if not message.is_empty():
+		return false
 	if not instance.is_empty():
 		return Traits.apply(self, instance, action)
 	if action != 0:
@@ -1103,20 +1170,27 @@ func finish_equipment_change(notice: String) -> void:
 	else:
 		turn()
 
-func move_storage(item: int, withdraw: bool) -> bool:
+func storage_transfer_limit(item: int, withdraw: bool) -> int:
 	if not base or not plots.values().has(5) or item < 0 or item >= Balance.ITEM_NAMES.size():
+		return 0
+	if not withdraw:
+		return item_count(item)
+	var per_slot := Balance.STACK_LIMIT if item < Balance.Item.BLADE else 1
+	var spare := posmod(-item_count(item), per_slot)
+	var capacity := maxi(0, Balance.PACK_CAPACITY - pack_slots().size()) * per_slot + spare
+	return mini(int(storage.get(item, 0)), capacity)
+
+func move_storage(item: int, withdraw: bool, quantity := 1) -> bool:
+	var amount := mini(quantity, storage_transfer_limit(item, withdraw))
+	if amount <= 0:
 		return false
 	var count := int(storage.get(item, 0))
-	if withdraw:
-		if count <= 0 or not can_take_item(item):
-			return false
-		give_pack_item(item, take_trait(stored_traits, item, count, count - 1))
-		storage[item] = count - 1
-	else:
-		if item_count(item) <= 0:
-			return false
-		append_trait(stored_traits, item, take_pack_item(item))
-		storage[item] = count + 1
+	for index in range(amount):
+		if withdraw:
+			give_pack_item(item, take_trait(stored_traits, item, count - index, count - index - 1))
+		else:
+			append_trait(stored_traits, item, take_pack_item(item))
+	storage[item] = count - amount if withdraw else count + amount
 	save_game()
 	return true
 
@@ -1248,8 +1322,7 @@ func attack(target: Vector2i, ranged := false, thrown := 0) -> void:
 	var style := shot_style() if ranged else 0
 	if thrown == 0:
 		train(style)
-	var aimed := ranged and maxi(absi(target.x - hero.x), absi(target.y - hero.y)) >= 4
-	var damage: int = thrown if thrown else Balance.attack_damage(attack_power(), ranged, hero_class, 2 * perks[3] if aimed else 0)
+	var damage: int = thrown if thrown else Balance.attack_damage(attack_power(), ranged, hero_class, 0)
 	if thrown == 0:
 		damage += specialization_bonus(["melee", "arrow", "staff"][style])
 		damage += int(attributes[style if style < 2 else 3])
@@ -1258,7 +1331,7 @@ func attack(target: Vector2i, ranged := false, thrown := 0) -> void:
 		damage = maxi(1, damage - int(weakened_turns > 0))
 	resolve_attack(target, damage, 1 if thrown else style)
 
-func resolve_attack(target: Vector2i, damage: int, style: int) -> void:
+func resolve_attack(target: Vector2i, damage: int, style: int, interrupts := false) -> void:
 	combat.clear()
 	var enemy: Dictionary = enemies[target]
 	var surprise := style == 0 and Stealth.surprise(self, target, enemy)
@@ -1274,7 +1347,7 @@ func resolve_attack(target: Vector2i, damage: int, style: int) -> void:
 	if surprise:
 		damage += maxi(1, damage / 2)
 		message = "Внезапный удар · цель застигнута врасплох"
-	combat.append({"from": hero, "to": target, "damage": damage, "style": style, "hero_hit": false, "surprise": surprise,
+	combat.append({"from": hero, "to": target, "damage": damage, "style": style, "hero_hit": false, "surprise": surprise, "interrupts": interrupts,
 		"target_id": enemy.get("uid", enemy.id), "target_kind": enemy.kind, "defeated": enemy.hp <= damage})
 	enemies[target].hp -= damage
 	if enemies[target].hp <= 0:
@@ -1479,10 +1552,12 @@ func settle_town(now := int(Time.get_unix_time_from_system())) -> bool:
 			"helmet": craft_outputs.append(5)
 		message = "Работа ремесленника завершена"
 		changed = true
-	if production.has(0) and (staff.has(0) or resident_assignment == 0 or (resident_assignment == -1 and not production.has(1))) and timber_at > 0 and now >= timber_at + Balance.TIMBER_INTERVAL:
-		var quantity := mini(180, floori((now - timber_at) / float(Balance.TIMBER_INTERVAL)))
+	var timber_interval := Balance.TIMBER_INTERVAL * 2 / 3 if building_level(0) == 2 else Balance.TIMBER_INTERVAL
+	var quarry_interval := Balance.QUARRY_INTERVAL * 2 / 3 if building_level(1) == 2 else Balance.QUARRY_INTERVAL
+	if production.has(0) and (staff.has(0) or resident_assignment == 0 or (resident_assignment == -1 and not production.has(1))) and timber_at > 0 and now >= timber_at + timber_interval:
+		var quantity := mini(180, floori((now - timber_at) / float(timber_interval)))
 		wood += quantity
-		timber_at = now - (now - timber_at) % Balance.TIMBER_INTERVAL
+		timber_at = now - (now - timber_at) % timber_interval
 		changed = true
 	if not town_job.is_empty() and now >= town_job.end:
 		match town_job.kind:
@@ -1498,11 +1573,11 @@ func settle_town(now := int(Time.get_unix_time_from_system())) -> bool:
 				message = "Кузнец изготовил меч"
 		town_job.clear()
 		changed = true
-	if production.has(1) and (staff.has(1) or resident_assignment in [-1, 1]) and quarry_at > 0 and now >= quarry_at + Balance.QUARRY_INTERVAL:
-		var quantity := mini(180, floori((now - quarry_at) / float(Balance.QUARRY_INTERVAL)))
+	if production.has(1) and (staff.has(1) or resident_assignment in [-1, 1]) and quarry_at > 0 and now >= quarry_at + quarry_interval:
+		var quantity := mini(180, floori((now - quarry_at) / float(quarry_interval)))
 		stone += quantity
 		ore += quantity
-		quarry_at = now - (now - quarry_at) % Balance.QUARRY_INTERVAL
+		quarry_at = now - (now - quarry_at) % quarry_interval
 		changed = true
 	if changed:
 		save_game()
@@ -1517,6 +1592,10 @@ func free_perks() -> int:
 func can_spend_perk(index: int) -> bool:
 	if index < 0 or index >= perks.size() or free_perks() <= 0:
 		return false
+	if index == 3:
+		return perks[3] == 0
+	if index == 8:
+		return perks[8] == 0 and perks[3] > 0 and level >= 4
 	return index < 3 or (perks[index] == 0 and perks[index - 3] >= (2 if index < 6 else 1))
 
 func spend_perk(index: int):
@@ -1548,6 +1627,9 @@ func build_plot(plot: Vector2i, kind: int, now := int(Time.get_unix_time_from_sy
 		return false
 	if construction_queue.any(func(order): return order.kind == kind):
 		return false
+	if successful_returns < Settlement.FIRST_BUILD_RETURNS[kind]:
+		message = "Требуется успешных вылазок: %d" % Settlement.FIRST_BUILD_RETURNS[kind]
+		return false
 	if wood < Balance.BUILD_WOOD[kind] or stone < Balance.BUILD_STONE[kind]:
 		message = "Нужно %d дерева и %d камня" % [Balance.BUILD_WOOD[kind], Balance.BUILD_STONE[kind]]
 		return false
@@ -1556,6 +1638,32 @@ func build_plot(plot: Vector2i, kind: int, now := int(Time.get_unix_time_from_sy
 	var start := next_work_start(now)
 	construction_queue.append({"cell": plot, "kind": kind, "start": start, "end": start + Balance.BUILD_SECONDS[kind]})
 	message = "В очереди: " + Balance.BUILD_NAMES[kind]
+	save_game()
+	return true
+
+func building_level(kind: int) -> int:
+	return 2 if town_upgrades.get(kind, false) else 1
+
+func building_upgrade_block(kind: int) -> String:
+	if not base or not plots.values().has(kind) or kind < 0 or kind >= Settlement.UPGRADE_COSTS.size():
+		return "Здание ещё не построено"
+	if building_level(kind) == 2:
+		return "Достигнут уровень II"
+	var cost: Array = Settlement.UPGRADE_COSTS[kind]
+	if successful_returns < cost[3]:
+		return "Успешные вылазки: %d/%d" % [successful_returns, cost[3]]
+	return material_block(cost[0], cost[1], cost[2])
+
+func upgrade_building(kind: int) -> bool:
+	var reason := building_upgrade_block(kind)
+	if not reason.is_empty():
+		message = reason
+		return false
+	settle_town()
+	var cost: Array = Settlement.UPGRADE_COSTS[kind]
+	pay_materials(cost[0], cost[1], cost[2])
+	town_upgrades[kind] = true
+	message = Settlement.LEVEL_TWO_BONUSES[kind]
 	save_game()
 	return true
 
@@ -1624,6 +1732,13 @@ func next_work_start(now: int) -> int:
 		start = maxi(start, int(town_job.end))
 	return start
 
+func material_block(timber: int, rock: int, coins: int, metal := 0) -> String:
+	var missing := PackedStringArray()
+	for entry in [[timber - wood, "дер."], [rock - stone, "кам."], [coins - gold, "зол."], [metal - ore, "руды"]]:
+		if entry[0] > 0:
+			missing.append("%d %s" % entry)
+	return "" if missing.is_empty() else "Не хватает: " + ", ".join(missing)
+
 func pay_materials(timber: int, rock: int, coins: int, metal := 0) -> bool:
 	if wood < timber or stone < rock or gold < coins or ore < metal:
 		message = "Недостаточно материалов"
@@ -1634,48 +1749,81 @@ func pay_materials(timber: int, rock: int, coins: int, metal := 0) -> bool:
 	ore -= metal
 	return true
 
-func trade(item: int, action: int) -> bool:
+func trade_block(item: int, action: int, copy := 0) -> String:
 	if not base or item < 0 or item >= Balance.ITEM_NAMES.size() or action not in [0, 1, 2]:
+		return "Торговля доступна в убежище"
+	if action == 0:
+		if not Economy.BUY.has(item):
+			return "Мира не продаёт этот предмет"
+		if not can_take_item(item):
+			return "Рюкзак заполнен"
+		return material_block(0, 0, Economy.BUY[item])
+	if copy < 0 or copy >= item_count(item):
+		return "Предмета нет в рюкзаке. Проверьте экипировку и склад."
+	if protected_item(item):
+		return "Тип защищён. Снимите защиту для продажи или разбора."
+	return ""
+
+func trade(item: int, action: int, copy := 0) -> bool:
+	message = trade_block(item, action, copy)
+	if not message.is_empty():
 		return false
 	if action == 0:
-		if not Economy.BUY.has(item) or not can_take_item(item) or not pay_materials(0, 0, Economy.BUY[item]):
-			return false
+		pay_materials(0, 0, Economy.BUY[item])
 		change_item_count(item, 1)
 	else:
-		if item_count(item) <= 0 or protected_item(item) or not pack_trait(item, 0).is_empty():
-			return false
-		selected_copy = 0
+		var price := sale_price(item, copy)
+		selected_copy = copy
 		take_pack_item(item)
 		if action == 1:
-			gold += sale_price(item)
+			gold += price
 		else:
 			ore += 2 if item >= 2 else 1
 	message = "Сделка завершена"
 	save_game()
 	return true
 
+func artisan_block(kind: String) -> String:
+	if not workshop:
+		return "Постройте мастерскую"
+	if not Economy.ORDERS.has(kind):
+		return "Неизвестный рецепт"
+	if kind == "research":
+		if studied:
+			return "Рецепты уже изучены"
+		if artisan_tasks.any(func(task): return task.kind == kind):
+			return "Исследование уже в очереди"
+	elif not studied:
+		return "Сначала изучите рецепты в мастерской"
+	if kind == "seal":
+		if not relic_blueprint:
+			return "Нужен чертёж хранителя"
+		if not relic.is_empty() or artisan_tasks.any(func(task): return task.kind == kind):
+			return "Печать уже создана или в очереди"
+	if kind == "cloak" and planks < 2:
+		return "Нужно 2 доски"
+	if kind == "helmet" and ingots < 2:
+		return "Нужно 2 слитка"
+	var cost: Vector3i = Economy.ORDERS[kind].cost
+	return material_block(cost.x, cost.y, cost.z, int(kind == "ingot"))
+
 func queue_artisan(kind: String, now := int(Time.get_unix_time_from_system())) -> bool:
-	if not base or not workshop or not Economy.ORDERS.has(kind):
+	if not base or not Economy.ORDERS.has(kind):
 		return false
 	settle_town(now)
-	if kind == "research":
-		if studied or artisan_tasks.any(func(task): return task.kind == kind):
-			return false
-	elif not studied:
-		return false
-	if kind == "seal" and (not relic_blueprint or not relic.is_empty() or artisan_tasks.any(func(task): return task.kind == kind)):
+	message = artisan_block(kind)
+	if not message.is_empty():
 		return false
 	var recipe: Dictionary = Economy.ORDERS[kind]
 	var cost: Vector3i = recipe.cost
 	var timber_parts := 2 if kind == "cloak" else 0
 	var metal_parts := 2 if kind == "helmet" else 0
-	if planks < timber_parts or ingots < metal_parts or not pay_materials(cost.x, cost.y, cost.z, int(kind == "ingot")):
-		return false
+	pay_materials(cost.x, cost.y, cost.z, int(kind == "ingot"))
 	planks -= timber_parts
 	ingots -= metal_parts
 	var start := next_work_start(now)
 	var duration: int = int(recipe.seconds)
-	if staff.has(2):
+	if staff.has(2) or building_level(4) == 2:
 		duration = maxi(1, ceili(duration * 0.75))
 	artisan_tasks.append({"kind": kind, "start": start, "end": start + duration})
 	message = "Заказ добавлен в очередь"
@@ -1715,7 +1863,10 @@ func cycle_auto_tidy() -> void:
 		save_game()
 
 func select_route(route: int) -> bool:
-	if not base or route < 0 or route >= World.ROUTES.size() or (route == World.Route.ISLANDS and not frontier_cleared):
+	if not base or route < 0 or route >= World.ROUTES.size():
+		return false
+	if route == World.Route.ISLANDS and not frontier_cleared:
+		message = "Победите хранителя Северной тропы"
 		return false
 	next_route = route
 	message = "Маршрут: %s" % World.ROUTES[route]
@@ -1768,11 +1919,19 @@ func reincarnate() -> bool:
 	save_game()
 	return true
 
-func sale_price(item: int) -> int:
-	return Economy.SELL[item] if item < Economy.SELL.size() else 6 + 2 * int(item == 12)
+func sale_price(item: int, copy := 0) -> int:
+	var base_price: int = Economy.SELL[item] if item < Economy.SELL.size() else 6 + 2 * int(item == 12)
+	var modifiers := pack_trait(item, copy)
+	return base_price if modifiers.is_empty() else base_price + modifiers.rank + modifiers.temper
+
+func worker_limit() -> int:
+	return 1 + building_level(2)
+
+func forge_temper_cost(rank: int) -> int:
+	return 3 + rank * 2 - 2 * int(building_level(3) == 2)
 
 func hire_worker(role: int, now := int(Time.get_unix_time_from_system())) -> bool:
-	if not base or role not in [0, 1, 2] or not plots.values().has(2) or staff.has(role) or staff.size() >= 2:
+	if not base or role not in [0, 1, 2] or not plots.values().has(2) or staff.has(role) or staff.size() >= worker_limit():
 		return false
 	if (role == 2 and not workshop) or (role < 2 and not production.has(role)):
 		return false

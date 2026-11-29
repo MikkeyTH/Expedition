@@ -6,6 +6,27 @@ const ACTIONS := ["Уровень", "Заточка", "Перековка", "З�
 static func create(rng: RandomNumberGenerator, uid := "") -> Dictionary:
 	return {"uid": Crypto.new().generate_random_bytes(12).hex_encode() if uid.is_empty() else uid, "affix": rng.randi_range(0, 2), "rank": rng.randi_range(1, 2), "level": 1, "temper": 0, "reforges": 2, "enchanted": false, "gem": []}
 
+static func block(game, item: Dictionary, action: int) -> String:
+	if not game.plots.values().has(3):
+		return "Постройте кузницу"
+	if action == 0:
+		return game.material_block(0, 0, 4, 2)
+	if item.is_empty():
+		return "Сначала повысьте уровень вещи"
+	match action:
+		1: return "Лимит заточки равен уровню вещи" if item.temper >= item.level else game.material_block(0, 0, game.forge_temper_cost(item.temper), 1)
+		2: return "Перековки закончились" if item.reforges <= 0 else game.material_block(0, 0, 5)
+		3:
+			if item.enchanted: return "Вещь уже зачарована"
+			if game.enchant_scrolls <= 0: return "Изготовьте свиток в мастерской"
+		4, 5:
+			if not item.gem.is_empty(): return "Сначала извлеките текущую вставку"
+			if game.inserts[action - 4][0] + game.inserts[action - 4][1] <= 0: return "Изготовьте вставку в ремесле"
+		6:
+			if item.gem.is_empty(): return "В этой вещи нет вставки"
+			return game.material_block(0, 0, 4)
+	return ""
+
 static func apply(game, item: Dictionary, action: int) -> bool:
 	if not game.base or not game.plots.values().has(3) or item.is_empty():
 		return false
@@ -14,7 +35,7 @@ static func apply(game, item: Dictionary, action: int) -> bool:
 			if not game.pay_materials(0, 0, 4, 2): return false
 			item.level += 1
 		1:
-			if item.temper >= item.level or not game.pay_materials(0, 0, 3 + item.temper * 2, 1): return false
+			if item.temper >= item.level or not game.pay_materials(0, 0, game.forge_temper_cost(item.temper), 1): return false
 			item.temper += 1
 		2:
 			if item.reforges <= 0 or not game.pay_materials(0, 0, 5): return false

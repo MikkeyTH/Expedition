@@ -36,9 +36,11 @@ static func resolve(game) -> bool:
 		if not game.enemies.has(p) or game.enemies[p].get("uid", game.enemies[p].id) != ids[p]:
 			continue
 		var e: Dictionary = game.enemies[p]
+		if e.erase("staggered"):
+			continue
 		var dist: float = game.hero.distance_to(p)
 		# Only the target of a surprise hit spends this response turning around.
-		if not game.combat.is_empty() and game.combat[0].get("surprise", false) and game.combat[0].target_id == ids[p]:
+		if not game.combat.is_empty() and (game.combat[0].get("surprise", false) or game.combat[0].get("interrupts", false)) and game.combat[0].target_id == ids[p]:
 			continue
 		var detected := Stealth.detects(game, p, e)
 		if detected:
