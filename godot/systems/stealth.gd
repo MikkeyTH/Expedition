@@ -14,7 +14,7 @@ static func facing(enemy: Dictionary, cell: Vector2i, hero: Vector2i) -> Vector2
 
 static func detects(game, cell: Vector2i, enemy: Dictionary) -> bool:
 	var distance: float = cell.distance_to(game.hero)
-	var alert: bool = enemy.get("alert", false)
+	var alert: bool = enemy.get("alert", false) and not enemy.get("heard_noise", false)
 	if distance > (PURSUIT_RANGE if alert else VIEW_RANGE):
 		return false
 	if (game.tall_grass.has(game.hero) or game.concealed_step) and distance > COVER_DISTANCE:

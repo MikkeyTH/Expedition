@@ -41,18 +41,32 @@ static func resolve(game) -> bool:
 		var dist: float = game.hero.distance_to(p)
 		# Only the target of a surprise hit spends this response turning around.
 		if not game.combat.is_empty() and (game.combat[0].get("surprise", false) or game.combat[0].get("interrupts", false)) and game.combat[0].target_id == ids[p]:
+			e.erase("shot_target")
 			continue
 		var detected := Stealth.detects(game, p, e)
 		if detected:
 			e.alert = true
+			e.erase("heard_noise")
 			e.last_seen = game.hero
 			e.facing = (game.hero - p).sign()
 		elif not e.get("alert", false):
 			continue
+		if e.has("shot_target"):
+			var aimed_cell: Vector2i = e.shot_target
+			e.erase("shot_target")
+			if aimed_cell == game.hero and game.clear_sight(p, aimed_cell):
+				var shot := incoming(game, e.damage)
+				game.train(5)
+				game.hp -= shot
+				game.weakened_turns = maxi(0, 3 - int(game.attributes[2]))
+				game.combat.append({"from": p, "to": aimed_cell, "damage": shot, "style": 2, "hero_hit": true})
+				if game.hp <= 0:
+					return false
+			continue
 		if e.get("windup", false):
 			e.windup = false
 			if dist <= 2.3 and detected:
-				var slam := Balance.incoming_damage(e.damage + 3, game.worn[1], game.hero_class, game.perks[2], game.accessory_defense() + (2 if game.ward_turns > 0 else 0))
+				var slam := Balance.incoming_damage(e.damage + 3, game.worn[1], game.hero_class, game.perks[2], game.accessory_defense() + (2 if game.ward_turns > 0 else 0) + (3 if game.bracing else 0))
 				game.combat.append({"from": p, "to": game.hero, "damage": slam, "style": 0, "hero_hit": true})
 				game.train(5)
 				game.hp -= slam
@@ -69,8 +83,11 @@ static func resolve(game) -> bool:
 		if ranged and dist <= 2 and game.legal(p, retreat) and not game.enemies.has(retreat) and game.doors.get(retreat, true):
 			game.enemies.erase(p)
 			game.enemies[retreat] = e
+		elif ranged and e.get("aimed_shot", false):
+			e.shot_target = game.hero
+			game.message = "Заклинатель целится · покиньте отмеченную клетку"
 		elif ranged or (detected and not caster and dist <= 1.5 and game.legal(p, game.hero)):
-			var damage := Balance.incoming_damage(e.damage, game.worn[1], game.hero_class, game.perks[2], game.relic_guard() + game.accessory_defense() + int(game.companion_active and game.companion == 1) + (2 if game.ward_turns > 0 else 0))
+			var damage := incoming(game, e.damage)
 			game.train(5)
 			if caster:
 				game.weakened_turns = maxi(0, 3 - int(game.attributes[2]))
@@ -90,7 +107,11 @@ static func resolve(game) -> bool:
 					game.enemies[q] = e
 			elif not detected:
 				e.alert = false
+				e.erase("heard_noise")
 				e.erase("last_seen")
 		if game.hp <= 0:
 			return false
 	return true
+
+static func incoming(game, power: int) -> int:
+	return Balance.incoming_damage(power, game.worn[1], game.hero_class, game.perks[2], game.relic_guard() + game.accessory_defense() + int(game.companion_active and game.companion == 1) + (2 if game.ward_turns > 0 else 0) + (3 if game.bracing else 0))

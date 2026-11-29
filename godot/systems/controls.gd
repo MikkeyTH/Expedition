@@ -22,6 +22,6 @@ static func dispatch(game, key: int) -> void:
 		return
 	match key:
 		KEY_R: game.use_return_scroll()
-		KEY_SPACE: game.turn()
+		KEY_SPACE: game.brace()
 		KEY_H: game.drink_potion()
 		KEY_ENTER: game.use_stairs()

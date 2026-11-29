@@ -526,3 +526,32 @@ HP %d/%d · ур. %d|HP %d/%d · Lv. %d
 Сменить специализацию · %d/2|Change specialization · %d/2
 Портал в убежище · коснитесь клетки ещё раз|Shelter portal · tap the tile again
 Это последний ярус. Рядом портал в убежище.|This is the final floor. The shelter portal is nearby.
+Защита на ход|Brace for one turn
+Защита поднята на этот ход|You brace for this turn
+Заклинатель целится · покиньте отмеченную клетку|The caster takes aim · leave the marked tile
+Шум от броска привлёк врагов|The thrown item drew attention
+Картограф Эйда|Aida the cartographer
+Курьер Рен|Ren the courier
+Смотритель Сев|Sev the lamplighter
+Резонансный колокол|Resonance bell
+Эйда нанесла на кальку стены этого этажа. Она предлагает карту или горсть денег за дорогу к выходу.|Aida traced this floor's walls. She offers the map or a handful of coins for directions to the exit.
+Рен потерял груз, когда за ним погнались. Можно взять припасы или вывести Рена в убежище. Дома он договорится со складом о скидке на ножи.|Ren lost his cargo while fleeing. Take supplies or escort him to shelter to earn a throwing-knife discount.
+Сев хранит последнее масло для фонарей. Можно восстановить ману или попросить его перевязать раны.|Sev has the last lantern oil. Recover mana or ask him to dress your wounds.
+Звон соберёт ближайших врагов у колокола. Можно подготовить засаду или оставить его в покое.|Ringing draws nearby enemies. Prepare an ambush or leave it alone.
+Открыть карту этажа|Reveal the floor map
+Взять 8 золота|Take 8 gold
+Взять 2 метательных ножа|Take 2 throwing knives
+Взять 10 золота|Take 10 gold
+Вывести Рена в убежище|Escort Ren to shelter
+Восстановить 5 маны|Recover 5 mana
+Восстановить 10 здоровья|Recover 10 health
+Ударить в колокол|Ring the bell
+Оставить в покое|Leave it alone
+Рен следует за вами до выхода|Ren follows you to the exit
+Этот запас уже полон|This resource is already full
+Эйда открыла карту этажа|Aida revealed the floor map
+Эйда поделилась золотом|Aida shared her gold
+Рен передал ножи|Ren handed over his knives
+Рен указал тайник с золотом|Ren pointed out his gold stash
+Сев помог восстановить силы|Sev helped you recover
+Звон потянулся по коридорам|The ringing echoed down the corridors

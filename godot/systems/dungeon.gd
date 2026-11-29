@@ -2,6 +2,7 @@ extends RefCounted
 
 const Stealth = preload("res://systems/stealth.gd")
 const Traits = preload("res://systems/item_traits.gd")
+const Encounters = preload("res://systems/encounters.gd")
 const Depths = preload("res://systems/depths.gd")
 const World = preload("res://systems/world.gd")
 const Balance = preload("res://systems/balance.gd")
@@ -93,6 +94,11 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 		add_enemy(enemies, special.get_center(), 3, floor_no, level, run_id)
 		enemies[special.get_center()]["storm"] = route == World.Route.ISLANDS
 		enemies[special.get_center()]["boss_route"] = route
+	var encounter_cell: Vector2i = centers[1 if floor_no % 2 == 1 else 3]
+	if encounter_cell == special.get_center():
+		encounter_cell = centers[0] + Vector2i(1, 0)
+	if not features.has(encounter_cell) and not enemies.has(encounter_cell) and not chests.has(encounter_cell) and not traps.has(encounter_cell):
+		features[encounter_cell] = Encounters.KEYS[(floor_no - 1 + route) % Encounters.KEYS.size()]
 	if World.cavern_checkpoint(route, floor_no):
 		place_zone_portal(tiles, features, stairs, exit_pos, [enemies, chests, traps])
 	var cells := tiles.keys()
@@ -110,6 +116,8 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 			if deep:
 				enemies[pos].species = species
 				enemies[pos].behavior = Depths.behavior(species)
+			if floor_no >= 2 and enemies[pos].kind == 1:
+				enemies[pos].aimed_shot = true
 			if enemies.size() == 3 and (branch or route > 0):
 				enemies[pos]["elite"] = true
 				enemies[pos].hp += 5

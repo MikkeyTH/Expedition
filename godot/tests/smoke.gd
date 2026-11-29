@@ -363,7 +363,47 @@ func check_fifty_floors() -> void:
 	if failures == 0:
 		print("PASS Deep route: 500 floor seeds, 32 species, descent to 50, save, reload and ascent")
 
+func check_living_dungeon() -> void:
+	var game := Model.new()
+	game.save_path = "user://living-dungeon-smoke.dat"
+	game.base = false
+	game.hero = Vector2i(5, 5)
+	var caster := Vector2i(8, 5)
+	for x in range(4, 10):
+		for y in range(4, 8):
+			game.tiles[Vector2i(x, y)] = true
+	game.enemies = {caster: {"id": 1, "kind": 1, "hp": 40, "damage": 10, "facing": Vector2i.LEFT, "aimed_shot": true}}
+	var hp: int = game.hp
+	game.turn()
+	verify(game.enemies[caster].get("shot_target") == game.hero and game.hp == hp, "Caster did not telegraph a fixed cell")
+	game.step(Vector2i.DOWN)
+	verify(game.hp == hp and not game.enemies[caster].has("shot_target"), "Sidestep did not dodge the shot")
+	game.turn()
+	game.brace()
+	verify(hp - game.hp == 7 and not game.bracing, "Brace did not reduce a shot for exactly one turn")
+	game.enemies.clear()
+	game.features[game.hero] = "cartographer"
+	verify(game.resolve_encounter(0, 0) and game.seen.keys().size() >= game.tiles.size(), "Cartographer did not reveal the map")
+	verify(not game.resolve_encounter(0, 1), "Cartographer paid twice")
+	game.features[game.hero] = "frightened_courier"
+	verify(game.resolve_encounter(1, 2) and game.courier_following, "Courier did not follow")
+	var restored := Model.new()
+	restored.save_path = game.save_path
+	restored.load_game()
+	verify(restored.courier_following, "Escort did not persist")
+	restored.return_base(true)
+	verify(restored.courier_home and not restored.courier_following and restored.buy_price(1) == 2, "Courier did not arrive or grant the discount")
+	var lure := Vector2i(8, 5)
+	game.hero = Vector2i(4, 5)
+	game.enemies = {Vector2i(6, 5): {"id": 3, "kind": 0, "hp": 20, "damage": 3, "facing": Vector2i.RIGHT}}
+	game.lure_enemies(lure, 5.0)
+	game.turn()
+	verify(game.enemies.has(Vector2i(7, 5)) and game.enemies[Vector2i(7, 5)].last_seen == lure, "Noise did not pull a guard away from the hero")
+	DirAccess.remove_absolute(game.save_path)
+	DirAccess.remove_absolute(game.save_path + ".bak")
+
 func _initialize():
+	check_living_dungeon()
 	check_deep_loot()
 	check_fifty_floors()
 	check_settlement_redesign()
@@ -1496,6 +1536,15 @@ func check_scene():
 	scene.game.hp = 10
 	scene.command(KEY_1)
 	verify(scene.game.potions == 1 and scene.game.hp > 10, "Potion in the quick bar did not heal")
+	scene.game.enemies.clear()
+	scene.game.features[scene.game.hero] = "lamp_keeper"
+	scene.game.hp = 15
+	scene.clock += 1.0
+	scene.command(KEY_ENTER)
+	verify(scene.encounter_open == 2 and not scene.buttons[KEY_I].visible, "Standing on NPC did not open encounter modal")
+	tap.position = scene.overlay_offset() + scene.encounter_option_bounds(1).get_center()
+	scene._unhandled_input(tap)
+	verify(scene.encounter_open == -1 and scene.game.hp == 25 and scene.game.features[scene.game.hero] == "spent", "Touch choice did not resolve encounter exactly once")
 	scene.game.hero = scene.game.exit_pos + Vector2i.RIGHT
 	scene.game.floor_no = 1
 	scene.game.tall_grass.clear()

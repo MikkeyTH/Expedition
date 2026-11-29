@@ -10,6 +10,8 @@ const CRYPT_ART = preload("res://art/crypt_48.png")
 const DungeonLighting = preload("res://systems/dungeon_lighting.gd")
 var dungeon_lighting := DungeonLighting.new()
 const BODY_ART = preload("res://art/hero_bodies_128.png")
+const ENCOUNTER_ART = preload("res://art/encounter_people_128.png")
+const Encounters = preload("res://systems/encounters.gd")
 const Depths = preload("res://systems/depths.gd")
 const DEEP_ENEMY_ART = preload("res://art/deep_enemies_48.png")
 const RESOURCE_ART = preload("res://art/resource_icons_48.png")
@@ -146,6 +148,7 @@ var gate_open := false
 var shop_socket := 0
 var confirm_rebirth := false
 var bestiary_open := false
+var encounter_open := -1
 var bestiary_entry := -1
 var bestiary_page := 0
 var attack_target = null
@@ -200,7 +203,7 @@ var perk_focus := 0
 var practice_focus := 0
 const QUICK_KEYS := [KEY_1, KEY_2, KEY_3]
 const HUD_KEYS := [KEY_ENTER, KEY_M, KEY_H, KEY_SPACE, KEY_I, KEY_P, KEY_B, KEY_ESCAPE, KEY_F, KEY_T, KEY_J, KEY_G] + QUICK_KEYS
-const HUD_NAMES := ["Новая вылазка", "Продолжить данж", "Выпить зелье", "Пропустить ход", "Рюкзак", "Продолжить маршрут", "Планировка", "Главное меню", "Способности", "Подсказки", "Бестиарий", "К верхней лестнице", "Быстрый слот 1", "Быстрый слот 2", "Быстрый слот 3"]
+const HUD_NAMES := ["Новая вылазка", "Продолжить данж", "Выпить зелье", "Защита на ход", "Рюкзак", "Продолжить маршрут", "Планировка", "Главное меню", "Способности", "Подсказки", "Бестиарий", "К верхней лестнице", "Быстрый слот 1", "Быстрый слот 2", "Быстрый слот 3"]
 
 func _ready():
 	var settings := ConfigFile.new()
@@ -262,7 +265,7 @@ func refresh():
 		buttons[key].visible = not game.base
 	buttons[KEY_H].visible = false
 	for key in buttons:
-		if main_menu or choosing or inventory_open or ability_open or subclass_open or bestiary_open:
+		if main_menu or choosing or inventory_open or ability_open or subclass_open or bestiary_open or encounter_open >= 0:
 			buttons[key].visible = false
 	queue_redraw()
 
@@ -399,6 +402,11 @@ func use_quick_item(slot: int) -> void:
 	refresh()
 
 func command(key):
+	if encounter_open >= 0:
+		if key == KEY_ESCAPE:
+			encounter_open = -1
+			refresh()
+		return
 	if bestiary_open:
 		if key in [KEY_ESCAPE, KEY_J]:
 			bestiary_open = false
@@ -543,6 +551,10 @@ func command(key):
 	confirm_new_run = false
 	ascend_pending = false
 	route.clear()
+	if not game.base and key == KEY_ENTER and game.encounter_at_hero() >= 0:
+		encounter_open = game.encounter_at_hero()
+		refresh()
+		return
 	var before: Vector2i = game.hero
 	var previous_floor: int = game.floor_no
 	var was_base: bool = game.base
@@ -612,7 +624,7 @@ func _input(event):
 	if event is InputEventScreenTouch and not event.pressed:
 		touches.erase(event.index)
 		return
-	if inventory_open or ability_open or main_menu or choosing or subclass_open or bestiary_open:
+	if inventory_open or ability_open or main_menu or choosing or subclass_open or bestiary_open or encounter_open >= 0:
 		return
 	if event is InputEventScreenTouch:
 		if event.pressed and world_rect().has_point(event.position) and not (game.base and town_plot_panel().has_point(event.position - town_offset())):
@@ -647,12 +659,12 @@ func _unhandled_input(event):
 			return
 		if not event.pressed:
 			return
-	if not main_menu and not choosing and not subclass_open and not inventory_open and not ability_open and not bestiary_open and event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+	if not main_menu and not choosing and not subclass_open and not inventory_open and not ability_open and not bestiary_open and encounter_open < 0 and event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 		if world_rect().has_point(event.position) and not (game.base and town_plot_panel().has_point(event.position - town_offset())):
 			var scale := town_scale if game.base else dungeon_scale
 			zoom_map(scale * (1.12 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 0.89), event.position)
 		return
-	if event is InputEventMouseMotion and pointer_down and not inventory_open and not ability_open and not main_menu and not subclass_open and not bestiary_open:
+	if event is InputEventMouseMotion and pointer_down and not inventory_open and not ability_open and not main_menu and not subclass_open and not bestiary_open and encounter_open < 0:
 		if not event.button_mask & MOUSE_BUTTON_MASK_LEFT:
 			pointer_down = false
 			return
@@ -683,6 +695,9 @@ func _unhandled_input(event):
 		refresh()
 		return
 	var overlay_point: Vector2 = event.position - overlay_offset()
+	if encounter_open >= 0:
+		encounter_tap(overlay_point)
+		return
 	if bestiary_open:
 		bestiary_tap(overlay_point)
 		return
@@ -1643,11 +1658,11 @@ func _process(delta):
 		town_seconds -= 1.0
 		if game.settle_town() or (game.base and not game.town_job.is_empty()):
 			queue_redraw()
-	if attack_target != null and not game.base and not (inventory_open or main_menu or choosing or ability_open or subclass_open or bestiary_open):
+	if attack_target != null and not game.base and not (inventory_open or main_menu or choosing or ability_open or subclass_open or bestiary_open or encounter_open >= 0):
 		if clock >= maxf(next_step, effects_until):
 			advance_attack()
 		return
-	if route.is_empty() or route_paused or inventory_open or main_menu or choosing or ability_open or subclass_open or bestiary_open:
+	if route.is_empty() or route_paused or inventory_open or main_menu or choosing or ability_open or subclass_open or bestiary_open or encounter_open >= 0:
 		return
 	if clock < next_step or (not game.base and clock < effects_until):
 		return
@@ -1687,7 +1702,7 @@ func _process(delta):
 		route_paused = true
 	else:
 		for at in game.enemies:
-			if (not threat or game.enemies[at].get("windup", false)) and game.visible(at) and game.hero != destination:
+			if (not threat or game.enemies[at].get("windup", false) or game.enemies[at].has("shot_target")) and game.visible(at) and game.hero != destination:
 				route_paused = true
 				break
 	next_step = clock + STEP_TIME
@@ -1780,7 +1795,7 @@ func _draw():
 	draw_rect(Rect2(0, 0, viewport.x, bounds.position.y), HUD_INK)
 	draw_rect(Rect2(0, bounds.end.y, viewport.x, viewport.y - bounds.end.y), HUD_INK)
 	draw_hud()
-	if inventory_open or choosing or main_menu or ability_open or subclass_open or bestiary_open:
+	if inventory_open or choosing or main_menu or ability_open or subclass_open or bestiary_open or encounter_open >= 0:
 		if main_menu or choosing:
 			var art_size := DUSK_ART.get_size()
 			var cover := maxf(viewport.x / art_size.x, viewport.y / art_size.y)
@@ -1790,7 +1805,9 @@ func _draw():
 		else:
 			draw_rect(get_viewport_rect(), Color("101824df"))
 		draw_set_transform(overlay_offset())
-		if bestiary_open:
+		if encounter_open >= 0:
+			draw_encounter()
+		elif bestiary_open:
 			draw_bestiary()
 		elif ability_open:
 			if gate_open:
@@ -1890,6 +1907,10 @@ func draw_hud():
 				draw_line(at + Vector2(31, y), at + Vector2(37, y), Color("9faeaf"))
 		elif key == KEY_T:
 			label_at(at + Vector2(23, 46), "?", 34)
+		elif key == KEY_SPACE:
+			var shield := at + Vector2(buttons[key].size.x / 2.0, 32)
+			draw_colored_polygon(PackedVector2Array([shield + Vector2(-12, -11), shield + Vector2(12, -11), shield + Vector2(10, 7), shield + Vector2(0, 15), shield + Vector2(-10, 7)]), Color("ad8d65"))
+			draw_colored_polygon(PackedVector2Array([shield + Vector2(-8, -7), shield + Vector2(8, -7), shield + Vector2(6, 5), shield + Vector2(0, 10), shield + Vector2(-6, 5)]), Color("3b3938"))
 		elif key == KEY_G:
 			label_at(at + Vector2(19, 44), "↑", 34)
 		elif key in QUICK_KEYS:
@@ -2053,6 +2074,44 @@ func shop_block(page: int, index: int) -> String:
 			if index < 11: return game.material_block(0, 0, [4, 5, 7][index - 8])
 	return "Действие сейчас недоступно"
 
+func encounter_sprite(at: Vector2, index: int, size: float) -> void:
+	draw_texture_rect_region(ENCOUNTER_ART, Rect2(at.round(), Vector2.ONE * size), Rect2(index * 128, 0, 128, 128))
+
+func encounter_option_bounds(index: int) -> Rect2:
+	return Rect2(47, 332 + index * 57, 415, 49)
+
+func encounter_tap(at: Vector2) -> void:
+	if not Rect2(28, 146, 456, 409).has_point(at) or Rect2(414, 154, 52, 49).has_point(at):
+		encounter_open = -1
+		refresh()
+		return
+	for index in game.encounter_options(encounter_open):
+		if encounter_option_bounds(index).has_point(at):
+			if game.resolve_encounter(encounter_open, index):
+				encounter_open = -1
+				play_combat()
+				if game.base:
+					reset_town_after_route()
+			refresh()
+			return
+
+func draw_encounter() -> void:
+	panel(Rect2(28, 146, 456, 409))
+	var index := encounter_open
+	label_at(Vector2(47, 189), Encounters.NAMES[index], 23, 360)
+	panel(Rect2(414, 154, 52, 49))
+	label_at(Vector2(430, 188), "×", 25)
+	if index < 3:
+		encounter_sprite(Vector2(46, 205), index, 112)
+		draw_wrapped(Vector2(161, 216), Encounters.TEXT[index], 17, 303)
+	else:
+		draw_wrapped(Vector2(48, 242), Encounters.TEXT[index], 18, 414)
+	for option in game.encounter_options(index):
+		var bounds := encounter_option_bounds(option)
+		panel(bounds)
+		label_at(bounds.position + Vector2(13, 32), Encounters.OPTIONS[index][option], 17, 388)
+	label_at(Vector2(47, 534), game.message, 15, 412)
+
 func open_bestiary() -> void:
 	bestiary_open = true
 	bestiary_entry = -1
@@ -2210,7 +2269,7 @@ func draw_merchant() -> void:
 	label_at(Vector2(47, 348), Balance.ITEM_NAMES[shop_item], 19, 415)
 	label_at(Vector2(47, 365), "В рюкзаке ×%d · На складе ×%d · Вещь %d" % [game.item_count(shop_item), game.storage.get(shop_item, 0), shop_copy + 1], 14, 415)
 	var captions := [
-		"Купить · %d зол." % Economy.BUY[shop_item] if Economy.BUY.has(shop_item) else "Нет в продаже",
+		"Купить · %d зол." % game.buy_price(shop_item) if Economy.BUY.has(shop_item) else "Нет в продаже",
 		"Под защитой" if game.protected_item(shop_item) else "Продать · %d зол." % game.sale_price(shop_item, shop_copy),
 		"Разобрать на руду",
 		"Лишние ножи · " + ["хранить", "продать", "разобрать"][game.auto_tidy],
@@ -2435,6 +2494,7 @@ func activate_hero(loaded: Model, index: int, save_previous := true) -> void:
 		movement.kill()
 	attack_target = null
 	bestiary_open = false
+	encounter_open = -1
 	game = loaded
 	replacing_hero = false
 	managed_slot = -1
@@ -2898,6 +2958,9 @@ func draw_town():
 	pixel_sprite(MERCHANT_BOUNDS.position + Vector2(7, 5), 2)
 	npc_marker(MERCHANT_BOUNDS.get_center() - Vector2(4, 30), "Мира", true)
 	npc_marker(resident_at + Vector2(16, -9), "Тарен", false)
+	if game.courier_home:
+		encounter_sprite(Vector2(295, 289), 1, 38)
+		npc_marker(Vector2(314, 285), "Рен", false)
 	if not (main_menu or choosing or inventory_open or ability_open or subclass_open or bestiary_open or build_mode):
 		match game.tutorial_step:
 			0: tutorial_focus(Rect2(Vector2(OLD_TOWN_ORIGIN + (TOWN_START + Vector2i.RIGHT) * TILE), Vector2(32, 32)))
@@ -3110,6 +3173,14 @@ func draw_dungeon():
 					draw_rect(Rect2(at + Vector2(7, 25), Vector2(18, 4)), Color("5f827a"))
 				"portal":
 					draw_arc(at + Vector2(16, 15), 10, 0, TAU, 20, Color("75bfc4"), 3)
+				"cartographer", "frightened_courier", "lamp_keeper":
+					var person := Encounters.index_of(game.live_feature(pos))
+					if person >= 0:
+						encounter_sprite(at + Vector2(-7, -15), person, 46)
+						draw_circle(at + Vector2(16, 1), 3, Color("e9d4a2"))
+				"resonance_bell":
+					draw_rect(Rect2(at + Vector2(12, 9), Vector2(8, 15)), Color("a1744e"))
+					draw_rect(Rect2(at + Vector2(9, 21), Vector2(14, 4)), Color("d6aa67"))
 				"spent": draw_rect(Rect2(at + Vector2(12, 17), Vector2(8, 4)), Color("57505b"))
 			if game.loot.has(pos):
 				var drop = game.loot[pos]
@@ -3153,6 +3224,13 @@ func draw_dungeon():
 			draw_colored_polygon(PackedVector2Array([mark + Vector2(0, -3), mark + Vector2(3, 0), mark + Vector2(0, 3), mark + Vector2(-3, 0)]), Color("a6cf88"))
 		if game.enemies[pos].get("elite", false):
 			draw_circle(sprite_at + Vector2(26, 6), 3, Color("efbb70"))
+		if game.enemies[pos].has("shot_target"):
+			var aim := tile_position(game.enemies[pos].shot_target) + Vector2(16, 16)
+			draw_line(sprite_at + Vector2(16, 15), aim, Color("da806c99"), 1.3)
+			for offset in [Vector2(-1, -1), Vector2(1, -1), Vector2(-1, 1), Vector2(1, 1)]:
+				var corner: Vector2 = aim + offset * 11
+				draw_line(corner, corner - Vector2(offset.x * 5, 0), Color("f0a17b"), 1.8)
+				draw_line(corner, corner - Vector2(0, offset.y * 5), Color("f0a17b"), 1.8)
 		if game.enemies[pos].get("windup", false):
 			draw_rect(Rect2(at + Vector2(3, 3), Vector2(26, 26)), Color("df725b"), false, 2)
 		if (attack_target != null and attack_target == enemy_id) or (pending_ability >= 0 and game.valid_ability_target(pending_ability, pos)) or (throw_item == Balance.Item.KNIFE and game.can_throw_at(pos)):
@@ -3176,6 +3254,8 @@ func draw_dungeon():
 	var in_cover: bool = not game.base and game.tall_grass.has(cover_cell)
 	if in_cover:
 		tint.a *= 0.55
+	if not game.base and game.courier_following:
+		encounter_sprite(hero_at + Vector2(25, 7), 1, 28)
 	pixel_sprite(hero_at, 4, movement != null and movement.is_running(), hero_pose, tint)
 	if in_cover:
 		draw_grass(tile_position(cover_cell), cover_cell, true)

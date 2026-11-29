@@ -118,10 +118,14 @@ var rebirths := 0
 var features := {}
 var tall_grass := {}
 var concealed_step := false
+var bracing := false
+var courier_following := false
+var courier_home := false
 var branch := false
 var companion_xp := {}
 var companion_modes := {}
 var companion_timer := 0
+const Encounters = preload("res://systems/encounters.gd")
 const Depths = preload("res://systems/depths.gd")
 const Stealth = preload("res://systems/stealth.gd")
 const Bestiary = preload("res://systems/bestiary.gd")
@@ -149,7 +153,7 @@ func save_game() -> Error:
 		last_save_error = ERR_INVALID_DATA
 		return last_save_error
 	var state := {
-		"version": SaveStore.VERSION, "run_id": run_id, "level": level, "xp": xp, "gold": gold, "weapon": weapon,
+		"version": SaveStore.VERSION, "courier_following": courier_following, "courier_home": courier_home, "run_id": run_id, "level": level, "xp": xp, "gold": gold, "weapon": weapon,
 		"base": base, "floor_no": floor_no, "pending": pending, "scroll": scroll,
 		"hp": hp, "hero": hero, "tiles": tiles, "seen": seen, "enemies": enemies,
 		"loot": loot, "rng_state": rng.state,
@@ -402,6 +406,8 @@ func restore(state: Dictionary) -> bool:
 	xp = state.xp
 	gold = state.gold
 	weapon = state.weapon
+	courier_following = state.get("courier_following", false) == true
+	courier_home = state.get("courier_home", false) == true
 	base = state.base
 	mana = clampi(int(state.get("mana", max_mana())), 0, max_mana())
 	floor_no = state.floor_no
@@ -841,6 +847,7 @@ func return_base(success: bool, completed := false):
 			"scroll": scroll, "return_pos": hero, "floors": floors,
 		})
 	if success:
+		courier_home = courier_home or courier_following
 		if pending > 0 or pending_wood > 0 or pending_stone > 0 or completed:
 			successful_returns += 1
 		frontier_cleared = frontier_cleared or pending_frontier_clear
@@ -861,6 +868,7 @@ func return_base(success: bool, completed := false):
 		stone += pending_stone
 	else:
 		banked_supplies = carried_supplies.duplicate()
+	courier_following = false
 	pending_wood = 0
 	pending_stone = 0
 	message = "Добыча сохранена" if success else "Гибель: добыча потеряна"
@@ -909,6 +917,7 @@ func step(d:Vector2i):
 		return
 	else:
 		var entering_room := not room_kind.is_empty() and not special_room.has_point(hero) and special_room.has_point(p)
+		var meeting := Encounters.index_of(live_feature(p))
 		var was_in_cover := tall_grass.has(hero)
 		hero = p
 		concealed_step = was_in_cover and not tall_grass.has(p) and extra_loadout().has(4)
@@ -916,6 +925,8 @@ func step(d:Vector2i):
 			message = "Высокая трава скрывает вас на расстоянии"
 		elif was_in_cover and not tall_grass.has(p) and message == "Высокая трава скрывает вас на расстоянии":
 			message = "Вы вышли из укрытия"
+		if meeting >= 0:
+			message = Encounters.NAMES[meeting] + " · " + "коснитесь клетки ещё раз"
 		match features.get(p, ""):
 			"altar": message = "Алтарь · коснитесь клетки ещё раз"
 			"portal": message = "Портал · коснитесь клетки ещё раз"
@@ -1336,7 +1347,8 @@ func item_action(item: int, action: String, target: Vector2i) -> bool:
 	else:
 		combat.clear()
 		combat.append({"from": hero, "to": target, "damage": 0, "style": 1, "hero_hit": false})
-		message = "Предмет брошен"
+		message = "Шум от броска привлёк врагов"
+		lure_enemies(target, 5.0)
 		turn(false)
 	return true
 
@@ -1361,6 +1373,7 @@ func resolve_attack(target: Vector2i, damage: int, style: int, interrupts := fal
 	var surprise := style == 0 and Stealth.surprise(self, target, enemy)
 	var was_alert: bool = enemy.get("alert", false)
 	enemy.alert = true
+	enemy.erase("heard_noise")
 	enemy.last_seen = hero
 	if not was_alert:
 		enemy.facing = (hero - target).sign()
@@ -1426,6 +1439,7 @@ func turn(reset_combat := true):
 		combat.clear()
 	var survived := Turns.resolve(self)
 	concealed_step = false
+	bracing = false
 	if not survived:
 		return_base(false)
 		return
@@ -1462,6 +1476,80 @@ func drink_potion() -> void:
 	train(Progression.Practice.ALCHEMY)
 	message = "Зелье выпито"
 	turn()
+
+func brace() -> void:
+	if base:
+		return
+	bracing = true
+	message = "Защита поднята на этот ход"
+	turn()
+
+func lure_enemies(target: Vector2i, radius: float) -> void:
+	for pos in enemies:
+		var enemy: Dictionary = enemies[pos]
+		if pos.distance_to(target) <= radius and clear_sight(pos, target) and not Stealth.detects(self, pos, enemy):
+			enemy.alert = true
+			enemy.heard_noise = true
+			enemy.last_seen = target
+
+func live_feature(pos: Vector2i) -> String:
+	var feature: String = features.get(pos, "")
+	if feature == "frightened_courier" and (courier_following or courier_home):
+		return ""
+	return feature
+
+func encounter_at_hero() -> int:
+	return Encounters.index_of(live_feature(hero))
+
+func encounter_options(index: int) -> int:
+	return 2 if index == 1 and (courier_following or courier_home) else Encounters.OPTIONS[index].size()
+
+func resolve_encounter(index: int, option: int) -> bool:
+	if base or index < 0 or index != encounter_at_hero() or option < 0 or option >= encounter_options(index):
+		return false
+	if index == 3 and option == 1:
+		return true
+	match index:
+		0:
+			if option == 0:
+				for cell in tiles:
+					seen[cell] = true
+				message = "Эйда открыла карту этажа"
+			else:
+				pending += 8
+				message = "Эйда поделилась золотом"
+		1:
+			if option == 2:
+				courier_following = true
+				message = "Рен следует за вами до выхода"
+			elif option == 0:
+				var added := 0
+				for copy in range(2):
+					if can_take_item(Balance.Item.KNIFE):
+						change_item_count(Balance.Item.KNIFE, 1)
+						added += 1
+				if added == 0:
+					message = "Рюкзак заполнен"
+					return false
+				message = "Рен передал ножи"
+			else:
+				pending += 10
+				message = "Рен указал тайник с золотом"
+		2:
+			if (option == 0 and mana >= max_mana()) or (option == 1 and hp >= max_hp()):
+				message = "Этот запас уже полон"
+				return false
+			if option == 0:
+				mana = mini(max_mana(), mana + 5)
+			else:
+				hp = mini(max_hp(), hp + 10)
+			message = "Сев помог восстановить силы"
+		3:
+			lure_enemies(hero, 7.0)
+			message = "Звон потянулся по коридорам"
+	features[hero] = "spent"
+	turn()
+	return true
 
 func use_stairs() -> void:
 	if base:
@@ -1801,6 +1889,9 @@ func pay_materials(timber: int, rock: int, coins: int, metal := 0) -> bool:
 	ore -= metal
 	return true
 
+func buy_price(item: int) -> int:
+	return int(Economy.BUY.get(item, 0)) - int(item == Balance.Item.KNIFE and courier_home)
+
 func trade_block(item: int, action: int, copy := 0) -> String:
 	if not base or item < 0 or item >= Balance.ITEM_NAMES.size() or action not in [0, 1, 2]:
 		return "Торговля доступна в убежище"
@@ -1809,7 +1900,7 @@ func trade_block(item: int, action: int, copy := 0) -> String:
 			return "Мира не продаёт этот предмет"
 		if not can_take_item(item):
 			return "Рюкзак заполнен"
-		return material_block(0, 0, Economy.BUY[item])
+		return material_block(0, 0, buy_price(item))
 	if copy < 0 or copy >= item_count(item):
 		return "Предмета нет в рюкзаке. Проверьте экипировку и склад."
 	if protected_item(item):
@@ -1821,7 +1912,7 @@ func trade(item: int, action: int, copy := 0) -> bool:
 	if not message.is_empty():
 		return false
 	if action == 0:
-		pay_materials(0, 0, Economy.BUY[item])
+		pay_materials(0, 0, buy_price(item))
 		change_item_count(item, 1)
 	else:
 		var price := sale_price(item, copy)
