@@ -36,6 +36,12 @@ static func resolve(game) -> bool:
 		if not game.enemies.has(p) or game.enemies[p].get("uid", game.enemies[p].id) != ids[p]:
 			continue
 		var e: Dictionary = game.enemies[p]
+		if e.get("frozen_turns", 0) > 0:
+			e.frozen_turns -= 1
+			e.erase("shot_target")
+			e.erase("windup")
+			e.erase("staggered")
+			continue
 		if e.erase("staggered"):
 			continue
 		var dist: float = game.hero.distance_to(p)
@@ -60,7 +66,8 @@ static func resolve(game) -> bool:
 				var shot := incoming(game, e.damage)
 				game.train(5)
 				game.hp -= shot
-				game.weakened_turns = maxi(0, 3 - int(game.attributes[2]))
+				if shot > 0:
+					game.weakened_turns = maxi(0, 3 - int(game.attributes[2]))
 				game.combat.append({"from": p, "to": aimed_cell, "damage": shot, "style": 2, "hero_hit": true})
 				if game.hp <= 0:
 					return false
@@ -91,11 +98,11 @@ static func resolve(game) -> bool:
 		elif ranged or (detected and not caster and dist <= 1.5 and game.legal(p, game.hero)):
 			var damage := incoming(game, e.damage)
 			game.train(5)
-			if caster:
+			if caster and damage > 0:
 				game.weakened_turns = maxi(0, 3 - int(game.attributes[2]))
 			game.combat.append({"from": p, "to": game.hero, "damage": damage, "style": 2 if caster else 0, "hero_hit": true})
 			game.hp -= damage
-			if e.get("behavior", -1) == 4 and game.mana > 0:
+			if damage > 0 and e.get("behavior", -1) == 4 and game.mana > 0:
 				game.mana -= 1
 		else:
 			var destination: Vector2i = e.get("last_seen", p)
@@ -139,6 +146,8 @@ static func patrol(game, pos: Vector2i, enemy: Dictionary) -> void:
 		return
 
 static func incoming(game, power: int) -> int:
+	if game.roll_equipment_effect("dodge"):
+		return 0
 	var block := (2 if game.ward_turns > 0 else 0) + (3 if game.bracing else 0)
 	var armor: int = game.relic_guard() + game.accessory_defense() + int(game.companion_active and game.companion == 1)
 	if game.campaign_mode:

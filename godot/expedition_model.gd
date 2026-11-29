@@ -129,6 +129,8 @@ var tall_grass := {}
 var concealed_step := false
 var bracing := false
 var courier_following := false
+var courier_cell := Vector2i.ZERO
+var courier_previous := Vector2i.ZERO
 var courier_home := false
 var branch := false
 var companion_xp := {}
@@ -162,7 +164,7 @@ func save_game() -> Error:
 		last_save_error = ERR_INVALID_DATA
 		return last_save_error
 	var state := {
-		"version": SaveStore.VERSION, "campaign": campaign_mode, "campaign_entry": campaign_entry, "run_experience": run_experience, "run_contract": run_contract, "contract_progress": contract_progress, "courier_following": courier_following, "courier_home": courier_home, "run_id": run_id, "level": level, "xp": xp, "gold": gold, "weapon": weapon,
+		"version": SaveStore.VERSION, "campaign": campaign_mode, "campaign_entry": campaign_entry, "run_experience": run_experience, "run_contract": run_contract, "contract_progress": contract_progress, "courier_following": courier_following, "courier_cell": courier_cell, "courier_home": courier_home, "run_id": run_id, "level": level, "xp": xp, "gold": gold, "weapon": weapon,
 		"base": base, "floor_no": floor_no, "pending": pending, "scroll": scroll,
 		"hp": hp, "hero": hero, "tiles": tiles, "seen": seen, "enemies": enemies,
 		"loot": loot, "rng_state": rng.state,
@@ -416,6 +418,9 @@ func restore(state: Dictionary) -> bool:
 	gold = state.gold
 	weapon = state.weapon
 	courier_following = state.get("courier_following", false) == true
+	var saved_courier = state.get("courier_cell", state.hero)
+	courier_cell = saved_courier if saved_courier is Vector2i and state.tiles.has(saved_courier) else state.hero
+	courier_previous = courier_cell
 	courier_home = state.get("courier_home", false) == true
 	base = state.base
 	mana = clampi(int(state.get("mana", max_mana())), 0, max_mana())
@@ -746,6 +751,12 @@ func read_floor_features(record: Dictionary) -> void:
 			var old_depth := int(record.get("floor_no", floor_no))
 			var old_level := mini(int(record.get("level", level)), 8 + old_depth / 2) + maxi(0, (old_depth - 3) / 2)
 			enemy.max_hp = maxi(enemy.hp, Balance.enemy_stats(enemy.kind, old_level, mini(3, old_depth)).x)
+		if campaign_mode and not enemy.get("campaign_bulk", false):
+			var depth := int(record.get("floor_no", floor_no))
+			var bonus := 18 if enemy.kind == 3 else (5 if depth <= 5 else 7)
+			enemy.hp += bonus
+			enemy.max_hp += bonus
+			enemy.campaign_bulk = true
 	features = record.get("features", {}) if record.get("features") is Dictionary else {}
 	branch = record.get("branch", false) == true
 	ground_traits = record.get("ground_traits", {})
@@ -1027,6 +1038,9 @@ func step(d:Vector2i):
 		var entering_room := not room_kind.is_empty() and not special_room.has_point(hero) and special_room.has_point(p)
 		var meeting := Encounters.index_of(live_feature(p))
 		var was_in_cover := tall_grass.has(hero)
+		if courier_following:
+			courier_previous = courier_cell
+			courier_cell = hero
 		hero = p
 		concealed_step = was_in_cover and not tall_grass.has(p) and extra_loadout().get(4, -1) == 9
 		if tall_grass.has(p) and not was_in_cover:
@@ -1072,7 +1086,11 @@ func step(d:Vector2i):
 		if ground.has(p):
 			for item in ground[p].keys():
 				var picked := 0
-				while ground[p][item] > 0 and can_take_item(item):
+				while ground[p][item] > 0:
+					var profiles: Array = ground_traits.get(p, {}).get(item, [])
+					var incoming: Dictionary = profiles[0] if profiles.size() == ground[p][item] else {}
+					if not can_take_item(item, incoming):
+						break
 					give_pack_item(item, take_trait(ground_traits.get(p, {}), item, ground[p][item], 0))
 					ground[p][item] -= 1
 					picked += 1
@@ -1168,16 +1186,59 @@ func item_count(item: int) -> int:
 		4: return banked_greatswords if base else greatswords
 	return int((banked_accessories if base else accessories).get(item, 0))
 
+func pack_entries() -> Array:
+	var entries := []
+	for item in Balance.ITEM_NAMES.size():
+		var groups := {}
+		for copy in item_count(item):
+			var profile := pack_trait(item, copy).duplicate()
+			profile.erase("uid")
+			var key := str(copy) if item >= 2 and not campaign_mode else JSON.stringify(profile, "", true)
+			var previous: Array = groups.get(key, [])
+			if previous.is_empty() or previous[2] >= Balance.STACK_LIMIT:
+				previous = [item, copy, 0]
+				groups[key] = previous
+				entries.append(previous)
+			previous[2] += 1
+	return entries
+
 func pack_slots() -> Array[int]:
 	var slots: Array[int] = []
-	for item in range(Balance.ITEM_NAMES.size()):
-		var stack := Balance.STACK_LIMIT if item < 2 else 1
-		for index in range(ceili(float(item_count(item)) / stack)):
-			slots.append(item)
+	for entry in pack_entries():
+		slots.append(entry[0])
 	return slots
 
-func can_take_item(item: int) -> bool:
-	return (item < 2 and item_count(item) % Balance.STACK_LIMIT != 0) or pack_slots().size() < Balance.PACK_CAPACITY
+func can_take_item(item: int, incoming: Dictionary = {}) -> bool:
+	var entries := pack_entries()
+	if entries.size() < Balance.PACK_CAPACITY:
+		return true
+	if item >= 2 and not campaign_mode:
+		return false
+	var profile := incoming.duplicate()
+	profile.erase("uid")
+	for entry in entries:
+		if entry[0] != item or entry[2] >= Balance.STACK_LIMIT:
+			continue
+		var existing := pack_trait(item, entry[1]).duplicate()
+		existing.erase("uid")
+		if existing == profile:
+			return true
+	return false
+
+func can_swap_pack_item(item: int, replacement: int, profile: Dictionary) -> bool:
+	if replacement < 0 or can_take_item(replacement, profile):
+		return true
+	var copy := maxi(0, selected_copy)
+	var selected_profile := pack_trait(item, copy).duplicate()
+	selected_profile.erase("uid")
+	for entry in pack_entries():
+		if entry[0] == item and entry[2] == 1:
+			var entry_profile := pack_trait(item, entry[1]).duplicate()
+			entry_profile.erase("uid")
+			if entry_profile == selected_profile:
+				return true
+	message = "Освободите ячейку для снятой экипировки"
+	return false
 
 func change_item_count(item: int, amount: int) -> void:
 	match item:
@@ -1207,6 +1268,15 @@ func change_item_count(item: int, amount: int) -> void:
 
 func extra_loadout() -> Dictionary:
 	return banked_accessory_slots if base else accessory_slots
+
+func roll_equipment_effect(effect: String) -> bool:
+	var chance := 0
+	var equipped := extra_loadout().values()
+	equipped.append((banked_hands if base else hands)[0])
+	for item in equipped:
+		chance += int(Equipment.PROC_CHANCES.get(item, {}).get(effect, 0))
+	return chance > 0 and rng.randi_range(1, 100) <= chance
+
 
 func item_traits() -> Dictionary:
 	return banked_traits if base else pack_traits
@@ -1295,6 +1365,8 @@ func equip_accessory(item: int) -> bool:
 		return false
 	var loadout := extra_loadout()
 	var previous: int = loadout.get(slot, -1)
+	if not can_swap_pack_item(item, previous, worn_traits().get(slot + 3, {})):
+		return false
 	var instance := take_pack_item(item)
 	if previous >= 0:
 		give_pack_item(previous, worn_traits().get(slot + 3, {}))
@@ -1311,7 +1383,7 @@ func remove_accessory(slot: int) -> bool:
 		relic.equipped = false
 		finish_equipment_change("Печать снята")
 		return true
-	if not loadout.has(slot) or not can_take_item(loadout[slot]):
+	if not loadout.has(slot) or not can_take_item(loadout[slot], worn_traits().get(slot + 3, {})):
 		return false
 	var item: int = loadout[slot]
 	loadout.erase(slot)
@@ -1345,7 +1417,11 @@ func stored_trait(item: int, index: int) -> Dictionary:
 	return entries[offset] if offset >= 0 and offset < entries.size() else {}
 
 func move_storage(item: int, withdraw: bool, quantity := 1, copy := -1) -> bool:
+	if item < 0 or item >= Balance.ITEM_NAMES.size() or not base or not plots.values().has(5):
+		return false
 	var amount := mini(quantity, storage_transfer_limit(item, withdraw))
+	if withdraw and quantity == 1 and copy >= 0 and copy < int(storage.get(item, 0)) and can_take_item(item, stored_trait(item, copy)):
+		amount = 1
 	if amount <= 0:
 		return false
 	var count := int(storage.get(item, 0))
@@ -1373,8 +1449,15 @@ func protected_item(item: int) -> bool:
 
 func base_equipment_bonus(stat: int, include_weapon := true) -> int:
 	var result := 0
-	for item in extra_loadout().values():
+	var equipped := extra_loadout().values()
+	for item in equipped:
 		result += Equipment.base_stats(item)[stat]
+	for pieces in Equipment.SET_BONUSES:
+		var count := 0
+		for item in pieces:
+			count += int(item in equipped)
+		if count >= 3:
+			result += Equipment.SET_BONUSES[pieces][stat]
 	if include_weapon:
 		var loadout: Array = banked_hands if base else hands
 		result += Equipment.base_stats(loadout[0])[stat]
@@ -1410,6 +1493,8 @@ func equip_item(item: int) -> bool:
 	var armor: Array = equipment if base else worn
 	if item == Balance.Item.MAIL and armor[1]:
 		return false
+	if item != Balance.Item.MAIL and not can_swap_pack_item(item, loadout[0], worn_traits().get(0, {})):
+		return false
 	var instance := take_pack_item(item)
 	if item == Balance.Item.MAIL:
 		armor[1] = true
@@ -1429,7 +1514,7 @@ func unequip(slot: int) -> bool:
 	if slot not in [0, 2]:
 		return false
 	var item: int = loadout[slot] if slot < 2 else (Balance.Item.MAIL if armor[1] else -1)
-	if item < 0 or not can_take_item(item):
+	if item < 0 or not can_take_item(item, worn_traits().get(slot, {})):
 		return false
 	give_pack_item(item, worn_traits().get(slot, {}))
 	worn_traits().erase(slot)
@@ -1534,6 +1619,18 @@ func resolve_attack(target: Vector2i, damage: int, style: int, interrupts := fal
 		message = "Внезапный удар · цель застигнута врасплох"
 	combat.append({"from": hero, "to": target, "damage": damage, "style": style, "hero_hit": false, "thrown": thrown, "surprise": surprise, "interrupts": interrupts,
 		"target_id": enemy.get("uid", enemy.id), "target_kind": enemy.kind, "target_species": enemy.get("boss_art", enemy.get("species", -1)), "target_facing": enemy.get("facing", Vector2i.RIGHT).x, "defeated": enemy.hp <= damage})
+	if not thrown:
+		if hp < max_hp() and roll_equipment_effect("leech"):
+			var restored := mini(max_hp() - hp, maxi(1, mini(damage, int(enemy.hp)) / 3))
+			hp += restored
+			combat[0].proc = "Вампиризм +%d" % restored
+		if enemy.hp > damage:
+			if roll_equipment_effect("freeze"):
+				enemy.frozen_turns = 1 if enemy.kind == 3 else 2
+				combat[0].proc = "Заморозка"
+			elif roll_equipment_effect("stun"):
+				enemy.frozen_turns = 1
+				combat[0].proc = "Оглушение"
 	enemies[target].hp -= damage
 	if enemies[target].hp <= 0:
 		var kind: int = enemies[target].kind
@@ -1688,6 +1785,8 @@ func resolve_encounter(index: int, option: int) -> bool:
 		1:
 			if option == 2:
 				courier_following = true
+				courier_cell = hero
+				courier_previous = hero
 				message = "Рен следует за вами до выхода"
 			elif option == 0:
 				var added := 0
@@ -1821,6 +1920,9 @@ func enter_floor(number: int, ascending: bool, side_path := false):
 			if legal(landing, nearby) and not enemies.has(nearby) and doors.get(nearby, true):
 				hero = nearby
 				break
+	if courier_following:
+		courier_cell = hero
+		courier_previous = hero
 	update_seen()
 	message = "Подъём на ярус %d" % floor_no if ascending else "Спуск на ярус %d" % floor_no
 	save_game()

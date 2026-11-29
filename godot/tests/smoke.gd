@@ -1468,7 +1468,7 @@ func check_scene():
 	scene.locale.language = previous_language
 	scene.audio_muted = true
 	verify(scene.ART_TILE == 48 and scene.WORLD_ART.get_size() == Vector2(768, 576), "Native art atlas dimensions changed")
-	verify(scene.sounds.size() == 7 and scene.sounds["spell"].data != scene.sounds["strike"].data, "Distinct sound effects were not loaded")
+	verify(scene.sounds.has_all(["stone", "grass", "strike", "arrow", "spell", "loot", "transition", "impact", "dodge", "potion"]) and scene.sounds["impact"].data != scene.sounds["strike"].data, "Distinct sound effects were not loaded")
 	scene.audio_level = 1
 	scene.apply_sound_level()
 	verify(scene.sfx.volume_db == -20.0 and not scene.sfx.playing, "Mute or volume state failed")

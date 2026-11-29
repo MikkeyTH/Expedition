@@ -14,7 +14,7 @@ const ITEM_DETAILS := ["Восстанавливает до 14 HP.", "При б�
 const PACK_CAPACITY := 16
 const STACK_LIMIT := 5
 const ITEM_RARITY := ["Обычное", "Обычное", "Необычное", "Необычное", "Редкое", "Обычное", "Обычное", "Обычное", "Обычное", "Необычное", "Необычное", "Необычное", "Редкое"]
-const ITEM_POWER := {Item.BLADE: 2, Item.GREATSWORD: 4, 13: 2, 14: 3, 15: 1, 16: 5}
+const ITEM_POWER := {Item.BLADE: 2, Item.GREATSWORD: 4, 13: 2, 14: 3, 15: 1, 16: 5, 33: 3, 34: 4}
 
 static func rarity(item: int) -> String:
 	if item < ITEM_RARITY.size():
