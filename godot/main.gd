@@ -9,13 +9,17 @@ const GRASS_ART = preload("res://art/tall_grass_48.png")
 const CRYPT_ART = preload("res://art/crypt_48.png")
 const DungeonLighting = preload("res://systems/dungeon_lighting.gd")
 var dungeon_lighting := DungeonLighting.new()
-const BODY_ART = preload("res://art/shadows_bodies_48.png")
+const BODY_ART = preload("res://art/hero_bodies_128.png")
 const Depths = preload("res://systems/depths.gd")
 const DEEP_ENEMY_ART = preload("res://art/deep_enemies_48.png")
 const RESOURCE_ART = preload("res://art/resource_icons_48.png")
 const ITEM_ART = preload("res://art/shadows_items_48.png")
 const HELD_ART = preload("res://art/shadows_held_48.png")
-const HERO_ART = preload("res://art/shadows_heroes_48.png")
+const MATERIAL_ART = preload("res://art/ashen_materials_96.png")
+const HERO_TILE := 128
+const HERO_GRIPS := [Vector2(45, 73), Vector2(57, 71), Vector2(59, 69), Vector2(45, 71), Vector2(49, 77), Vector2(40, 71)]
+const HERO_POSE_OFFSETS := [Vector2.ZERO, Vector2(0, -1), Vector2.ZERO, Vector2(3, -1), Vector2(-3, 0)]
+const HERO_ART = preload("res://art/hero_portraits_128.png")
 const WORLD_ART = preload("res://art/shadows_world_48.png")
 const DUSK_ART = preload("res://art/shadows_dusk.png")
 const ART_TILE := 48
@@ -1310,12 +1314,7 @@ func wardrobe_icon(point: Vector2, item: int, size: float) -> void:
 		item_sprite(point, icons.get(item, item), Vector2.ONE * size)
 
 func hand_pivot(pose: int) -> Vector2:
-	var pivot := Vector2(25, 27) if pose == 3 else Vector2(20, 30)
-	if pose == 1 or pose == 3:
-		pivot.y -= 1
-	if pose == 4:
-		pivot.x -= 2
-	return pivot
+	return HERO_GRIPS[maxi(0, game.hero_class)] + HERO_POSE_OFFSETS[pose]
 
 func held_gear(point: Vector2, item: int, size: float, tint: Color, pose: int, facing: int) -> void:
 	var columns := {Balance.Item.BLADE: 0, Balance.Item.GREATSWORD: 1, GearMark.BOW: 2, GearMark.STAFF: 3}
@@ -1324,10 +1323,10 @@ func held_gear(point: Vector2, item: int, size: float, tint: Color, pose: int, f
 	var mirrored := facing < 0
 	var pivot := hand_pivot(pose)
 	if mirrored:
-		pivot.x = ART_TILE - pivot.x
+		pivot.x = HERO_TILE - pivot.x
 	var image_size := size * (0.88 if item == Balance.Item.GREATSWORD else 0.74)
 	var grip := Vector2(0.75 if mirrored else 0.25, 28.0 / ART_TILE)
-	var at := point + pivot * (size / ART_TILE) - grip * image_size
+	var at := point + pivot * (size / HERO_TILE) - grip * image_size
 	var source := Rect2(int(columns[item]) * ART_TILE, 0, ART_TILE, ART_TILE)
 	draw_texture_rect_region(HELD_ART, Rect2(at.round(), Vector2(image_size * facing, image_size)), source, tint)
 
@@ -1335,16 +1334,16 @@ func draw_equipped_hero(point: Vector2, size: float, pose: int, tint := Color.WH
 	var outfit := int(wardrobe_item(2) == Balance.Item.MAIL) + 2 * int(wardrobe_item(3) == 5) + 4 * int(wardrobe_item(7) == 9)
 	var main_hand := wardrobe_item(0)
 	var row := pose + 5 * outfit
-	var source := Rect2(maxi(0, game.hero_class) * ART_TILE, row * ART_TILE, ART_TILE, ART_TILE)
+	var source := Rect2(maxi(0, game.hero_class) * HERO_TILE, row * HERO_TILE, HERO_TILE, HERO_TILE)
 	draw_texture_rect_region(BODY_ART, Rect2(point.round(), Vector2(size * facing, size)), source, tint)
 	if main_hand != GearMark.EMPTY:
 		held_gear(point, main_hand, size, tint, pose, facing)
 		# Draw the hand back over the wrap of the handle.
-		var cutout := Rect2(hand_pivot(pose) - Vector2(2, 1), Vector2(4, 4))
+		var cutout := Rect2(hand_pivot(pose) - Vector2(6, 4), Vector2(12, 10))
 		var origin := cutout.position
 		if facing < 0:
-			origin.x = ART_TILE - cutout.end.x
-		var pixel_scale := size / ART_TILE
+			origin.x = HERO_TILE - cutout.end.x
+		var pixel_scale := size / HERO_TILE
 		var hand_at := point + origin * pixel_scale
 		draw_texture_rect_region(BODY_ART, Rect2(hand_at.round(), Vector2(cutout.size.x * facing, cutout.size.y) * pixel_scale), Rect2(source.position + cutout.position, cutout.size), tint)
 
@@ -1747,7 +1746,7 @@ func world_sprite(point: Vector2, index: int, row: int, size := Vector2(32, 32),
 	draw_texture_rect_region(WORLD_ART, Rect2(point.round(), size), Rect2(index * ART_TILE, row * ART_TILE, ART_TILE, ART_TILE), tint)
 
 func hero_sprite(point: Vector2, index: int, pose: int, size: Vector2, tint := Color.WHITE):
-	draw_texture_rect_region(HERO_ART, Rect2(point.round(), size), Rect2(index * ART_TILE, pose * ART_TILE, ART_TILE, ART_TILE), tint)
+	draw_texture_rect_region(HERO_ART, Rect2(point.round(), size), Rect2(index * HERO_TILE, pose * HERO_TILE, HERO_TILE, HERO_TILE), tint)
 
 func pixel_sprite(point: Vector2, kind: int, moving := false, pose := 0, tint := Color.WHITE, facing := 1):
 	soft_mask(Rect2(point + Vector2(0, 22), Vector2(32, 12)))
@@ -1756,16 +1755,16 @@ func pixel_sprite(point: Vector2, kind: int, moving := false, pose := 0, tint :=
 	if kind != 4:
 		draw_texture_rect_region(WORLD_ART, Rect2(point.round(), Vector2(32 * facing, 32)), Rect2((kind + 6) * ART_TILE, (1 + pose) * ART_TILE, ART_TILE, ART_TILE), tint)
 	else:
-		draw_equipped_hero(point, 32, pose, tint, hero_facing)
+		draw_equipped_hero(point - Vector2(11, 19), 54, pose, tint, hero_facing)
 
 func soft_mask(bounds: Rect2, glow := false):
-	draw_texture_rect(SOFT_LIGHT, bounds, false, Color("edb66b46") if glow else Color("07091380"))
+	draw_texture_rect(SOFT_LIGHT, bounds, false, Color("edb66b60") if glow else Color("07091380"))
 
 func panel(bounds: Rect2):
 	draw_rect(Rect2(bounds.position + Vector2(0, 2), bounds.size), Color("080e18a0"))
-	draw_rect(bounds, Color("202c3aef"))
-	draw_rect(bounds.grow(-2), Color("354459"), false, 1)
-	draw_rect(bounds, Color("687181"), false, 1)
+	draw_rect(bounds, Color("29221eef"))
+	draw_rect(bounds.grow(-2), Color("504239"), false, 1)
+	draw_rect(bounds, Color("82705b"), false, 1)
 	draw_line(bounds.position + Vector2(5, 1), bounds.position + Vector2(bounds.size.x - 5, 1), Color("bc9c72"))
 
 func _draw():
@@ -2822,7 +2821,6 @@ func draw_town():
 	var camera := town_view()
 	draw_set_transform_matrix(camera)
 	var inverse := camera.affine_inverse()
-	var path_tiles := {3: 5, 12: 6, 15: 7, 7: 8, 11: 9, 13: 10, 14: 11, 5: 12, 6: 13, 9: 14, 10: 15}
 	var visible_bounds := get_viewport_rect()
 	var first := ((inverse * visible_bounds.position - Vector2(OLD_TOWN_ORIGIN)) / TILE).floor()
 	var last := ((inverse * visible_bounds.end - Vector2(OLD_TOWN_ORIGIN)) / TILE).ceil()
@@ -2833,14 +2831,10 @@ func draw_town():
 			var pattern := posmod(x * 13 + y * 23 + x * y * 3, 17)
 			var outskirts := x < 0 or x >= MAP_SIZE.x or y < 0 or y >= MAP_SIZE.y
 			var shade := Color("7b937e") if outskirts else Color.WHITE
-			town_tile(at, 4 if pattern > 13 else pattern % 4, shade)
+			draw_material(at, cell, 5 if road_at(cell) else 6, shade)
 			if road_at(cell):
-				var links := 0
-				var edges := [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]
-				for index in edges.size():
-					if road_at(cell + edges[index]):
-						links |= 1 << index
-				town_tile(at, path_tiles.get(links, 5 if cell.x == 7 else 6))
+				if cell.x == 7 and cell.y >= 2 and cell.y <= 5:
+					draw_material(at, cell, 1, Color("c1af9e"))
 			elif (x <= 0 or x >= MAP_SIZE.x - 1 or y <= 0 or y >= MAP_SIZE.y - 1) and pattern > (6 if outskirts else 4):
 				soft_mask(Rect2(at + Vector2(-2, 17), Vector2(38, 17)))
 				world_sprite(at - Vector2(0, 6), 6, 6, Vector2(33, 38), shade)
@@ -2995,6 +2989,11 @@ func torch(at: Vector2, phase: float):
 	tile(at + Vector2(0, roundf(beat)), 3, 132)
 	draw_rect(Rect2(at + Vector2(16, 5 - fposmod(clock * 13.0 + phase, 8.0)), Vector2(2, 2)), Color("fed58a"))
 
+func draw_material(at: Vector2, cell: Vector2i, material: int, tint := Color.WHITE) -> void:
+	var base := Vector2((material % 4) * 96, (material / 4) * 96)
+	var sample := base + Vector2(posmod(cell.x, 2), posmod(cell.y, 2)) * 48
+	draw_texture_rect_region(MATERIAL_ART, Rect2(at.round(), Vector2.ONE * TILE), Rect2(sample, Vector2.ONE * 48), tint)
+
 func crypt_sprite(at: Vector2, column: int, row: int, mirror := false) -> void:
 	var size := Vector2(-TILE, TILE) if mirror else Vector2.ONE * TILE
 	draw_texture_rect_region(CRYPT_ART, Rect2(at.round(), size), Rect2(column * ART_TILE, row * ART_TILE, ART_TILE, ART_TILE))
@@ -3039,7 +3038,7 @@ func draw_dungeon():
 			var terrain_hash := x * 17 + y * 31 + x * y * 5
 			if not game.tiles.has(pos):
 				if game.tiles.has(pos + Vector2i.DOWN):
-					crypt_sprite(at, 4, biome)
+					draw_texture_rect_region(MATERIAL_ART, Rect2(at + Vector2(0, 6), Vector2(32, 26)), Rect2(posmod(x, 2) * 48, 96, 48, 63), Color("b8a58e"))
 					if posmod(terrain_hash, 11) < 2 and game.visible(pos):
 						lamps.append(pos)
 					elif posmod(terrain_hash, 5) == 1:
@@ -3051,10 +3050,14 @@ func draw_dungeon():
 				if game.tiles.has(pos + Vector2i.LEFT):
 					crypt_sprite(at, 5, biome, true)
 				continue
-			if themed_floor >= 0:
-				world_sprite(at, themed_floor + posmod(terrain_hash, 2), 0)
-			else:
-				crypt_sprite(at, posmod(terrain_hash, 4), biome)
+			var material := [0, 2, 1, 3][biome] as int
+			if themed_floor == 6:
+				material = 5
+			elif themed_floor == 11:
+				material = 1
+			elif themed_floor == 13:
+				material = 3
+			draw_material(at, pos, material, Color("baa99d") if material == 1 else Color.WHITE)
 			var vegetation := sin(x * 0.72 + y * 0.42) + sin(y * 0.86 - x * 0.48)
 			if game.tall_grass.has(pos):
 				draw_grass(at, pos, false)
@@ -3146,13 +3149,15 @@ func draw_dungeon():
 			pixel_sprite(sprite_at, kind, not sprite_at.is_equal_approx(at), combat_pose(pos, false, enemy_id), Color.WHITE, -1 if facing.x < 0 else 1)
 		draw_enemy_facing(sprite_at, facing, game.enemies[pos].get("alert", false))
 		if game.enemies[pos].get("marked", false):
-			draw_arc(sprite_at + Vector2(16, 17), 14, 0, TAU, 22, Color("a6cf88"), 1.5)
+			var mark := sprite_at + Vector2(26, 26)
+			draw_colored_polygon(PackedVector2Array([mark + Vector2(0, -3), mark + Vector2(3, 0), mark + Vector2(0, 3), mark + Vector2(-3, 0)]), Color("a6cf88"))
 		if game.enemies[pos].get("elite", false):
 			draw_circle(sprite_at + Vector2(26, 6), 3, Color("efbb70"))
 		if game.enemies[pos].get("windup", false):
 			draw_rect(Rect2(at + Vector2(3, 3), Vector2(26, 26)), Color("df725b"), false, 2)
 		if (attack_target != null and attack_target == enemy_id) or (pending_ability >= 0 and game.valid_ability_target(pending_ability, pos)) or (throw_item == Balance.Item.KNIFE and game.can_throw_at(pos)):
-			draw_arc(sprite_at + Vector2(16, 17), 17, 0.0, TAU, 28, Color("e8cc89"), 1.5)
+			var marker := sprite_at + Vector2(16, -3)
+			draw_polyline(PackedVector2Array([marker + Vector2(-4, -3), marker, marker + Vector2(4, -3)]), Color("e8cc89"), 2.0)
 		if kind == 3:
 			draw_rect(Rect2(sprite_at + Vector2(6, 3), Vector2(20, 3)), Color("e1a962"))
 	var hero_render := Vector2(game.hero) if death_replay() else hero_display
