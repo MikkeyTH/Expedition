@@ -26,6 +26,17 @@ func check_dungeon_lighting() -> void:
 	var darkness := pixels.get_pixel(135, 99).a
 	verify(lit_center < seam and seam < darkness, "Dungeon shadow edge is not feathered")
 	verify(not model.seen.has(Vector2i(6, 4)), "Lighting altered explored terrain")
+	var mobile_lighting := preload("res://systems/dungeon_lighting.gd").new()
+	mobile_lighting.mobile_mode = true
+	mobile_lighting.update(model)
+	var mobile_texture: ImageTexture = mobile_lighting.texture
+	var mobile_pixels := mobile_texture.get_image()
+	verify(mobile_pixels.get_size() == Vector2i(312, 240), "Mobile lighting allocated the full-resolution canvas")
+	verify(mobile_pixels.get_pixel(52, 44).a < mobile_pixels.get_pixel(60, 44).a, "Mobile fog lost the soft edge")
+	for step in 80:
+		model.hero.x = 4 + step % 2
+		mobile_lighting.update(model)
+	verify(mobile_lighting.texture == mobile_texture, "Mobile lighting replaced its GPU texture while moving")
 
 func check_patrol_and_doors() -> void:
 	var game := Model.new()
@@ -1683,6 +1694,8 @@ func check_scene():
 	verify(scene.dungeon_scale == 3.0, "Zoom remained clamped to old gameplay limit")
 	scene.zoom_at(0.2, Vector2(150, 170))
 	verify(scene.dungeon_scale == 0.2, "Zoom-out remained clamped to old gameplay limit")
+	scene.zoom_at(1.0e25, Vector2(150, 170))
+	verify(scene.dungeon_scale == 4.0 and scene.camera_cell.is_finite(), "Outlier pinch generated an unsafe camera transform")
 	verify(scene.clamp_camera(Vector2(-23, -17)) == Vector2(-23, -17), "Camera cannot pan left and up")
 	scene.game.gear = [1, 1]
 	scene.game.enemies.clear()

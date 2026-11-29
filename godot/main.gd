@@ -206,6 +206,7 @@ var attribute_tab := false
 var redraw_elapsed := 0.0
 var audio_muted := false
 var sfx: AudioStreamPlayer
+var voice_players: Dictionary = {}
 var music: AudioStreamPlayer
 var sounds := {}
 var audio_level := 2
@@ -258,13 +259,18 @@ func _ready():
 		audio_level = clampi(int(settings.get_value("audio", "level", 2)), 1, 3)
 	Engine.max_fps = frame_limit
 	sfx = AudioStreamPlayer.new()
-	sfx.max_polyphony = 3
 	add_child(sfx)
 	music = AudioStreamPlayer.new()
 	music.stream = GameSound.dungeon_music()
 	add_child(music)
 	for voice in GameSound.VOICES:
 		sounds[voice] = GameSound.build(voice)
+		var player := sfx if voice == "stone" else AudioStreamPlayer.new()
+		player.stream = sounds[voice]
+		player.max_polyphony = 2
+		voice_players[voice] = player
+		if player != sfx:
+			add_child(player)
 	apply_sound_level()
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	primary_save_path = game.save_path
@@ -681,8 +687,10 @@ func command(key):
 
 func apply_sound_level() -> void:
 	sfx.volume_db = [-20.0, -10.0, -4.0][audio_level - 1]
-	if audio_muted:
-		sfx.stop()
+	for player: AudioStreamPlayer in voice_players.values():
+		player.volume_db = sfx.volume_db
+		if audio_muted:
+			player.stop()
 	if music:
 		music.volume_db = sfx.volume_db - 12.0
 		if audio_muted:
@@ -691,9 +699,8 @@ func apply_sound_level() -> void:
 			music.play()
 
 func play_sound(name: String) -> void:
-	if not audio_muted and sounds.has(name):
-		sfx.stream = sounds[name]
-		sfx.play()
+	if not audio_muted and voice_players.has(name):
+		voice_players[name].play()
 
 static func duration_for_step(delta: Vector2) -> float:
 	return STEP_TIME * maxf(1.0, delta.length())
@@ -749,7 +756,7 @@ func zoom_at(value: float, point: Vector2):
 	var at := camera_cell + local / (TILE * dungeon_scale)
 	if not is_finite(value) or value <= 0:
 		return
-	dungeon_scale = clampf(value, 0.0001, 1000000.0)
+	dungeon_scale = clampf(value, 0.2, 4.0)
 	camera_cell = clamp_camera(at - local / (TILE * dungeon_scale))
 	camera_panned = true
 
