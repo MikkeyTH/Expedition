@@ -490,6 +490,18 @@ func check_hud_safe_area() -> void:
 	verify(hud.hud_safe_insets(Rect2i(84, 0, 2196, 1080), Rect2i(0, 0, 2340, 1080), Vector2(1213.33, 560)) == Vector4(44, 0, 32, 0), "Landscape cutout did not protect both sides")
 	verify(hud.hud_safe_insets(Rect2i(0, 80, 1080, 2200), Rect2i(0, 80, 1080, 2200), Vector2(560, 1140)) == Vector4.ZERO, "Window already inset by the system was inset twice")
 
+func reachable_tiles(tiles: Dictionary, start: Vector2i) -> Dictionary:
+	var reached := {start: true}
+	var frontier: Array[Vector2i] = [start]
+	while not frontier.is_empty():
+		var here: Vector2i = frontier.pop_back()
+		for direction in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
+			var neighbor: Vector2i = here + direction
+			if tiles.has(neighbor) and not reached.has(neighbor):
+				reached[neighbor] = true
+				frontier.append(neighbor)
+	return reached
+
 func check_campaign() -> void:
 	var unarmored := Balance.campaign_incoming_damage(2, 1, 0, 0)
 	var mail := Balance.campaign_incoming_damage(2, 1, 1, 0)
@@ -514,9 +526,19 @@ func check_campaign() -> void:
 	game.start_run()
 	verify(game.attributes[0] == 1 and game.run_experience == 0, "New run lost trained stats or duplicated experience")
 	var found_bosses := {}
+	var layouts := {}
+	var previous_layout := ""
 	for floor_number in range(1, 151):
 		game.floor_no = floor_number
 		game.generate(floor_number)
+		verify(game.room_kind != previous_layout, "Adjacent floors used the same layout")
+		previous_layout = game.room_kind
+		layouts[game.room_kind] = true
+		var reached := reachable_tiles(game.tiles, game.exit_pos)
+		verify(reached.size() == game.tiles.size() and reached.has(game.stairs), "Campaign floor contains disconnected terrain")
+		for pos in game.features:
+			if game.features[pos] == "boss_portal":
+				verify(reached.has(pos), "Boss portal is unreachable")
 		var bosses := game.enemies.values().filter(func(enemy): return enemy.kind == 3)
 		verify(game.tiles.has(game.exit_pos) and game.tiles.has(game.stairs), "Campaign floor missing a stair")
 		verify(bosses.size() == int(floor_number % 10 == 0), "Incorrect campaign boss cadence")
@@ -524,6 +546,7 @@ func check_campaign() -> void:
 			found_bosses[bosses[0].boss_name] = true
 			verify(game.features.values().count("boss_portal") == 1, "Boss floor missing its portal")
 	verify(found_bosses.size() == 15, "Campaign bosses reused names")
+	verify(layouts.size() == 5, "Campaign did not exercise all five layouts")
 	for floor_number in [10, 50, 100, 150]:
 		game.floor_no = floor_number
 		game.highest_floor = floor_number

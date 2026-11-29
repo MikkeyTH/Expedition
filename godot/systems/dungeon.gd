@@ -10,6 +10,14 @@ const Balance = preload("res://systems/balance.gd")
 const W := 37
 const H := 28
 
+const CAMPAIGN_LAYOUTS := [
+	{"name": "Кольцевые галереи", "centers": [Vector2i(5, 5), Vector2i(17, 4), Vector2i(29, 5), Vector2i(30, 15), Vector2i(29, 23), Vector2i(17, 23), Vector2i(5, 22), Vector2i(5, 14)], "edges": [[0,1],[1,2],[2,3],[3,4],[4,5],[5,6],[6,7],[7,0]]},
+	{"name": "Разветвлённые шахты", "centers": [Vector2i(5, 5), Vector2i(13, 11), Vector2i(8, 22), Vector2i(22, 10), Vector2i(27, 5), Vector2i(23, 21), Vector2i(32, 19)], "edges": [[0,1],[1,2],[1,3],[3,4],[3,5],[5,6]]},
+	{"name": "Зал с боковыми криптами", "centers": [Vector2i(5, 6), Vector2i(17, 13), Vector2i(18, 4), Vector2i(6, 21), Vector2i(19, 23), Vector2i(29, 6), Vector2i(30, 21)], "edges": [[0,1],[1,2],[1,3],[1,4],[1,5],[1,6]]},
+	{"name": "Ступенчатые гроты", "centers": [Vector2i(5, 5), Vector2i(8, 15), Vector2i(6, 23), Vector2i(17, 21), Vector2i(19, 13), Vector2i(20, 4), Vector2i(30, 7), Vector2i(31, 17), Vector2i(31, 23)], "edges": [[0,1],[1,2],[2,3],[3,4],[4,5],[5,6],[6,7],[7,8]]},
+	{"name": "Двойные своды", "centers": [Vector2i(5, 5), Vector2i(15, 6), Vector2i(27, 5), Vector2i(31, 12), Vector2i(28, 22), Vector2i(17, 21), Vector2i(6, 22), Vector2i(6, 13), Vector2i(18, 13)], "edges": [[0,1],[1,2],[2,3],[3,4],[4,5],[5,6],[6,7],[7,0],[7,8],[8,3]]},
+]
+
 static func enemy_uid(run_id: String, floor_no: int, ordinal: int) -> String:
 	return "%s/%d/%d" % [run_id, floor_no, ordinal]
 
@@ -21,9 +29,14 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 	var tiles := {}
 	var neighbors := [[0, 1], [1, 2], [0, 3], [1, 4], [2, 5], [3, 4], [4, 5]]
 	var centers := [Vector2i(4, 4), Vector2i(12, 4), Vector2i(20, 4), Vector2i(4, 13), Vector2i(12, 13), Vector2i(20, 14)]
+	var layout_index := -1
 	if campaign:
-		centers = [Vector2i(4, 4), Vector2i(16, 4), Vector2i(29, 4), Vector2i(4, 13), Vector2i(16, 13), Vector2i(30, 13), Vector2i(5, 22), Vector2i(17, 22), Vector2i(30, 22)]
-		neighbors = [[0, 1], [1, 2], [2, 5], [5, 4], [4, 3], [3, 6], [6, 7], [7, 8], [1, 4], [4, 7]]
+		# Floors in a five-floor group use different layouts, even with unlucky rolls.
+		var seed_offset := posmod(run_id.hash(), CAMPAIGN_LAYOUTS.size())
+		layout_index = posmod(seed_offset + floor_no - 1 + (floor_no - 1) / 10, CAMPAIGN_LAYOUTS.size())
+		var layout: Dictionary = CAMPAIGN_LAYOUTS[layout_index]
+		centers = layout.centers.duplicate()
+		neighbors = layout.edges
 	var tier := mini(3, floor_no)
 	var deep := route == World.Route.CAVERNS and floor_no > 3
 	var zone := Depths.zone(Campaign.local_floor(floor_no) if campaign else floor_no)
@@ -37,19 +50,28 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 	if route == World.Route.FRONTIER and floor_no == 1:
 		terrain_rng = RandomNumberGenerator.new()
 		terrain_rng.seed = 0x53484F52
-	if branch:
+	if not campaign and branch:
 		neighbors = [[0, 3], [3, 4], [4, 1], [1, 2], [2, 5]]
-	elif route != World.Route.CAVERNS or terrain_rng.randf() < 0.7:
+	elif not campaign and (route != World.Route.CAVERNS or terrain_rng.randf() < 0.7):
 		# Removing one edge from the two loops leaves all six rooms connected.
 		neighbors.remove_at(terrain_rng.randi_range(0, neighbors.size() - 1))
 	for index in range(centers.size()):
-		centers[index] += Vector2i(terrain_rng.randi_range(-1, 1), terrain_rng.randi_range(-1, 1))
-	var special_index: int = 7 if campaign and Campaign.is_boss(floor_no) else (1 + zone % 4 if deep else [2, 3, 4][tier - 1])
+		if campaign and floor_no % 2 == 0:
+			centers[index].y = H - 1 - centers[index].y
+		var jitter := 2 if campaign else 1
+		centers[index] += Vector2i(terrain_rng.randi_range(-jitter, jitter), terrain_rng.randi_range(-jitter, jitter))
+		if campaign:
+			centers[index] = centers[index].clamp(Vector2i(4, 4), Vector2i(W - 5, H - 5))
+	var special_index: int = centers.size() - 2 if campaign and Campaign.is_boss(floor_no) else (1 + zone % 4 if deep else [2, 3, 4][tier - 1])
 	var special := Rect2i()
 	for index in range(centers.size()):
 		var center: Vector2i = centers[index]
 		var half := Vector2i(terrain_rng.randi_range(2, 3), terrain_rng.randi_range(2, 3))
-		if index == special_index:
+		if campaign and layout_index == 2 and index == 1:
+			half = Vector2i(6, 4)
+		elif campaign and index == special_index and Campaign.is_boss(floor_no):
+			half = Vector2i(5, 4)
+		elif index == special_index:
 			half = Vector2i(3, 2) if floor_no == 2 else Vector2i(3, 3)
 		var room := Rect2i(center - half, half * 2 + Vector2i.ONE)
 		for y in range(room.position.y, room.end.y):
@@ -57,14 +79,24 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 				var at := Vector2i(x, y)
 				var offset := (at - center).abs()
 				var cut_corner := index != special_index and (index + tier) % 3 == 0 and offset == half
+				if campaign and index != special_index:
+					match (index + layout_index) % 3:
+						0: cut_corner = offset.x + offset.y > maxi(half.x, half.y) + 1
+						1: cut_corner = offset.x == half.x and offset.y == half.y
+						2: cut_corner = offset.x == half.x and offset.y > 1
 				if not cut_corner:
 					carve(tiles, at)
 		if index == special_index:
 			special = room
 	for link in neighbors:
 		connect_cells(tiles, centers[link[0]], centers[link[1]], terrain_rng.randi_range(0, 1) == 0)
-	connect_cells(tiles, exit_pos, centers[0], true)
-	connect_cells(tiles, stairs, centers.back() if campaign else centers[5], false)
+	if campaign:
+		connect_cells(tiles, exit_pos, nearest_room(centers, exit_pos), true)
+		connect_cells(tiles, stairs, nearest_room(centers, stairs), false)
+		room_kind = CAMPAIGN_LAYOUTS[layout_index].name
+	else:
+		connect_cells(tiles, exit_pos, centers[0], true)
+		connect_cells(tiles, stairs, centers[5], false)
 
 	var fork: Vector2i = centers[5] + Vector2i(0, -1)
 	var altar := special.get_center() + Vector2i(-1, -1)
@@ -168,6 +200,13 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 		"tiles": tiles, "enemies": enemies, "loot": loot, "ground": ground, "ground_traits": ground_traits, "doors": doors,
 		"chests": chests, "traps": traps, "special_room": special, "room_kind": room_kind, "features": features, "branch": branch,
 	}
+
+static func nearest_room(centers: Array, tile: Vector2i) -> Vector2i:
+	var closest: Vector2i = centers.front()
+	for center: Vector2i in centers:
+		if center.distance_squared_to(tile) < closest.distance_squared_to(tile):
+			closest = center
+	return closest
 
 static func chest_pool(tier: int, branch: bool) -> Array:
 	if branch:
