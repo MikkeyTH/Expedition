@@ -713,7 +713,7 @@ func check_audio_streams() -> void:
 	for voice in sound.VOICES.values():
 		verify(voice is AudioStreamOggVorbis and voice.get_length() > 0.0, "A sound effect still uses the crashing decoder or is empty")
 	var music: AudioStreamOggVorbis = sound.dungeon_music()
-	verify(music.loop and music.get_length() > 23.9, "Dungeon music did not retain its loop")
+	verify(music.loop and music.get_length() > 95.9, "Dungeon music did not retain its loop")
 	var playback := music.instantiate_playback()
 	playback.start(music.get_length() - 0.05)
 	var samples := playback.mix_audio(1.0, 8192)
