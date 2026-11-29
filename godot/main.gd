@@ -14,6 +14,7 @@ const ENCOUNTER_ART = preload("res://art/encounter_people_128.png")
 const Contracts = preload("res://systems/contracts.gd")
 const Encounters = preload("res://systems/encounters.gd")
 const Depths = preload("res://systems/depths.gd")
+const ENEMY_POSES = preload("res://art/enemy_poses_48.png")
 const DEEP_ENEMY_ART = preload("res://art/deep_enemies_48.png")
 const RESOURCE_ART = preload("res://art/resource_icons_48.png")
 const ITEM_ART = preload("res://art/shadows_items_48.png")
@@ -2193,10 +2194,18 @@ func bestiary_key(index: int) -> String:
 func bestiary_name(index: int) -> String:
 	return Bestiary.ENTRIES[index][0] if index < Bestiary.KEYS.size() else Depths.name_of(index - Bestiary.KEYS.size() + 2)
 
-func enemy_sprite(bounds: Rect2, kind: int, species := -1, tint := Color.WHITE, facing := 1) -> void:
+func enemy_sprite(bounds: Rect2, kind: int, species := -1, tint := Color.WHITE, facing := 1, pose := 0) -> void:
+	var redesign := -1
+	if species < 0:
+		redesign = clampi(kind, 0, 3)
+	elif species < 4:
+		redesign = [0, 2, 4, 5][species]
+	bounds.size.x *= facing
+	if redesign >= 0:
+		draw_texture_rect_region(ENEMY_POSES, bounds, Rect2(redesign * ART_TILE, pose * ART_TILE, ART_TILE, ART_TILE), tint)
+		return
 	var index := species if species >= 0 else 34 + clampi(kind, 0, 3)
 	var source := Rect2((index % 8) * ART_TILE, (index / 8) * ART_TILE, ART_TILE, ART_TILE)
-	bounds.size.x *= facing
 	draw_texture_rect_region(DEEP_ENEMY_ART, bounds, source, tint)
 
 func bestiary_sprite(point: Vector2, index: int, size: float) -> void:
@@ -2902,9 +2911,17 @@ func draw_enemy_deaths() -> void:
 		var at := tile_position(event.to)
 		var species: int = event.get("target_species", -1)
 		var spores := species in [2, 3]
-		var size := Vector2(32.0 + dissolve * 4, 32.0 - dissolve * 22)
+		var redesigned := species < 4
+		var fall := smoothstep(0.0, 0.12, since_hit)
+		var size := Vector2(32.0 + dissolve * 4, 32.0)
+		if not redesigned:
+			size.y -= dissolve * 22
 		var facing := -1 if event.get("target_facing", 1) < 0 else 1
-		enemy_sprite(Rect2(at + Vector2(-2 * dissolve, 32 - size.y), size), event.target_kind, species, Color(1, 1, 1, 1.0 - dissolve), facing)
+		var bounds := Rect2(at + Vector2(-2 * dissolve, 32 - size.y), size)
+		if not redesigned or fall < 1.0:
+			enemy_sprite(bounds, event.target_kind, species, Color(1, 1 - fall * 0.18, 1 - fall * 0.24, (1.0 - fall) if redesigned else (1.0 - dissolve)), facing)
+		if redesigned and fall > 0.0:
+			enemy_sprite(bounds, event.target_kind, species, Color(1, 1, 1, fall * (1.0 - dissolve)), facing, 2)
 		if since_hit >= 0.0 and dissolve < 1.0:
 			var count := 15 if spores else 6
 			var dust := Color("cfca80") if spores else Color("da885b")
@@ -3314,11 +3331,17 @@ func draw_dungeon():
 		var facing := STEALTH.facing(game.enemies[pos], pos, game.hero)
 		var species: int = game.enemies[pos].get("species", -1)
 		var pose := combat_pose(pos, false, enemy_id)
-		var stride := sin(clock * 25.0) if not sprite_at.is_equal_approx(at) else 0.0
-		var bob := -2.0 if pose == 3 else -absf(stride) * 2.0
-		var tint := Color("ffaaa1") if pose == 4 else Color.WHITE
+		var stride := 0.0
+		if enemy_motion.has(pos):
+			stride = sin(enemy_motion_progress(enemy_motion[pos]) * PI)
+		var direction := Vector2(facing)
+		var recoil := direction * (-3.0 if pose == 4 else 2.0 if pose == 3 else 0.0)
+		var size := Vector2.ONE * TILE
+		size.y += stride * (3.0 if kind == 0 else -1.0)
+		var body_offset := Vector2(0, TILE - size.y - stride * 3.0)
+		var tint := Color("ffc1ad") if pose == 4 else Color.WHITE
 		soft_mask(Rect2(sprite_at + Vector2(0, 24), Vector2(32, 10)))
-		enemy_sprite(Rect2((sprite_at + Vector2(0, bob)).round(), Vector2.ONE * TILE), kind, species, tint, -1 if facing.x < 0 else 1)
+		enemy_sprite(Rect2((sprite_at + body_offset + recoil).round(), size), kind, species, tint, -1 if facing.x < 0 else 1, int(pose == 3))
 		draw_enemy_facing(sprite_at, facing, game.enemies[pos].get("alert", false))
 		if game.enemies[pos].get("marked", false):
 			var mark := sprite_at + Vector2(26, 26)
