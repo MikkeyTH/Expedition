@@ -38,15 +38,48 @@ const NEW_ITEMS := {
 	41: ["Зелье искры", [], [0, 0, 0, 0, 0]],
 	42: ["Зелье бастиона", [], [0, 0, 0, 0, 0]],
 	43: ["Зелье инея", [], [0, 0, 0, 0, 0]],
+	44: ["Алый настой", [], [0, 0, 0, 0, 0]],
+	45: ["Янтарная смола", [], [0, 0, 0, 0, 0]],
+	46: ["Лунная вода", [], [0, 0, 0, 0, 0]],
+	47: ["Горький корень", [], [0, 0, 0, 0, 0]],
+	48: ["Грозовой настой", [], [0, 0, 0, 0, 0]],
+	49: ["Солнечная соль", [], [0, 0, 0, 0, 0]],
+	50: ["Зелье глубин", [], [0, 0, 0, 0, 0]],
+	51: ["Белое пламя", [], [0, 0, 0, 0, 0]],
+	52: ["Тисовый лук", [], [2, 0, 0, 0, 0]],
+	53: ["Лук эха", [], [4, 0, 0, 0, 0]],
+	54: ["Стальной арбалет", [], [5, 0, 0, 0, 0]],
+	55: ["Осадный арбалет", [], [7, 0, 0, 0, 0]],
+	56: ["Посох из ольхи", [], [3, 0, 0, 0, 0]],
+	57: ["Посох полярной звезды", [], [5, 0, 0, 0, 0]],
 }
+# Color, healing, mana, shield duration, cleanse, freeze duration, splash damage, impact label.
 const POTIONS := {
-	41: "Пить: +6 маны · бросить: сбить прицел",
-	42: "Пить: оберег · бросить: оглушить",
-	43: "Пить: оберег · бросить: заморозить",
+	0: ["ffffff", 0, 0, 0, false, 0, 0, "Лечебные брызги"],
+	41: ["aeb5ff", 0, 6, 0, false, 0, 0, "Сбит прицел"],
+	42: ["ffdb9a", 0, 0, 5, false, 1, 0, "Оглушение"],
+	43: ["9eeaff", 0, 0, 3, false, 2, 0, "Заморозка"],
+	44: ["ee8179", 10, 0, 0, false, 0, 2, "Алый всплеск"],
+	45: ["ffc064", 4, 0, 2, false, 2, 0, "Липкая смола"],
+	46: ["a6a7ff", 4, 4, 0, false, 0, 2, "Лунный всплеск"],
+	47: ["9bc17f", 6, 0, 0, true, 0, 1, "Горькие брызги"],
+	48: ["e4afff", 0, 8, 0, false, 1, 2, "Грозовой всплеск"],
+	49: ["ffef92", 0, 0, 4, true, 0, 5, "Солнечная соль"],
+	50: ["779ee5", 8, 0, 3, false, 0, 4, "Всплеск глубин"],
+	51: ["f3e7db", 0, 4, 2, false, 1, 4, "Белое пламя"],
 }
-const EARLY_LOOT := [13, 15, 17, 19, 20, 21, 23, 27, 29, 35, 36, 39, 41, 42]
-const DEEP_LOOT := [14, 18, 22, 24, 25, 26, 28, 30, 33, 34, 37, 38, 40, 43]
-const BOSS_LOOT := [16, 31, 32, 18, 30]
+# Attack style and range for equipped ranged weapons.
+const RANGED_WEAPONS := {
+	52: [1, 7],
+	53: [1, 8],
+	54: [1, 5],
+	55: [1, 6],
+	56: [2, 5],
+	57: [2, 6],
+}
+const EARLY_LOOT := [13, 15, 17, 19, 20, 21, 23, 27, 29, 35, 36, 39, 41, 42, 44, 45, 46, 52, 54, 56]
+const DEEP_LOOT := [14, 18, 22, 24, 25, 26, 28, 30, 33, 34, 37, 38, 40, 43, 47, 48, 49, 50, 53, 55, 57]
+const BOSS_LOOT := [16, 31, 32, 18, 30, 51, 53, 55, 57]
 const STAT_LABELS := ["Урон", "Защита", "Мана", "Здоровье", "Обзор"]
 
 static func is_supply(item: int) -> bool:
@@ -61,8 +94,24 @@ static func names() -> Array:
 static func base_stats(item: int) -> Array:
 	return NEW_ITEMS[item][2] if NEW_ITEMS.has(item) else STAT_BONUSES.get(item, [0, 0, 0, 0, 0])
 
+static func potion_detail(item: int) -> String:
+	if item == 0:
+		return "Пить: лечение · Бросить рядом: половина лечения"
+	var potion: Array = POTIONS[item]
+	var drink := PackedStringArray()
+	if potion[1] > 0: drink.append("+%d HP" % potion[1])
+	if potion[2] > 0: drink.append("+%d маны" % potion[2])
+	if potion[3] > 0: drink.append("оберег")
+	if potion[4]: drink.append("снять слабость")
+	var splash := "урон %d" % potion[6] if potion[6] > 0 else "сбить прицел"
+	if potion[5] > 0:
+		splash = ("оглушить" if potion[5] == 1 else "заморозить") + (" и " + splash if potion[6] > 0 else "")
+	return "Пить: %s · Бросить: %s" % [", ".join(drink), splash]
+
 static func item_detail(item: int) -> String:
 	var parts := PackedStringArray()
+	if RANGED_WEAPONS.has(item):
+		parts.append("Дальность %d" % RANGED_WEAPONS[item][1])
 	var stats := base_stats(item)
 	for i in stats.size():
 		if stats[i] > 0:

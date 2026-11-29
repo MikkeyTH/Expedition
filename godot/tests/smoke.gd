@@ -1849,9 +1849,11 @@ func check_scene():
 	scene.game.doors.clear()
 	scene.game.features.clear()
 	scene.game.enemies.clear()
-	scene.command(KEY_G)
+	scene.destination = scene.game.exit_pos
+	scene.ascend_pending = true
+	scene.route.assign([scene.game.exit_pos])
 	scene._process(1.0)
-	verify(scene.game.base and scene.town_hero == scene.TOWN_START, "Fast ascent did not take the known stairs")
+	verify(scene.game.base and scene.town_hero == scene.TOWN_START, "Walking to the stairs did not ascend")
 	scene.command(KEY_ESCAPE)
 	scene.open_slots(true)
 	scene.open_slot(1)
@@ -1924,7 +1926,7 @@ func check_scene():
 	scene.destination = beyond
 	scene.route_paused = false
 	scene._process(1.0)
-	verify(scene.game.doors[door] and not scene.route_paused and scene.route.front() == door, "Opening the door consumed the route step")
+	verify(scene.game.doors[door] and not scene.route_paused and scene.route.front() == beyond and scene.game.hero == door, "Opening the door did not enter its cell on the same step")
 	scene._process(1.0)
 	scene._process(1.0)
 	verify(scene.game.hero == beyond and scene.route.is_empty(), "Hero did not continue beyond the opened door")
@@ -1933,7 +1935,7 @@ func check_scene():
 	scene.game.enemies[beyond] = {"id": 77, "kind": 3, "hp": 15, "damage": 1}
 	scene.route.assign([door, beyond])
 	scene._process(1.0)
-	verify(scene.route_paused and scene.game.hero == Vector2i(4, 4), "Enemy revealed by opening the door did not pause the route")
+	verify(scene.route_paused and scene.game.hero == door, "Enemy revealed by entering the door did not pause the route")
 	DirAccess.remove_absolute(original_path)
 	DirAccess.remove_absolute(original_path + ".bak")
 	for slot in range(1, 3):

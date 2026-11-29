@@ -52,6 +52,8 @@ const TOWN_START := Vector2i(7, 7)
 @export var campaign_enabled := true
 var game := Model.new()
 const Campaign = preload("res://systems/campaign.gd")
+const HOME_GATE := Vector2i(7, 4)
+const HOME_BED := Vector2i(5, 8)
 const HOME_ROOM := Rect2i(3, 4, 9, 7)
 const HOME_ART = preload("res://art/cave_home_48.png")
 var home_focus := Vector2i(-1, -1)
@@ -237,7 +239,7 @@ var save_notice := ""
 var perk_focus := 0
 var practice_focus := 0
 const QUICK_KEYS := [KEY_1, KEY_2, KEY_3]
-const HUD_KEYS := [KEY_ENTER, KEY_M, KEY_H, KEY_SPACE, KEY_I, KEY_P, KEY_B, KEY_ESCAPE, KEY_F, KEY_T, KEY_J, KEY_G] + QUICK_KEYS
+const HUD_KEYS := [KEY_ENTER, KEY_M, KEY_H, KEY_SPACE, KEY_I, KEY_P, KEY_B, KEY_ESCAPE, KEY_F, KEY_T, KEY_J] + QUICK_KEYS
 const HUD_NAMES := ["Новая вылазка", "Продолжить данж", "Выпить зелье", "Защита на ход", "Рюкзак", "Продолжить маршрут", "Планировка", "Главное меню", "Способности", "Подсказки", "Бестиарий", "К верхней лестнице", "Быстрый слот 1", "Быстрый слот 2", "Быстрый слот 3"]
 
 func _ready():
@@ -294,7 +296,6 @@ func refresh():
 	buttons[KEY_M].visible = game.base and not choosing and not game.saved_dungeon.is_empty()
 	buttons[KEY_ENTER].visible = false
 	buttons[KEY_P].visible = not game.base and route_paused
-	buttons[KEY_G].visible = not game.base and not route_paused and game.seen.has(game.exit_pos)
 	buttons[KEY_F].visible = true
 	buttons[KEY_T].visible = not game.base
 	buttons[KEY_J].visible = game.hero_class >= 0
@@ -391,7 +392,6 @@ func place_hud():
 	var positions := {
 		KEY_SPACE: Vector2(10, bottom),
 		KEY_P: Vector2(10 + spacing, bottom),
-		KEY_G: Vector2(10 + spacing, bottom),
 		KEY_ENTER: Vector2(10, bottom),
 		KEY_M: Vector2(84, bottom),
 		KEY_B: Vector2(158, bottom),
@@ -408,7 +408,7 @@ func place_hud():
 		buttons[key].position = positions[key]
 		if key in [KEY_ESCAPE, KEY_J]:
 			buttons[key].position += Vector2(-safe_insets.z, safe_insets.y)
-		elif key in [KEY_SPACE, KEY_P, KEY_G, KEY_ENTER, KEY_M, KEY_B]:
+		elif key in [KEY_SPACE, KEY_P, KEY_ENTER, KEY_M, KEY_B]:
 			buttons[key].position.x += safe_insets.x
 		elif key != KEY_T or not game.base:
 			buttons[key].position.x -= safe_insets.z
@@ -571,18 +571,6 @@ func command(key):
 		selected = NO_PLOT
 		route.clear()
 		game.message = "Выберите свободную клетку для постройки" if build_mode else "Режим планировки выключен"
-		return
-	if key == KEY_G and not game.base and game.seen.has(game.exit_pos):
-		ascend_pending = true
-		destination = game.exit_pos
-		if game.hero == destination:
-			command(KEY_ENTER)
-		else:
-			route = find_path(destination)
-			route_paused = false
-			if route.is_empty():
-				game.message = "До лестницы нет известного пути"
-		refresh()
 		return
 	if key == KEY_P and route_paused and not game.base:
 		route = find_path(destination)
@@ -1252,12 +1240,16 @@ func resource_sprite(point: Vector2, kind: int, size: Vector2) -> void:
 	item_sprite(point, 115 if kind == 0 else 116 + kind, size)
 
 func item_sprite(point: Vector2, item: int, size := Vector2(32, 32), tint := Color.WHITE, mirror := false) -> void:
-	var variants := {33: 13, 34: 14, 35: 20, 36: 21, 37: 19, 38: 24, 39: 27, 40: 29, 41: 0, 42: 0, 43: 0}
+	if Equipment.POTIONS.has(item):
+		tint *= Color(Equipment.POTIONS[item][0])
+		item = Balance.Item.POTION
+	if Equipment.RANGED_WEAPONS.has(item):
+		var inset := size * 0.18
+		draw_ranged_weapon(point + inset, size * 0.64, item, tint, -1 if mirror else 1)
+		return
+	var variants := {33: 13, 34: 14, 35: 20, 36: 21, 37: 19, 38: 24, 39: 27, 40: 29}
 	if variants.has(item):
-		if Equipment.POTIONS.has(item):
-			tint *= [Color("aeb5ff"), Color("ffdb9a"), Color("9eeaff")][item - 41]
-		else:
-			tint *= Color("9bd0d3") if item in [33, 36, 39, 40] else Color("ccad87")
+		tint *= Color("9bd0d3") if item in [33, 36, 39, 40] else Color("ccad87")
 		item = variants[item]
 	var sprite := item - 100 if item >= 100 else (item + 11 if Equipment.NEW_ITEMS.has(item) else item)
 	var source := Rect2((sprite % 8) * ART_TILE, (sprite / 8) * ART_TILE, ART_TILE, ART_TILE)
@@ -1417,7 +1409,7 @@ func draw_pack_details() -> void:
 		label_at(COMPARE.position + Vector2(11, 25), "Сравнить", 15, 123)
 	var details: String = "Восстанавливает до %d HP." % game.potion_healing() if chosen_item == Balance.Item.POTION else (Equipment.item_detail(chosen_item) if Equipment.NEW_ITEMS.has(chosen_item) else Balance.ITEM_DETAILS[chosen_item])
 	if Equipment.POTIONS.has(chosen_item):
-		details = Equipment.POTIONS[chosen_item]
+		details = ("Лечит до %d HP · Бросить рядом: половина" % game.potion_healing()) if chosen_item == Balance.Item.POTION else Equipment.potion_detail(chosen_item)
 	if not Equipment.NEW_ITEMS.has(chosen_item):
 		if not game.pack_trait(chosen_item, chosen_copy).is_empty():
 			details = describe_copy(chosen_item, chosen_copy)
@@ -1510,8 +1502,28 @@ func wardrobe_icon(point: Vector2, item: int, size: float) -> void:
 	if item != GearMark.EMPTY:
 		item_sprite(point, icons.get(item, item), Vector2.ONE * size)
 
+func draw_ranged_weapon(at: Vector2, size: Vector2, item: int, tint: Color, facing: int) -> void:
+	var center := at + size * 0.5
+	var u := size.x / 24
+	var bright := Color("ebc87e") if item % 2 == 1 else Color("bd8154")
+	var wood := Color("805237") * tint
+	if item in [56, 57]:
+		draw_line(center + Vector2(-5 * facing, 11) * u, center + Vector2(4 * facing, -9) * u, wood, 3 * u)
+		draw_circle(center + Vector2(5 * facing, -9) * u, 4 * u, Color("9bdcfa") * tint if item == 57 else Color("a390f7") * tint)
+	elif item in [54, 55]:
+		draw_line(center + Vector2(-10 * facing, 8) * u, center + Vector2(9 * facing, -7) * u, wood, 4 * u)
+		draw_arc(center, 9 * u, -1.55 if facing > 0 else 1.59, 0.35 if facing > 0 else 3.49, 8, bright * tint, 2.5 * u)
+		draw_line(center + Vector2(-8, -6) * u, center + Vector2(8, 6) * u, Color("d9e5e7") * tint, u)
+	else:
+		var string_x := -4 * facing
+		draw_arc(center, 10 * u, -1.95 if facing > 0 else 1.19, 1.95 if facing > 0 else 5.09, 9, bright * tint, 3 * u)
+		draw_line(center + Vector2(string_x, -9) * u, center + Vector2(string_x, 9) * u, Color("d9e5e7") * tint, u)
+
 func held_gear(point: Vector2, item: int, size: float, tint: Color, frame: int, facing: int) -> void:
 	var columns := {Balance.Item.BLADE: 0, Balance.Item.GREATSWORD: 1, GearMark.BOW: 2, GearMark.STAFF: 3, 13: 4, 14: 5, 15: 6, 16: 7}
+	if Equipment.RANGED_WEAPONS.has(item):
+		draw_ranged_weapon(point + Vector2(0.30 if facing < 0 else 0.57, 0.34) * size, Vector2.ONE * size * 0.42, item, tint, facing)
+		return
 	if not columns.has(item):
 		return
 	var grip_x: float = [0.72, 0.75, 0.70, 0.73, 0.75, 0.74][maxi(0, game.hero_class)]
@@ -1700,16 +1712,23 @@ func describe_trait(instance: Dictionary) -> String:
 
 func town_floor(pos: Vector2i) -> bool:
 	if game.campaign_mode:
-		return HOME_ROOM.grow(-1).has_point(pos)
+		return pos == HOME_GATE or HOME_ROOM.grow(-1).has_point(pos)
 	return Rect2i(Vector2i.ZERO, MAP_SIZE).has_point(pos) and not game.plots.has(pos)
 
 func building_bounds(at: Vector2i) -> Rect2:
 	return Rect2(Vector2(OLD_TOWN_ORIGIN + at * TILE) - Vector2(27, 51), Vector2(86, 82))
 
 func town_action(pos: Vector2i):
-	if pos == GATE:
+	if game.campaign_mode and pos == HOME_BED:
+		game.hp = game.max_hp()
+		game.mana = game.max_mana()
+		game.message = "Отдых · здоровье и мана восстановлены"
+		game.save_game()
+		refresh()
+		return
+	if pos == (HOME_GATE if game.campaign_mode else GATE):
 		if game.campaign_mode:
-			home_focus = pos
+			home_focus = HOME_GATE
 		ability_open = true
 		gate_open = true
 		confirm_new_run = false
@@ -1912,7 +1931,7 @@ func _process(delta):
 	for event in effects:
 		if clock >= event.start and not event.get("played_launch", false):
 			event.played_launch = true
-			play_sound(["strike", "arrow", "spell"][event.style])
+			play_sound("crossbow" if event.get("source_item", -1) in [54, 55] else ["strike", "arrow", "spell"][event.style])
 		if clock >= event.impact and not event.get("played_impact", false):
 			event.played_impact = true
 			if event.has("potion"):
@@ -1952,7 +1971,6 @@ func _process(delta):
 		route_paused = true
 		refresh()
 		return
-	var opening_door: bool = not game.doors.get(next, true)
 	var previous_hp: int = game.hp
 	game.step(next - before)
 	play_combat()
@@ -1967,7 +1985,7 @@ func _process(delta):
 			set_tutorial_step(6)
 	elif game.locked_door(next) and not game.has_floor_key("vault"):
 		route.clear()
-	elif not opening_door or not game.doors.get(next, false):
+	else:
 		route = find_path(destination)
 		if route.is_empty():
 			game.message = "Маршрут недоступен"
@@ -2185,7 +2203,7 @@ func draw_hud():
 		notice = "Игра сохранена. Ошибка резервной копии."
 	elif game.base and not game.town_job.is_empty():
 		notice = "Работа · осталось %d сек." % maxi(0, game.town_job.end - int(Time.get_unix_time_from_system()))
-	elif game.base and game.campaign_mode and home_focus == GATE:
+	elif game.base and game.campaign_mode and home_focus == HOME_GATE:
 		notice = "Вылазка"
 	elif game.base and game.campaign_mode and HOME_SERVICES.has(home_focus):
 		notice = HOME_SERVICES[home_focus]
@@ -2228,8 +2246,6 @@ func draw_hud():
 			var shield := at + Vector2(buttons[key].size.x / 2.0, 32)
 			draw_colored_polygon(PackedVector2Array([shield + Vector2(-12, -11), shield + Vector2(12, -11), shield + Vector2(10, 7), shield + Vector2(0, 15), shield + Vector2(-10, 7)]), Color("ad8d65"))
 			draw_colored_polygon(PackedVector2Array([shield + Vector2(-8, -7), shield + Vector2(8, -7), shield + Vector2(6, 5), shield + Vector2(0, 10), shield + Vector2(-6, 5)]), Color("3b3938"))
-		elif key == KEY_G:
-			label_at(at + Vector2(19, 44), "↑", 34)
 		elif key in QUICK_KEYS:
 			draw_quick_slot(key, at)
 		elif key == KEY_F:
@@ -3352,7 +3368,7 @@ func draw_combat():
 				if event.has("potion"):
 					item_sprite(point - Vector2(8, 8), event.potion, Vector2(16, 16))
 				else:
-					draw_projectile(point, axis, progress, event.style, event.get("thrown", false))
+					draw_projectile(point, axis, progress, event.style, event.get("thrown", false), event.get("source_item", -1))
 		if event.style == 0 and elapsed < 0.18 and world_rect().grow(-16).has_point(target):
 			var origin := tile_position(event.from) + Vector2(16, 15)
 			var axis := (tile_position(event.to) + Vector2(16, 15) - origin).angle()
@@ -3372,7 +3388,7 @@ func draw_combat():
 				draw_string(font, target + Vector2(-12, -14 - hit * 44), "−%d" % event.damage, HORIZONTAL_ALIGNMENT_LEFT, -1, 20, color)
 
 			if event.has("potion"):
-				var splash: Color = [Color("c7b4ff"), Color("f7c88d"), Color("9de9f7")][event.potion - 41]
+				var splash := Color(Equipment.POTIONS[event.potion][0])
 				for shard in 8:
 					var direction := Vector2.from_angle(shard * TAU / 8.0)
 					draw_circle(target + direction * hit * 80.0, 2.0, Color(splash, 1.0 - hit / 0.46))
@@ -3382,12 +3398,17 @@ func draw_combat():
 				var left := clampf(target.x - width / 2, world_rect().position.x, world_rect().end.x - width)
 				draw_string(font, Vector2(left, target.y - 32 - hit * 22), notice, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color("9ce1dc"))
 
-func draw_projectile(point: Vector2, axis: Vector2, progress: float, style: int, thrown: bool) -> void:
+func draw_projectile(point: Vector2, axis: Vector2, progress: float, style: int, thrown: bool, source_item := -1) -> void:
 	var side := axis.orthogonal()
 	if thrown:
 		var spin := axis.rotated(progress * TAU * 1.5)
 		draw_line(point - spin * 5.0, point + spin * 5.0, Color("c6d1d9"), 3)
 		draw_line(point - spin * 6.0, point - spin * 2.0, Color("905b3e"), 3)
+	elif source_item in [54, 55]:
+		var bolt_tail := point - axis * 12.0
+		draw_line(bolt_tail, point, Color("764931"), 3)
+		draw_colored_polygon(PackedVector2Array([point + axis * 3, point - axis * 5 + side * 3, point - axis * 5 - side * 3]), Color("d9e5ed"))
+		draw_line(bolt_tail - axis * 8, bolt_tail, Color("e2e6cb74"), 1)
 	elif style == 1:
 		var tail := point - axis * 17.0
 		var shoulder := point - axis * 5.0
@@ -3418,16 +3439,21 @@ func draw_cave_home() -> void:
 		for x in range(HOME_ROOM.position.x, HOME_ROOM.end.x):
 			var cell := Vector2i(x, y)
 			var at := Vector2(OLD_TOWN_ORIGIN + cell * TILE)
-			retro_room_tile(at, posmod(x * 3 + y, 8), int(not HOME_ROOM.grow(-1).has_point(cell)))
+			retro_room_tile(at, posmod(x * 3 + y, 8), int(cell != HOME_GATE and not HOME_ROOM.grow(-1).has_point(cell)))
 	var rug := Vector2(OLD_TOWN_ORIGIN + Vector2i(6, 8) * TILE) + Vector2(6, 5)
 	draw_rect(Rect2(rug, Vector2(52, 39)), Color("56403c"))
 	draw_rect(Rect2(rug + Vector2(2, 2), Vector2(48, 35)), Color("986644"), false, 2)
 	draw_rect(Rect2(rug + Vector2(6, 5), Vector2(40, 29)), Color("753f3b"))
 	draw_colored_polygon(PackedVector2Array([rug + Vector2(20, 19), rug + Vector2(26, 13), rug + Vector2(32, 19), rug + Vector2(26, 25)]), Color("bd8756"))
-	var props := [Vector2i(4, 6), Vector2i(10, 6), Vector2i(10, 9), Vector2i(4, 9), GATE, Vector2i(5, 8)]
+	var props := [Vector2i(4, 6), Vector2i(10, 6), Vector2i(10, 9), Vector2i(4, 9), HOME_GATE, HOME_BED]
 	for index in props.size():
 		var at := Vector2(OLD_TOWN_ORIGIN + props[index] * TILE)
-		soft_mask(Rect2(at + Vector2(-2, 21), Vector2(36, 13)))
+		if props[index] == HOME_GATE:
+			draw_rect(Rect2(at + Vector2(1, 3), Vector2(30, 27)), Color("171d24"))
+			for jamb in [0, 29]:
+				draw_rect(Rect2(at + Vector2(jamb, 3), Vector2(3, 29)), Color("626b68"))
+		else:
+			soft_mask(Rect2(at + Vector2(-2, 21), Vector2(36, 13)))
 		draw_texture_rect_region(HOME_ART, Rect2(at, Vector2.ONE * TILE), Rect2(index * ART_TILE, 0, ART_TILE, ART_TILE))
 	torch(Vector2(OLD_TOWN_ORIGIN + Vector2i(5, 4) * TILE), 0.0)
 	torch(Vector2(OLD_TOWN_ORIGIN + Vector2i(9, 4) * TILE), 2.0)

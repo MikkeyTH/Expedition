@@ -1029,8 +1029,6 @@ func step(d:Vector2i):
 		else:
 			message = "Дверь открыта"
 		doors[p] = true
-		turn()
-		return
 	if enemies.has(p):
 		attack(p)
 		return
@@ -1135,6 +1133,8 @@ func open_floor_chest(cell: Vector2i) -> Array[String]:
 	return ["Золото ×%d" % chest.gold, "%s ×1" % Balance.ITEM_NAMES[item]]
 
 func shot_style() -> int:
+	if Equipment.RANGED_WEAPONS.has(hands[0]):
+		return Equipment.RANGED_WEAPONS[hands[0]][0]
 	return hero_class if ranged_style == 0 else ranged_style
 
 func cycle_ranged_style() -> void:
@@ -1155,13 +1155,15 @@ func ward_duration() -> int:
 	return 3 + 2 * int(perks[5])
 
 func ranged_range() -> int:
+	if Equipment.RANGED_WEAPONS.has(hands[0]):
+		return Equipment.RANGED_WEAPONS[hands[0]][1]
 	var style := shot_style()
 	if style == 1:
 		return Balance.ATTACK_RANGE[style] + practice_bonus(Progression.Practice.BOW) + specialization_bonus("arrow_range")
 	return Balance.ATTACK_RANGE[style]
 
 func can_shoot(target: Vector2i) -> bool:
-	if base or hands[0] >= 0 or shot_style() not in [1, 2] or not enemies.has(target) or not visible(target):
+	if base or (hands[0] >= 0 and not Equipment.RANGED_WEAPONS.has(hands[0])) or shot_style() not in [1, 2] or not enemies.has(target) or not visible(target):
 		return false
 	var delta: Vector2i = target - hero
 	return maxi(absi(delta.x), absi(delta.y)) <= ranged_range()
@@ -1543,7 +1545,7 @@ func can_throw_at(target: Vector2i) -> bool:
 func item_action(item: int, action: String, target: Vector2i) -> bool:
 	if item_count(item) <= 0:
 		return false
-	if Equipment.POTIONS.has(item) and action in ["use", "throw"]:
+	if Equipment.POTIONS.has(item) and (action == "throw" or (item != 0 and action == "use")):
 		return use_alchemical_potion(item, action == "throw", target)
 	if action == "use":
 		if item >= Equipment.FIRST_ITEM and not Balance.ITEM_POWER.has(item):
@@ -1593,6 +1595,7 @@ func use_alchemical_potion(item: int, thrown: bool, target: Vector2i) -> bool:
 	if thrown and not can_throw_at(target):
 		message = "Выберите видимую клетку в пределах 5 шагов"
 		return false
+	var potion: Array = Equipment.POTIONS[item]
 	if not thrown and item == 41 and mana == max_mana():
 		message = "Мана уже полная"
 		return false
@@ -1600,26 +1603,32 @@ func use_alchemical_potion(item: int, thrown: bool, target: Vector2i) -> bool:
 	combat.clear()
 	if not thrown:
 		potion_visual_tick += 1
-		match item:
-			41: mana = mini(max_mana(), mana + 6)
-			42: ward_turns = maxi(ward_turns, 5)
-			43: ward_turns = maxi(ward_turns, 3)
+		hp = mini(max_hp(), hp + int(potion[1]))
+		mana = mini(max_mana(), mana + int(potion[2]))
+		ward_turns = maxi(ward_turns, int(potion[3]))
+		if potion[4]:
+			weakened_turns = 0
 		message = "Выпито: " + Balance.ITEM_NAMES[item]
 		turn(false)
 		return true
+	if item == Balance.Item.POTION and hero.distance_squared_to(target) <= 2 and clear_sight(target, hero):
+		hp = mini(max_hp(), hp + maxi(1, potion_healing() / 2))
 	var affected := 0
-	for cell in enemies:
+	combat.append({"from": hero, "to": target, "damage": 0, "style": 1, "hero_hit": false,
+		"thrown": true, "potion": item, "proc": potion[7]})
+	for cell in enemies.keys():
 		if cell.distance_squared_to(target) > 2 or not clear_sight(target, cell):
 			continue
 		var enemy: Dictionary = enemies[cell]
 		enemy.erase("shot_target")
 		enemy.erase("windup")
-		if item != 41:
-			enemy.frozen_turns = maxi(enemy.get("frozen_turns", 0), 2 if item == 43 and enemy.kind != 3 else 1)
+		if potion[5] > 0:
+			enemy.frozen_turns = maxi(enemy.get("frozen_turns", 0), 1 if enemy.kind == 3 else int(potion[5]))
+		if potion[6] > 0:
+			# The splash weakens targets. Finishing blows use the regular attack path for rewards.
+			enemy.hp = maxi(1, enemy.hp - int(potion[6]))
 		affected += 1
-	combat.append({"from": hero, "to": target, "damage": 0, "style": 1, "hero_hit": false,
-		"thrown": true, "potion": item, "proc": ["Искра", "Оглушение", "Заморозка"][item - 41]})
-	message = "Зелье разбилось · задетых врагов: %d" % affected
+	message = "Лечебное зелье разбилось" if item == Balance.Item.POTION else "Зелье разбилось · задетых врагов: %d" % affected
 	turn(false)
 	return true
 
@@ -1636,9 +1645,9 @@ func attack(target: Vector2i, ranged := false, thrown := 0) -> void:
 		if not relic.is_empty() and relic.equipped and ((style == 1 and relic.affix == 1) or (style == 2 and relic.affix == 2)):
 			damage += int(relic.roll)
 		damage = maxi(1, damage - int(weakened_turns > 0))
-	resolve_attack(target, damage, 1 if thrown else style, false, thrown > 0)
+	resolve_attack(target, damage, 1 if thrown else style, false, thrown > 0, hands[0] if ranged and not thrown else -1)
 
-func resolve_attack(target: Vector2i, damage: int, style: int, interrupts := false, thrown := false) -> void:
+func resolve_attack(target: Vector2i, damage: int, style: int, interrupts := false, thrown := false, source_item := -1) -> void:
 	combat.clear()
 	var enemy: Dictionary = enemies[target]
 	var surprise := style == 0 and Stealth.surprise(self, target, enemy)
@@ -1661,7 +1670,7 @@ func resolve_attack(target: Vector2i, damage: int, style: int, interrupts := fal
 		if extra_loadout().get(6, -1) == 11 or extra_loadout().get(7, -1) == 11:
 			mana = mini(max_mana(), mana + 1)
 		message = "Внезапный удар · цель застигнута врасплох"
-	combat.append({"from": hero, "to": target, "damage": damage, "style": style, "hero_hit": false, "thrown": thrown, "surprise": surprise, "interrupts": interrupts,
+	combat.append({"from": hero, "to": target, "damage": damage, "style": style, "hero_hit": false, "thrown": thrown, "source_item": source_item, "surprise": surprise, "interrupts": interrupts,
 		"target_id": enemy.get("uid", enemy.id), "target_kind": enemy.kind, "target_species": enemy.get("boss_art", enemy.get("species", -1)), "target_facing": enemy.get("facing", Vector2i.RIGHT).x, "defeated": enemy.hp <= damage})
 	if not thrown:
 		if hp < max_hp() and roll_equipment_effect("leech"):
