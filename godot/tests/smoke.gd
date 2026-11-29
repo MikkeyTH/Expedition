@@ -2050,6 +2050,13 @@ func check_scene():
 		scene._unhandled_input(tap_diagnostics)
 		verify(scene.diagnostic_copied, "Diagnostics button did not react on the main menu")
 	root.size = original_size
+	scene.game.campaign_mode = true
+	scene.game.base = true
+	scene.shop_page = 3
+	verify(scene.shop_world_start(3) == 4 and scene.shop_row(4) == scene.shop_grid_row(0), "Campaign world page did not remove and compact route controls")
+	verify(not scene.game.select_route(1), "Campaign accepted a route selection it would discard")
+	scene.game.campaign_mode = false
+	verify(scene.shop_world_start(3) == 0 and scene.shop_row(4) == scene.shop_grid_row(4), "Legacy world page lost its route controls")
 	DirAccess.remove_absolute(original_path)
 	DirAccess.remove_absolute(original_path + ".bak")
 	for slot in range(1, 3):

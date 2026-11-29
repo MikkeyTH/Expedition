@@ -2457,7 +2457,7 @@ func cycle_auto_tidy() -> void:
 		save_game()
 
 func select_route(route: int) -> bool:
-	if not base or route < 0 or route >= World.ROUTES.size():
+	if campaign_mode or not base or route < 0 or route >= World.ROUTES.size():
 		return false
 	if route == World.Route.ISLANDS and not frontier_cleared:
 		message = "Победите хранителя Северной тропы"

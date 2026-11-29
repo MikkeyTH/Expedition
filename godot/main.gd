@@ -2381,7 +2381,10 @@ func shop_row(index: int) -> Rect2:
 	if shop_page == 0:
 		var action := maxi(0, index - 1)
 		return Rect2(45 + (action % 2) * 213, 369 + floori(action / 2.0) * 40, 207, 36)
-	return shop_grid_row(index)
+	return shop_grid_row(index - shop_world_start(shop_page))
+
+func shop_world_start(page: int) -> int:
+	return 4 if page == 3 and game.campaign_mode else 0
 
 func shop_grid_row(index: int) -> Rect2:
 	return Rect2(45 + (index % 2) * 213, 213 + floori(index / 2.0) * 43, 207, 38)
@@ -2420,7 +2423,7 @@ func shop_tap(at: Vector2) -> void:
 				shop_item = item
 				game.message = game.trade_block(item, 1, shop_copy)
 				return
-	for index in range(1 if shop_page == 0 else 0, 6 if shop_page == 0 else (8 if shop_page == 4 else 12)):
+	for index in range(1 if shop_page == 0 else shop_world_start(shop_page), 6 if shop_page == 0 else (8 if shop_page == 4 else 12)):
 		if not shop_row(index).has_point(at):
 			continue
 		var changed := false
@@ -2703,11 +2706,13 @@ func draw_shop() -> void:
 			if not game.frontier_cleared:
 				rows[2] = "Острова · дозорный"
 			rows.append_array(["Яйцо: скальный птенец", "Приручить лиса · 3д 8з", "Светляк · свиток", "Спутник: " + ("с героем" if game.companion_active and game.companion > 0 else "в убежище"), "Подтвердить сброс уровня" if confirm_rebirth else "Реинкарнация · ур. 100", "Звук: " + ("выкл." if audio_muted else ["тихо", "средне", "громко"][audio_level - 1]), ["Атака", "Оборона", "Поддержка"][game.companion_mode()] + " · ранг %d" % game.companion_rank(), "Бестиарий"])
-			status = "Маршрут: %s · спутник: %s" % [World.ROUTES[game.next_route], ["—", "птенец", "лис", "светляк"][game.companion]]
+			status = "Спутник: %s" % ["—", "птенец", "лис", "светляк"][game.companion]
+			if not game.campaign_mode:
+				status = "Маршрут: %s · %s" % [World.ROUTES[game.next_route], status]
 		4:
 			rows = ["Доска · 3 дерева", "Слиток · дерево, руда, 1з", "Плащ · 2 доски, 4з", "Шлем · 2 слитка, камень, 5з", "Забрать изделие ×%d" % game.craft_outputs.size(), "Купить дерево ×3 · 4з", "Купить камень ×3 · 5з", "Купить руду ×2 · 7з"]
 			status = "Доски %d · слитки %d" % [game.planks, game.ingots]
-	for index in range(rows.size()):
+	for index in range(shop_world_start(shop_page), rows.size()):
 		var bounds := shop_row(index)
 		panel(bounds)
 		var highlighted := shop_page == 2 and index < Forge.ACTIONS.size() and not Forge.block(game, index, shop_socket).is_empty()
