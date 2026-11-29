@@ -27,6 +27,32 @@ func check_dungeon_lighting() -> void:
 	verify(lit_center < seam and seam < darkness, "Dungeon shadow edge is not feathered")
 	verify(not model.seen.has(Vector2i(6, 4)), "Lighting altered explored terrain")
 
+func check_patrol_and_doors() -> void:
+	var game := Model.new()
+	game.save_path = "user://doors-patrol-smoke.dat"
+	game.base = false
+	game.hero = Vector2i(0, 0)
+	game.tiles = {game.hero: true}
+	for x in range(10, 21):
+		game.tiles[Vector2i(x, 0)] = true
+	var origin := Vector2i(12, 0)
+	var door := Vector2i(13, 0)
+	var boss := Vector2i(20, 0)
+	game.doors = {door: false}
+	game.enemies = {
+		origin: {"id": 1, "kind": 0, "hp": 10, "max_hp": 10, "damage": 2, "facing": Vector2i.RIGHT},
+		boss: {"id": 3, "kind": 3, "hp": 30, "max_hp": 30, "damage": 5, "facing": Vector2i.LEFT},
+	}
+	game.turn()
+	verify(game.doors[door] and game.enemies.has(origin), "Patrol did not open the door")
+	game.turn()
+	verify(game.doors[door] and game.enemies.has(door), "Door closed on the patrol")
+	for turn in 4:
+		game.turn()
+	verify(not game.doors[door] and game.enemies.has(boss), "Door stayed open or idle boss moved")
+	DirAccess.remove_absolute(game.save_path)
+	DirAccess.remove_absolute(game.save_path + ".bak")
+
 func check_contracts() -> void:
 	var game := Model.new()
 	game.save_path = "user://contracts-smoke.dat"
@@ -223,7 +249,7 @@ func check_stealth_combat() -> void:
 	var guard := Vector2i(6, 4)
 	for x in range(3, 11):
 		game.tiles[Vector2i(x, 4)] = true
-	game.enemies = {guard: {"id": 9, "kind": 2, "hp": 30, "damage": 2, "facing": Vector2i.RIGHT}}
+	game.enemies = {guard: {"id": 9, "kind": 2, "hp": 30, "max_hp": 30, "damage": 2, "facing": Vector2i.RIGHT}}
 	var health: int = game.hp
 	game.turn()
 	verify(game.hp == health and not game.enemies[guard].get("alert", false), "A guard noticed a hero on its rear flank")
@@ -232,7 +258,7 @@ func check_stealth_combat() -> void:
 	verify(game.enemies[guard].alert and game.enemies[guard].facing == Vector2i.LEFT, "Guard did not turn after being surprised")
 	game.resolve_attack(guard, 6, 0)
 	verify(game.combat.size() == 2 and not game.combat[0].surprise and game.hp < health, "An alert enemy allowed a repeat surprise")
-	game.enemies = {guard: {"id": 9, "kind": 2, "hp": 30, "damage": 2, "facing": Vector2i.RIGHT}}
+	game.enemies = {guard: {"id": 9, "kind": 2, "hp": 30, "max_hp": 30, "damage": 2, "facing": Vector2i.RIGHT}}
 	game.hero = Vector2i(9, 4)
 	game.tall_grass = {game.hero: true}
 	game.turn()
@@ -469,6 +495,7 @@ func _initialize():
 	check_legacy_weapon_slot()
 	check_defeat_event()
 	check_contracts()
+	check_patrol_and_doors()
 	check_dungeon_lighting()
 	check_save_upgrade()
 	check_dungeon_features()
@@ -1338,7 +1365,7 @@ func check_scene():
 	scene._unhandled_input(tap)
 	scene.command(KEY_I)
 	verify(scene.inventory_open and scene.game.tutorial_step == 3, "Tutorial did not highlight the inventory")
-	tap.position = scene.overlay_offset() + scene.pack_bounds(0).get_center()
+	tap.position = scene.inventory_transform() * scene.pack_bounds(0).get_center()
 	scene._unhandled_input(tap)
 	verify(scene.game.tutorial_step == 4, "Selecting a pack icon did not advance the tutorial")
 	scene.command(KEY_I)
@@ -1385,13 +1412,13 @@ func check_scene():
 	verify(scene.find_path(Vector2i(2, 2)).all(func(at): return at.y == 2), "Clear corridor route zigzags")
 	scene.command(KEY_I)
 	verify(scene.inventory_open, "Backpack did not open")
-	tap.position = scene.overlay_offset() + scene.pack_action_bounds(1).get_center()
+	tap.position = scene.inventory_transform() * scene.pack_action_bounds(1).get_center()
 	scene._unhandled_input(tap)
 	verify(scene.game.potions == 1 and scene.game.ground[Vector2i(5, 2)][0] == 1, "Dropping did not place a potion at the hero")
 	scene.command(KEY_I)
-	tap.position = scene.overlay_offset() + scene.pack_bounds(1).get_center()
+	tap.position = scene.inventory_transform() * scene.pack_bounds(1).get_center()
 	scene._unhandled_input(tap)
-	tap.position = scene.overlay_offset() + scene.pack_action_bounds(2).get_center()
+	tap.position = scene.inventory_transform() * scene.pack_action_bounds(2).get_center()
 	scene._unhandled_input(tap)
 	tap.position = Vector2(scene.MAP_ORIGIN) + (Vector2(3.5, 2.5) - scene.camera_cell) * scene.TILE * scene.dungeon_scale
 	scene._unhandled_input(tap)
@@ -1427,6 +1454,7 @@ func check_scene():
 	scene.game.spend_perk(1)
 	verify(scene.game.free_perks() == 0 and scene.game.perks[1] == 1, "Perk allocation failed")
 	scene.game.hero = Vector2i(2, 2)
+	scene.game.doors.clear()
 	scene.game.enemies = {Vector2i(5, 2): {"id": 4, "kind": 1, "damage": 2, "hp": 20}}
 	scene.game.attack(Vector2i(5, 2), true)
 	verify(scene.game.combat.size() == 2 and scene.game.combat[0].style == 1 and scene.game.combat[1].hero_hit, "Ranged attack and enemy projectile were not recorded separately")
@@ -1477,18 +1505,18 @@ func check_scene():
 		if slot == 1:
 			scene.command(KEY_I)
 			verify(scene.wardrobe_item(0) == scene.GearMark.STAFF and scene.wardrobe_item(1) == scene.GearMark.EMPTY and scene.wardrobe_item(8) == 10, "Mage wardrobe hid the innate staff or the equipped necklace")
-			tap.position = scene.overlay_offset() + scene.wardrobe_bounds(8).get_center()
+			tap.position = scene.inventory_transform() * scene.wardrobe_bounds(8).get_center()
 			scene._unhandled_input(tap)
 			verify(scene.gear_focus == 8 and scene.game.extra_loadout().get(5) == 10, "Inspecting equipped gear removed it")
-			tap.position = scene.overlay_offset() + scene.GEAR_REMOVE.get_center()
+			tap.position = scene.inventory_transform() * scene.GEAR_REMOVE.get_center()
 			scene._unhandled_input(tap)
 			verify(not scene.game.extra_loadout().has(5) and scene.game.item_count(10) == 1, "Explicit remove did not return equipped gear to the pack")
 			scene.game.banked_gear[1] = 1
 			var armor_cell: int = scene.visible_pack_slots().find(Balance.Item.MAIL)
 			verify(armor_cell >= 0, "Test armor missing from inventory")
-			tap.position = scene.overlay_offset() + scene.pack_bounds(armor_cell).get_center()
+			tap.position = scene.inventory_transform() * scene.pack_bounds(armor_cell).get_center()
 			scene._unhandled_input(tap)
-			tap.position = scene.overlay_offset() + scene.pack_action_bounds(0).get_center()
+			tap.position = scene.inventory_transform() * scene.pack_action_bounds(0).get_center()
 			scene._unhandled_input(tap)
 			verify(scene.inventory_open and scene.inventory_page == 0 and not scene.gear_selected and scene.wardrobe_item(2) == Balance.Item.MAIL, "Equipping armor did not refresh the unified view")
 			scene.game.banked_greatswords = 1
@@ -1497,9 +1525,9 @@ func check_scene():
 			scene.command(KEY_I)
 			scene.game.level = 20
 			scene.command(KEY_I)
-			tap.position = scene.overlay_offset() + scene.inventory_tab_bounds(1).get_center()
+			tap.position = scene.inventory_transform() * scene.inventory_tab_bounds(1).get_center()
 			scene._unhandled_input(tap)
-			tap.position = scene.overlay_offset() + scene.SUBCLASS_BUTTON.get_center()
+			tap.position = scene.inventory_transform() * scene.SUBCLASS_BUTTON.get_center()
 			scene._unhandled_input(tap)
 			verify(scene.subclass_open, "Character pane did not open subclasses")
 			tap.position = scene.overlay_offset() + scene.subclass_bounds(1).get_center()
@@ -1564,14 +1592,14 @@ func check_scene():
 	scene.command(KEY_3)
 	verify(scene.inventory_open and scene.inventory_page == 0, "Empty slot did not open the pack")
 	var knife_cell: int = scene.visible_pack_slots().find(Balance.Item.KNIFE)
-	tap.position = scene.overlay_offset() + scene.pack_bounds(knife_cell).get_center()
+	tap.position = scene.inventory_transform() * scene.pack_bounds(knife_cell).get_center()
 	scene._unhandled_input(tap)
-	tap.position = scene.overlay_offset() + scene.pack_action_bounds(3).get_center()
+	tap.position = scene.inventory_transform() * scene.pack_action_bounds(3).get_center()
 	scene._unhandled_input(tap)
 	verify(scene.quickbar_edit, "Quick slot assignment did not open")
-	tap.position = scene.overlay_offset() + scene.quickbar_clear(1).get_center()
+	tap.position = scene.inventory_transform() * scene.quickbar_clear(1).get_center()
 	scene._unhandled_input(tap)
-	tap.position = scene.overlay_offset() + scene.quickbar_row(2).get_center()
+	tap.position = scene.inventory_transform() * scene.quickbar_row(2).get_center()
 	scene._unhandled_input(tap)
 	verify(not scene.quickbar_edit and scene.game.quick_items == [Balance.Item.POTION, -1, Balance.Item.KNIFE], "Quick slot clear or assignment failed")
 	journal_reload.load_game()

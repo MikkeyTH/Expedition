@@ -83,7 +83,7 @@ static func max_hp(level: int, vitality: int, hero_class: int) -> int:
 	return START_HP + (level - 1) * 5 + vitality * 5 + class_bonus(hero_class, "hp")
 
 static func xp_goal(level: int) -> int:
-	return 8 * level + 1
+	return 11 * level + 1 + maxi(0, level - 5) * 2
 
 static func attack_damage(power: int, ranged: bool, hero_class: int, ranged_rank: int) -> int:
 	if ranged:

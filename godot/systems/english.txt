@@ -571,3 +571,6 @@ HP %d/%d · ур. %d|HP %d/%d · Lv. %d
 Заказ: без задания|Contract: none
 Коснитесь, чтобы выбрать заказ|Tap to choose a contract
 Заказ готов · вернитесь|Contract ready · return home
+Этаж %d · %s|Floor %d · %s
+Работает сам|Automatic production
+Работает автоматически|Production runs automatically

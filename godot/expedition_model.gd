@@ -716,6 +716,10 @@ func read_floor_features(record: Dictionary) -> void:
 		var enemy: Dictionary = record.enemies[cell]
 		if not enemy.has("facing"):
 			enemy.facing = Stealth.initial_facing(enemy.id, cell)
+		if not enemy.has("max_hp"):
+			var old_depth := int(record.get("floor_no", floor_no))
+			var old_level := mini(int(record.get("level", level)), 8 + old_depth / 2) + maxi(0, (old_depth - 3) / 2)
+			enemy.max_hp = maxi(enemy.hp, Balance.enemy_stats(enemy.kind, old_level, mini(3, old_depth)).x)
 	features = record.get("features", {}) if record.get("features") is Dictionary else {}
 	branch = record.get("branch", false) == true
 	ground_traits = record.get("ground_traits", {})
@@ -1460,6 +1464,9 @@ func turn(reset_combat := true):
 	if reset_combat:
 		combat.clear()
 	var survived := Turns.resolve(self)
+	for cell in doors:
+		if doors[cell] and hero.distance_squared_to(cell) > 2 and not enemies.keys().any(func(pos): return Vector2i(pos).distance_squared_to(cell) <= 2):
+			doors[cell] = false
 	concealed_step = false
 	bracing = false
 	if not survived:
@@ -1719,7 +1726,7 @@ func settle_town(now := int(Time.get_unix_time_from_system())) -> bool:
 		changed = true
 	var timber_interval := Balance.TIMBER_INTERVAL * 2 / 3 if building_level(0) == 2 else Balance.TIMBER_INTERVAL
 	var quarry_interval := Balance.QUARRY_INTERVAL * 2 / 3 if building_level(1) == 2 else Balance.QUARRY_INTERVAL
-	if production.has(0) and (staff.has(0) or resident_assignment == 0 or (resident_assignment == -1 and not production.has(1))) and timber_at > 0 and now >= timber_at + timber_interval:
+	if production.has(0) and timber_at > 0 and now >= timber_at + timber_interval:
 		var quantity := mini(180, floori((now - timber_at) / float(timber_interval)))
 		wood += quantity
 		timber_at = now - (now - timber_at) % timber_interval
@@ -1738,7 +1745,7 @@ func settle_town(now := int(Time.get_unix_time_from_system())) -> bool:
 				message = "Кузнец изготовил меч"
 		town_job.clear()
 		changed = true
-	if production.has(1) and (staff.has(1) or resident_assignment in [-1, 1]) and quarry_at > 0 and now >= quarry_at + quarry_interval:
+	if production.has(1) and quarry_at > 0 and now >= quarry_at + quarry_interval:
 		var quantity := mini(180, floori((now - quarry_at) / float(quarry_interval)))
 		stone += quantity
 		ore += quantity

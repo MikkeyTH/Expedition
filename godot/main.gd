@@ -34,7 +34,6 @@ const GameSound = preload("res://systems/sound.gd")
 const TILE := 32
 const MAP_ORIGIN := Vector2i(0, 76)
 const MERCHANT_BOUNDS := Rect2(392, 315, 46, 46)
-const MERCHANT_HIT := Rect2(392, 294, 72, 67)
 const TOWN_OFFSET := Vector2(248, -4)
 const OLD_TOWN_ORIGIN := Vector2i(16, 64)
 const HUD_BUTTON_SIZE := Vector2(68, 68)
@@ -57,7 +56,7 @@ var route: Array[Vector2i] = []
 const STEP_TIME := 0.24
 const Bestiary = preload("res://systems/bestiary.gd")
 var next_step := 0.0
-var resident_at := Vector2(224, 329)
+
 var hero_display := Vector2.ZERO
 var hero_facing := 1
 var movement: Tween
@@ -121,12 +120,12 @@ const BUILD_CONFIRM := Rect2(346, 351, 128, 46)
 const BUILD_INFO := [
 	"Регулярно приносит дерево для построек и ремесла.",
 	"Добывает камень и руду для стройки и улучшений.",
-	"Позволяет нанимать работников поселения.",
+	"Даёт рабочим жильё и открывает улучшения.",
 	"Улучшает оружие и открывает перековку вещей.",
 	"Открывает рецепты, исследования и очередь ремесла.",
 	"Хранит вещи отдельно от рюкзака.",
 ]
-const BUILD_ACTION := ["Назначить Тарена", "Назначить Тарена", "Работники", "Улучшить оружие", "Сделать клинок", "Открыть склад"]
+const BUILD_ACTION := ["Работает сам", "Работает сам", "Открыть ремесло", "Улучшить оружие", "Сделать клинок", "Открыть склад"]
 var main_menu := true
 var from_menu := false
 var clock := 0.0
@@ -283,6 +282,11 @@ func update_screen() -> void:
 
 func overlay_offset() -> Vector2:
 	return (get_viewport_rect().size - Vector2(LANDSCAPE_SIZE)) / 2.0 + Vector2(248, -72)
+
+func inventory_transform() -> Transform2D:
+	var viewport := get_viewport_rect().size
+	var scale := Vector2(1.19, 1.19) if is_portrait() else Vector2(1.48, 1.045)
+	return Transform2D(0.0, scale, 0.0, viewport / 2.0 - INVENTORY_PANEL.get_center() * scale)
 
 func is_portrait() -> bool:
 	var viewport := get_viewport_rect().size
@@ -692,7 +696,7 @@ func _unhandled_input(event):
 		dragging = false
 		return
 	if inventory_open:
-		inventory_tap(event.position - overlay_offset())
+		inventory_tap(inventory_transform().affine_inverse() * event.position)
 		refresh()
 		return
 	var overlay_point: Vector2 = event.position - overlay_offset()
@@ -785,13 +789,8 @@ func _unhandled_input(event):
 			elif BUILD_BRANCH.has_point(panel_point) and game.building_level(game.plots[selected]) == 1 and Settlement.SPECIALIZATIONS.has(game.plots[selected]):
 				building_branch = 1 - building_branch
 			return
-		if not build_mode and MERCHANT_HIT.has_point(town_point):
+		if not build_mode and merchant_hit().has_point(town_point):
 			command(KEY_F)
-			return
-		if not build_mode and Rect2(resident_at - Vector2(4, 20), Vector2(72, 55)).has_point(town_point):
-			command(KEY_F)
-			if ability_open:
-				shop_page = 4
 			return
 		for at in game.plots:
 			if building_bounds(at).has_point(town_point):
@@ -1153,7 +1152,7 @@ func draw_inventory():
 			panel(bounds)
 			label_at(bounds.position + Vector2(6, 17), captions[action], 14, bounds.size.x - 12)
 			label_at(bounds.position + Vector2(6, 35), prices[action], 13, bounds.size.x - 12)
-		draw_wrapped(Vector2(49, 478), game.message, 15, 414)
+		draw_fitted_note(Vector2(49, 478), game.message, 15, 414, 47)
 		if not item.is_empty():
 			label_at(Vector2(49, 556), "Перековок %d · свитков %d" % [item.reforges, game.enchant_scrolls], 15, 414)
 		return
@@ -1585,7 +1584,7 @@ func draw_gate() -> void:
 
 func building_action():
 	match game.plots.get(selected, -1):
-		0, 1: game.assign_resident(game.plots[selected])
+		0, 1: game.message = "Работает автоматически"
 		2:
 			command(KEY_F)
 			if ability_open:
@@ -1826,6 +1825,7 @@ func _draw():
 			else:
 				draw_abilities()
 		elif inventory_open:
+			draw_set_transform_matrix(inventory_transform())
 			draw_inventory()
 		elif choosing:
 			draw_classes()
@@ -1866,7 +1866,9 @@ func draw_hud():
 	var location_x := 246.0 if is_portrait() else maxf(310, viewport.x - 455)
 	var location_width := viewport.x - location_x - 132
 	var location := "Убежище" if game.base and not death_replay() else locale.text("%s · этаж %d") % [locale.text(World.biome(game.route_kind, game.floor_no)), game.floor_no]
-	label_at(Vector2(location_x, 28), location, 20, location_width)
+	if is_portrait() and (not game.base or death_replay()):
+		location = locale.text("Этаж %d · %s") % [game.floor_no, locale.text(World.biome(game.route_kind, game.floor_no))]
+	label_at(Vector2(location_x, 28), location, 19, location_width)
 	var status: String
 	if game.base:
 		status = locale.text("%dз · %dд · %dк · %dр" if is_portrait() else "Зол. %d  Дер. %d  Кам. %d  Руда %d") % [game.gold, game.wood, game.stone, game.ore]
@@ -1958,7 +1960,7 @@ func shop_row(index: int) -> Rect2:
 	return shop_grid_row(index)
 
 func shop_grid_row(index: int) -> Rect2:
-	return Rect2(45 + (index % 2) * 213, 219 + floori(index / 2.0) * 44, 207, 40)
+	return Rect2(45 + (index % 2) * 213, 213 + floori(index / 2.0) * 43, 207, 38)
 
 func merchant_item_bounds(index: int) -> Rect2:
 	return Rect2(45 + (index % 7) * 60, 231 + floori(index / 7.0) * 48, 54, 43)
@@ -1984,7 +1986,7 @@ func shop_tap(at: Vector2) -> void:
 				shop_item = item
 				game.message = game.trade_block(item, 1, shop_copy)
 				return
-	for index in range(1 if shop_page == 0 else 0, 6 if shop_page == 0 else 12):
+	for index in range(1 if shop_page == 0 else 0, 6 if shop_page == 0 else (8 if shop_page == 4 else 12)):
 		if not shop_row(index).has_point(at):
 			continue
 		var changed := false
@@ -2050,14 +2052,12 @@ func shop_tap(at: Vector2) -> void:
 					open_bestiary()
 					return
 			4:
-				if index < 3:
-					changed = game.hire_worker(index)
-				elif index < 7:
-					changed = game.queue_artisan(["plank", "ingot", "cloak", "helmet"][index - 3])
-				elif index == 7:
+				if index < 4:
+					changed = game.queue_artisan(["plank", "ingot", "cloak", "helmet"][index])
+				elif index == 4:
 					changed = game.claim_craft()
-				elif index < 11:
-					changed = game.buy_material(index - 8)
+				elif index < 8:
+					changed = game.buy_material(index - 5)
 		if not changed and game.message.is_empty():
 			game.message = shop_block(shop_page, index)
 		return
@@ -2079,14 +2079,8 @@ func shop_block(page: int, index: int) -> String:
 			if index == 6: return "Нужен свиток зачарования"
 			if index == 8: return "Реинкарнация доступна с уровня 100"
 		4:
-			if index < 3:
-				if game.staff.has(index): return "Этот работник уже нанят"
-				if not game.plots.values().has(2): return "Постройте жилой дом"
-				if game.staff.size() >= game.worker_limit(): return "Все рабочие места заняты"
-				if not game.plots.values().has([0, 1, 4][index]): return "Постройте рабочее здание"
-				return game.material_block(2, 0, 12)
-			if index == 7: return "Готовых изделий нет или рюкзак заполнен"
-			if index < 11: return game.material_block(0, 0, [4, 5, 7][index - 8])
+			if index == 4: return "Готовых изделий нет или рюкзак заполнен"
+			if index >= 5 and index < 8: return game.material_block(0, 0, [4, 5, 7][index - 5])
 	return "Действие сейчас недоступно"
 
 func encounter_sprite(at: Vector2, index: int, size: float) -> void:
@@ -2252,17 +2246,15 @@ func draw_shop() -> void:
 			rows.append_array(["Яйцо: скальный птенец", "Приручить лиса · 3д 8з", "Светляк · свиток", "Спутник: " + ("с героем" if game.companion_active and game.companion > 0 else "в убежище"), "Подтвердить сброс уровня" if confirm_rebirth else "Реинкарнация · ур. 100", "Звук: " + ("выкл." if audio_muted else ["тихо", "средне", "громко"][audio_level - 1]), ["Атака", "Оборона", "Поддержка"][game.companion_mode()] + " · ранг %d" % game.companion_rank(), "Бестиарий"])
 			status = "Маршрут: %s · спутник: %s" % [World.ROUTES[game.next_route], ["—", "птенец", "лис", "светляк"][game.companion]]
 		4:
-			for role in range(3):
-				rows.append(Economy.ROLES[role] + (" · нанят" if game.staff.has(role) else " · 2д 12з"))
-			rows.append_array(["Доска · 3 дерева", "Слиток · дерево, руда, 1з", "Плащ · 2 доски, 4з", "Шлем · 2 слитка, камень, 5з", "Забрать изделие ×%d" % game.craft_outputs.size(), "Купить дерево ×3 · 4з", "Купить камень ×3 · 5з", "Купить руду ×2 · 7з"])
-			status = "Доски %d · слитки %d · работники %d/%d" % [game.planks, game.ingots, game.staff.size(), game.worker_limit()]
+			rows = ["Доска · 3 дерева", "Слиток · дерево, руда, 1з", "Плащ · 2 доски, 4з", "Шлем · 2 слитка, камень, 5з", "Забрать изделие ×%d" % game.craft_outputs.size(), "Купить дерево ×3 · 4з", "Купить камень ×3 · 5з", "Купить руду ×2 · 7з"]
+			status = "Доски %d · слитки %d" % [game.planks, game.ingots]
 	for index in range(rows.size()):
 		var bounds := shop_row(index)
 		panel(bounds)
 		var highlighted := shop_page == 2 and index < Forge.ACTIONS.size() and not Forge.block(game, index, shop_socket).is_empty()
 		label_at(bounds.position + Vector2(6, 26), rows[index], 15, bounds.size.x - 12, Color("a9adae") if highlighted else Color("f4e6c3"))
-	label_at(Vector2(45, 510), status, 15, 374)
-	draw_wrapped(Vector2(45, 515), game.message, 14, 365)
+	label_at(Vector2(45, 510), status, 14, 374)
+	draw_fitted_note(Vector2(45, 530), game.message, 14, 365, 29)
 	draw_shop_close()
 
 func draw_shop_close() -> void:
@@ -2298,7 +2290,7 @@ func draw_merchant() -> void:
 			draw_circle(center, 8, Color("796342") if index == 1 else Color("39635b"))
 			label_at(center + Vector2(-4, 4), "−" if index == 1 else "+", 13)
 		label_at(bounds.position + Vector2(30 if index < 3 else 8, 24), captions[index - 1], 15, bounds.size.x - 38)
-	draw_wrapped(Vector2(47, 509), "Повторный тап выбирает другой экземпляр" if game.message.is_empty() else game.message, 14, 367)
+	draw_fitted_note(Vector2(47, 509), "Повторный тап выбирает другой экземпляр" if game.message.is_empty() else game.message, 14, 367, 34)
 	draw_shop_close()
 
 const ABILITY_NAMES := ["Сильный удар", "Искра", "Оберег", "Режим стрельбы", "Команда спутнику"]
@@ -2751,6 +2743,11 @@ func wrapped_height(value: String, size: int, width: float) -> float:
 func draw_wrapped(point: Vector2, value: String, size: int, width: float, ink := Color("f4e6c3")) -> void:
 	draw_multiline_string(font, point, locale.text(value), HORIZONTAL_ALIGNMENT_LEFT, width, size, -1, ink, BODY_WRAP)
 
+func draw_fitted_note(point: Vector2, value: String, size: int, width: float, height: float) -> void:
+	while size > 12 and wrapped_height(value, size, width) > height:
+		size -= 1
+	draw_multiline_string(font, point, locale.text(value), HORIZONTAL_ALIGNMENT_LEFT, width, size, 2, Color("f4e6c3"), BODY_WRAP)
+
 func class_detail_rows(index: int, page: int) -> Array[Dictionary]:
 	var rows: Array[Dictionary] = []
 	var accent := Color("e8cf9c")
@@ -2920,7 +2917,11 @@ func draw_town():
 			for x in range(2, 13):
 				var cell := Vector2i(x, y)
 				if game.can_build_at(cell) and cell.distance_to(town_hero) >= 2:
-					draw_rect(Rect2(Vector2(OLD_TOWN_ORIGIN + cell * TILE) + Vector2(4, 4), Vector2(24, 24)), Color("dabf827a"), false, 1.5)
+					draw_rect(Rect2(Vector2(OLD_TOWN_ORIGIN + cell * TILE) - Vector2(8, 0), Vector2(48, 32)), Color("dabf8265"), false, 1.5)
+		if selected != NO_PLOT and not game.plots.has(selected):
+			var preview := building_bounds(selected)
+			draw_building_sprite(build_choice, preview)
+			draw_rect(preview, Color("e8bd76"), false, 2)
 	for order in game.construction_queue:
 		var bounds := building_bounds(order.cell)
 		draw_rect(bounds, Color("bfa57480"), false, 2)
@@ -2944,42 +2945,22 @@ func draw_town():
 	tile(Vector2(389, 275), 0, 170)
 	world_sprite(Vector2(62, 400), 7, 6)
 	tile(Vector2(117, 305), 3, 170)
-	var workplace := Vector2(240, 320)
-	var started := 0
-	var cycle := 55.0
-	if not game.construction_queue.is_empty():
-		var order: Dictionary = game.construction_queue.front()
-		workplace = building_bounds(order.cell).get_center()
-		started = order.start
-		cycle = float(order.end - order.start)
-	else:
-		var task: int = 4 if not game.production_queue.is_empty() else game.resident_assignment
-		if task == -1:
-			task = 1 if game.production.has(1) else 0
-		for pos in game.plots:
-			if game.plots[pos] == task:
-				workplace = Vector2(OLD_TOWN_ORIGIN + Vector2i(pos) * TILE) + Vector2(0, 17)
-				started = game.timber_at if task == 0 else game.quarry_at
-				break
-	for role in game.staff:
-		for pos in game.plots:
-			var destination_kind: int = 4 if role == 2 else role
-			if game.plots[pos] != destination_kind:
-				continue
-			var post := Vector2(OLD_TOWN_ORIGIN + Vector2i(pos) * TILE)
-			draw_worker(Vector2(192 + role * 14, 339), post + Vector2(2, 12), game.timber_at if role == 0 else game.quarry_at, 55.0, 1 + role)
-	resident_at = draw_worker(Vector2(224, 329), workplace, started, cycle, 0)
+	pixel_sprite(Vector2(224, 329), 0)
+	for cell in game.plots:
+		var role: int = game.plots[cell]
+		if role in [0, 1, 4]:
+			draw_worker(building_bounds(cell).position + Vector2(51, 53), role)
 	pixel_sprite(Vector2(OLD_TOWN_ORIGIN) + hero_display * TILE, 4, movement != null and movement.is_running())
-	pixel_sprite(MERCHANT_BOUNDS.position + Vector2(7, 5), 2)
-	npc_marker(MERCHANT_BOUNDS.get_center() - Vector2(4, 30), "Мира", true)
-	npc_marker(resident_at + Vector2(16, -9), "Тарен", false)
+	var mira := merchant_position()
+	pixel_sprite(mira, 2, true)
+	npc_marker(mira + Vector2(12, -14), "Мира", true)
 	if game.courier_home:
 		encounter_sprite(Vector2(295, 289), 1, 38)
 		npc_marker(Vector2(314, 285), "Рен", false)
 	if not (main_menu or choosing or inventory_open or ability_open or subclass_open or bestiary_open or build_mode):
 		match game.tutorial_step:
 			0: tutorial_focus(Rect2(Vector2(OLD_TOWN_ORIGIN + (TOWN_START + Vector2i.RIGHT) * TILE), Vector2(32, 32)))
-			1: tutorial_focus(MERCHANT_HIT)
+			1: tutorial_focus(merchant_hit())
 			4: tutorial_focus(Rect2(224, 155, 64, 76))
 	if selected != NO_PLOT:
 		draw_set_transform(town_offset())
@@ -2997,16 +2978,23 @@ func npc_marker(center: Vector2, name: String, merchant: bool) -> void:
 			draw_circle(center + Vector2(x, 0), 1.5, Color("b7d6cb"))
 	label_at(center + Vector2(10, 5), name, 13, 42)
 
-func draw_worker(from: Vector2, to: Vector2, started: int, cycle: float, kind: int) -> Vector2:
-	var phase := fposmod(Time.get_unix_time_from_system() - started, cycle) / cycle
-	var amount := phase / 0.3 if phase < 0.3 else 1.0 if phase < 0.65 else clampf(1.0 - (phase - 0.65) / 0.3, 0, 1)
-	var at := from.lerp(to, amount)
-	pixel_sprite(at, kind)
-	if phase >= 0.65 and phase < 0.95:
-		tile(at + Vector2(8, -6), 0, 170, Vector2(18, 18))
-	if phase >= 0.3 and phase < 0.65:
-		draw_rect(Rect2(at + Vector2(18, 8 + roundf(sin(clock * 14) * 4)), Vector2(3, 3)), Color("f2bb80"))
-	return at
+func merchant_position() -> Vector2:
+	return MERCHANT_BOUNDS.position + Vector2(7 + sin(clock * 0.48) * 29, 5 + sin(clock * 0.96) * 6)
+
+func merchant_hit() -> Rect2:
+	return Rect2(merchant_position() - Vector2(5, 20), Vector2(55, 58))
+
+func draw_worker(at: Vector2, role: int) -> void:
+	pixel_sprite(at, 1 if role == 0 else 3)
+	var hand := at + Vector2(22, 18)
+	var swing := sin(clock * 7.0) * 0.8
+	var tip := hand + Vector2(10, -10).rotated(swing)
+	var edge := (tip - hand).normalized().orthogonal()
+	draw_line(hand, tip, Color("99714d"), 2)
+	if role == 1:
+		draw_polyline(PackedVector2Array([tip - edge * 6 + Vector2.DOWN * 2, tip, tip + edge * 6 + Vector2.DOWN * 2]), Color("b1b5b1"), 2)
+	else:
+		draw_line(tip - edge * 2, tip + edge * 5, Color("b1b5b1"), 4)
 
 func build_card(kind: int) -> Rect2:
 	return Rect2(37 + (kind % 2) * 223, 108 + floori(kind / 2.0) * 63, 214, 57)
@@ -3045,11 +3033,11 @@ func draw_building_panel():
 	var kind: int = game.plots[selected]
 	panel(BUILT_PANEL)
 	label_at(Vector2(38, 96), Balance.BUILD_NAMES[kind] + (" II" if game.building_level(kind) == 2 else " I"), 23)
-	draw_wrapped(Vector2(38, 118), BUILD_INFO[kind], 15, 431)
+	draw_wrapped(Vector2(38, 118), BUILD_INFO[kind], 15, 247)
 	var action: String = {3: "Выбрать предмет", 4: "Открыть ремесло"}.get(kind, BUILD_ACTION[kind])
 	panel(Rect2(295, 121, 179, 41))
 	label_at(Vector2(304, 148), action, 16, 160)
-	draw_wrapped(Vector2(39, 164), game.building_bonus_text(kind, building_branch), 15, 430)
+	draw_fitted_note(Vector2(39, 178), game.building_bonus_text(kind, building_branch), 14, 430, 28)
 	if game.building_level(kind) == 1:
 		var cost: Array = Settlement.UPGRADE_COSTS[kind]
 		var reason: String = game.building_upgrade_block(kind)
@@ -3251,8 +3239,9 @@ func draw_dungeon():
 		if (attack_target != null and attack_target == enemy_id) or (pending_ability >= 0 and game.valid_ability_target(pending_ability, pos)) or (throw_item == Balance.Item.KNIFE and game.can_throw_at(pos)):
 			var marker := sprite_at + Vector2(16, -3)
 			draw_polyline(PackedVector2Array([marker + Vector2(-4, -3), marker, marker + Vector2(4, -3)]), Color("e8cc89"), 2.0)
-		if kind == 3:
-			draw_rect(Rect2(sprite_at + Vector2(6, 3), Vector2(20, 3)), Color("e1a962"))
+		if kind == 3 or game.enemies[pos].get("elite", false):
+			var enemy: Dictionary = game.enemies[pos]
+			hud_meter(Rect2(sprite_at + Vector2(-3, -10), Vector2(38, 5)), enemy.hp, enemy.get("max_hp", enemy.hp), Color("dd7566"))
 	var hero_render := Vector2(game.hero) if death_replay() else hero_display
 	var hero_at := Vector2(MAP_ORIGIN) + (hero_render - Vector2(camera_cell)) * TILE
 	if impact_color == Color("ffd69c") and clock - impact_time < 0.12:

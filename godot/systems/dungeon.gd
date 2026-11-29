@@ -142,6 +142,8 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 			var cell: Vector2i = center + offset
 			if tiles.has(cell) and cell not in [exit_pos, stairs] and not chests.has(cell) and not traps.has(cell) and not features.has(cell) and not doors.has(cell):
 				grass[cell] = true
+	for enemy in enemies.values():
+		enemy.max_hp = enemy.hp
 	return {
 		"tall_grass": grass,
 		"tiles": tiles, "enemies": enemies, "loot": loot, "ground": ground, "ground_traits": ground_traits, "doors": doors,
@@ -184,6 +186,10 @@ static func connect_cells(tiles: Dictionary, start: Vector2i, end: Vector2i, hor
 static func add_enemy(enemies: Dictionary, pos: Vector2i, kind: int, depth: int, level: int, run_id: String) -> void:
 	var ordinal := enemies.size()
 	var stats := Balance.enemy_stats(kind, mini(level, 8 + depth / 2) + maxi(0, (depth - 3) / 2), mini(3, depth))
+	var pressure := maxi(0, depth - 5)
+	stats += Vector2i(pressure * (3 if kind == 3 else 1), pressure / 2)
+	if depth >= 6:
+		stats += Vector2i(4, 2)
 	enemies[pos] = {"id": ordinal, "uid": enemy_uid(run_id, depth, ordinal), "kind": kind, "hp": stats.x, "damage": stats.y, "facing": Stealth.initial_facing(ordinal, pos)}
 
 static func door_axis(tiles: Dictionary, pos: Vector2i) -> int:

@@ -50,6 +50,8 @@ static func resolve(game) -> bool:
 			e.last_seen = game.hero
 			e.facing = (game.hero - p).sign()
 		elif not e.get("alert", false):
+			if e.kind != 3 and not e.get("reliquary_guard", false):
+				patrol(game, p, e)
 			continue
 		if e.has("shot_target"):
 			var aimed_cell: Vector2i = e.shot_target
@@ -66,7 +68,7 @@ static func resolve(game) -> bool:
 		if e.get("windup", false):
 			e.windup = false
 			if dist <= 2.3 and detected:
-				var slam := Balance.incoming_damage(e.damage + 3, game.worn[1], game.hero_class, game.perks[2], game.accessory_defense() + (2 if game.ward_turns > 0 else 0) + (3 if game.bracing else 0))
+				var slam := incoming(game, e.damage + 3)
 				game.combat.append({"from": p, "to": game.hero, "damage": slam, "style": 0, "hero_hit": true})
 				game.train(5)
 				game.hp -= slam
@@ -113,5 +115,30 @@ static func resolve(game) -> bool:
 			return false
 	return true
 
+static func patrol(game, pos: Vector2i, enemy: Dictionary) -> void:
+	var phase: int = enemy.get("patrol_phase", enemy.id)
+	enemy.patrol_phase = phase + 1
+	if phase % 3 == 0:
+		return
+	var heading: Vector2i = enemy.get("facing", Vector2i.DOWN)
+	var turn_side := -1 if (phase / 3 + enemy.id) % 2 == 0 else 1
+	var side := Vector2i(-heading.y, heading.x) * turn_side
+	var options := [heading, side, -side, -heading]
+	if phase % 7 == 0:
+		options = [side, heading, -side, -heading]
+	for offset in options:
+		var destination: Vector2i = pos + offset
+		if destination == game.hero or game.enemies.has(destination) or not game.legal(pos, destination):
+			continue
+		enemy.facing = offset
+		if not game.doors.get(destination, true):
+			game.doors[destination] = true
+		else:
+			game.enemies.erase(pos)
+			game.enemies[destination] = enemy
+		return
+
 static func incoming(game, power: int) -> int:
-	return Balance.incoming_damage(power, game.worn[1], game.hero_class, game.perks[2], game.relic_guard() + game.accessory_defense() + int(game.companion_active and game.companion == 1) + (2 if game.ward_turns > 0 else 0) + (3 if game.bracing else 0))
+	var block := (2 if game.ward_turns > 0 else 0) + (3 if game.bracing else 0)
+	var damage: int = Balance.incoming_damage(power, game.worn[1], game.hero_class, game.perks[2], game.relic_guard() + game.accessory_defense() + int(game.companion_active and game.companion == 1) + block)
+	return maxi(damage, maxi(1, (game.floor_no - 2) / 3 + power / 5 - block) if game.floor_no >= 6 else 1)
