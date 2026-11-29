@@ -92,3 +92,10 @@ static func attack_damage(power: int, ranged: bool, hero_class: int, ranged_rank
 
 static func incoming_damage(power: int, mail: bool, hero_class: int, defense: int, armor: int) -> int:
 	return maxi(1, power - int(mail) - defense - class_bonus(hero_class, "guard") - armor)
+
+# Passive armor can absorb up to 55% of a blow. A timed block is applied afterwards.
+static func campaign_incoming_damage(power: int, floor_no: int, armor: int, block: int) -> int:
+	var force := power + (2 if floor_no < 6 else 3)
+	var absorbed := mini(maxi(0, armor), force * 55 / 100)
+	var depth_pressure := (floor_no - 2) / 3 + force / 5 if floor_no >= 6 else 2
+	return maxi(1, maxi(force - absorbed, depth_pressure) - block)

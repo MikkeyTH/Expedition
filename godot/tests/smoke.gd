@@ -491,6 +491,12 @@ func check_hud_safe_area() -> void:
 	verify(hud.hud_safe_insets(Rect2i(0, 80, 1080, 2200), Rect2i(0, 80, 1080, 2200), Vector2(560, 1140)) == Vector4.ZERO, "Window already inset by the system was inset twice")
 
 func check_campaign() -> void:
+	var unarmored := Balance.campaign_incoming_damage(2, 1, 0, 0)
+	var mail := Balance.campaign_incoming_damage(2, 1, 1, 0)
+	verify(unarmored == 4 and mail == 3, "Early armor did not reduce damage correctly")
+	verify(Balance.campaign_incoming_damage(2, 1, 99, 0) == 2, "Stacked armor trivialized early enemies")
+	verify(Balance.campaign_incoming_damage(8, 8, 99, 0) == 5 and Balance.campaign_incoming_damage(8, 8, 99, 3) == 2, "Heavy hits or timed blocks lost their effect")
+
 	var game := Model.new()
 	game.campaign_mode = true
 	game.save_path = "user://campaign-smoke.dat"
