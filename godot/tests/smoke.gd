@@ -490,7 +490,64 @@ func check_hud_safe_area() -> void:
 	verify(hud.hud_safe_insets(Rect2i(84, 0, 2196, 1080), Rect2i(0, 0, 2340, 1080), Vector2(1213.33, 560)) == Vector4(44, 0, 32, 0), "Landscape cutout did not protect both sides")
 	verify(hud.hud_safe_insets(Rect2i(0, 80, 1080, 2200), Rect2i(0, 80, 1080, 2200), Vector2(560, 1140)) == Vector4.ZERO, "Window already inset by the system was inset twice")
 
+func check_campaign() -> void:
+	var game := Model.new()
+	game.campaign_mode = true
+	game.save_path = "user://campaign-smoke.dat"
+	game.prepare_campaign_home()
+	verify(game.workshop and game.plots.values().has(5), "Campaign home services unavailable")
+	game.start_run()
+	verify(game.floor_no == 1 and game.tiles.has(game.stairs) and game.scroll == 0, "First campaign floor was not initialized")
+	game.pending = 13
+	game.record_experience(24)
+	game.use_stairs()
+	verify(not game.base and not game.use_return_scroll() and game.run_experience == 24, "A pre-boss return was possible")
+	game.return_base(false)
+	verify(game.base and game.level > 1 and game.gold == 0 and game.campaign_entry == 1, "Death lost earned experience or banked loot")
+	verify(game.raise_attribute(0), "Unable to train at home")
+	game.start_run()
+	verify(game.attributes[0] == 1 and game.run_experience == 0, "New run lost trained stats or duplicated experience")
+	var found_bosses := {}
+	for floor_number in range(1, 151):
+		game.floor_no = floor_number
+		game.generate(floor_number)
+		var bosses := game.enemies.values().filter(func(enemy): return enemy.kind == 3)
+		verify(game.tiles.has(game.exit_pos) and game.tiles.has(game.stairs), "Campaign floor missing a stair")
+		verify(bosses.size() == int(floor_number % 10 == 0), "Incorrect campaign boss cadence")
+		if not bosses.is_empty():
+			found_bosses[bosses[0].boss_name] = true
+			verify(game.features.values().count("boss_portal") == 1, "Boss floor missing its portal")
+	verify(found_bosses.size() == 15, "Campaign bosses reused names")
+	for floor_number in [10, 50, 100, 150]:
+		game.floor_no = floor_number
+		game.highest_floor = floor_number
+		game.generate()
+		game.hero = game.features.find_key("boss_portal")
+		game.use_stairs()
+		verify(not game.base, "Boss portal opened prematurely")
+		for pos in game.enemies.keys():
+			if game.enemies[pos].kind == 3:
+				game.enemies.erase(pos)
+		game.pending = 5
+		var before: int = game.gold
+		game.use_stairs()
+		verify(game.base and game.gold == before + 5 and game.campaign_entry == mini(floor_number + 1, 141), "Extraction did not bank and advance")
+		game.start_run()
+	game.floor_no = 149
+	game.highest_floor = 149
+	game.generate()
+	game.record_experience(17)
+	game.save_game()
+	var restored := Model.new()
+	restored.campaign_mode = true
+	restored.save_path = game.save_path
+	restored.load_game()
+	verify(not restored.base and restored.floor_no == 149 and restored.run_experience == 17 and restored.attributes[0] == 1, "Active deep campaign failed to reload")
+	DirAccess.remove_absolute(game.save_path)
+	DirAccess.remove_absolute(game.save_path + ".bak")
+
 func _initialize():
+	check_campaign()
 	check_hud_safe_area()
 	check_living_dungeon()
 	check_deep_loot()
@@ -1231,6 +1288,7 @@ func enemy_ids(enemies: Dictionary) -> Array:
 
 func check_scene():
 	var scene = load("res://main.tscn").instantiate()
+	scene.campaign_enabled = false
 	scene.game.save_path = "user://scene-smoke.dat"
 	DirAccess.remove_absolute(scene.game.save_path)
 	DirAccess.remove_absolute(scene.game.save_path + ".bak")

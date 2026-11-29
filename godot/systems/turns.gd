@@ -67,7 +67,7 @@ static func resolve(game) -> bool:
 			continue
 		if e.get("windup", false):
 			e.windup = false
-			if dist <= 2.3 and detected:
+			if dist <= (3.25 if e.get("boss_style", 0) == 2 else 2.3) and detected:
 				var slam := incoming(game, e.damage + 3)
 				game.combat.append({"from": p, "to": game.hero, "damage": slam, "style": 0, "hero_hit": true})
 				game.train(5)
@@ -75,9 +75,9 @@ static func resolve(game) -> bool:
 				if game.hp <= 0:
 					return false
 			continue
-		if (e.kind == 3 or e.get("behavior", -1) == 2) and not e.get("storm", false) and detected and dist <= 1.5:
+		if (e.kind == 3 or e.get("behavior", -1) == 2) and not e.get("storm", false) and detected and dist <= (2.5 if e.get("boss_style", 0) == 2 else 1.5):
 			e.windup = true
-			game.message = "Враг замахивается · отойдите"
+			game.message = "Босс готовит круговой удар · отойдите" if e.get("boss_style", 0) == 2 else "Враг замахивается · отойдите"
 			continue
 		var caster: bool = e.kind == 1 or e.get("storm", false)
 		var ranged: bool = caster and dist <= Balance.CASTER_RANGE + int(e.get("behavior", -1) == 1) and detected

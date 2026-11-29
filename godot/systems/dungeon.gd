@@ -1,13 +1,14 @@
 extends RefCounted
 
+const Campaign = preload("res://systems/campaign.gd")
 const Stealth = preload("res://systems/stealth.gd")
 const Traits = preload("res://systems/item_traits.gd")
 const Encounters = preload("res://systems/encounters.gd")
 const Depths = preload("res://systems/depths.gd")
 const World = preload("res://systems/world.gd")
 const Balance = preload("res://systems/balance.gd")
-const W := 25
-const H := 19
+const W := 37
+const H := 28
 
 static func enemy_uid(run_id: String, floor_no: int, ordinal: int) -> String:
 	return "%s/%d/%d" % [run_id, floor_no, ordinal]
@@ -16,13 +17,18 @@ static func carve(tiles: Dictionary, pos: Vector2i) -> void:
 	if pos.x > 0 and pos.x < W - 1 and pos.y > 0 and pos.y < H - 1:
 		tiles[pos] = true
 
-static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vector2i, floor_no: int, level: int, run_id: String, route := 0, branch := false) -> Dictionary:
+static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vector2i, floor_no: int, level: int, run_id: String, route := 0, branch := false, campaign := false) -> Dictionary:
 	var tiles := {}
 	var neighbors := [[0, 1], [1, 2], [0, 3], [1, 4], [2, 5], [3, 4], [4, 5]]
 	var centers := [Vector2i(4, 4), Vector2i(12, 4), Vector2i(20, 4), Vector2i(4, 13), Vector2i(12, 13), Vector2i(20, 14)]
+	if campaign:
+		centers = [Vector2i(4, 4), Vector2i(16, 4), Vector2i(29, 4), Vector2i(4, 13), Vector2i(16, 13), Vector2i(30, 13), Vector2i(5, 22), Vector2i(17, 22), Vector2i(30, 22)]
+		neighbors = [[0, 1], [1, 2], [2, 5], [5, 4], [4, 3], [3, 6], [6, 7], [7, 8], [1, 4], [4, 7]]
 	var tier := mini(3, floor_no)
 	var deep := route == World.Route.CAVERNS and floor_no > 3
-	var zone := Depths.zone(floor_no)
+	var zone := Depths.zone(Campaign.local_floor(floor_no) if campaign else floor_no)
+	if campaign:
+		zone = posmod(zone + Campaign.region(floor_no) * 7, Depths.ZONES.size())
 	var reliquary := deep and floor_no % 3 == 1
 	var room_kind: String = ["Караульная", "Затопленная кладовая", "Зал хранителя"][tier - 1] if route == World.Route.CAVERNS else World.biome(route, floor_no)
 	if deep:
@@ -38,7 +44,7 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 		neighbors.remove_at(terrain_rng.randi_range(0, neighbors.size() - 1))
 	for index in range(centers.size()):
 		centers[index] += Vector2i(terrain_rng.randi_range(-1, 1), terrain_rng.randi_range(-1, 1))
-	var special_index: int = 1 + zone % 4 if deep else [2, 3, 4][tier - 1]
+	var special_index: int = 7 if campaign and Campaign.is_boss(floor_no) else (1 + zone % 4 if deep else [2, 3, 4][tier - 1])
 	var special := Rect2i()
 	for index in range(centers.size()):
 		var center: Vector2i = centers[index]
@@ -58,13 +64,13 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 	for link in neighbors:
 		connect_cells(tiles, centers[link[0]], centers[link[1]], terrain_rng.randi_range(0, 1) == 0)
 	connect_cells(tiles, exit_pos, centers[0], true)
-	connect_cells(tiles, stairs, centers[5], false)
+	connect_cells(tiles, stairs, centers.back() if campaign else centers[5], false)
 
 	var fork: Vector2i = centers[5] + Vector2i(0, -1)
 	var altar := special.get_center() + Vector2i(-1, -1)
 	var portal := special.get_center() + Vector2i(1, 2) if route != World.Route.CAVERNS else Vector2i(-1, -1)
 	var features := {altar: "altar"}
-	if floor_no == 1 and route != World.Route.ABYSS:
+	if not campaign and floor_no == 1 and route != World.Route.ABYSS:
 		features[fork] = "fork"
 	if portal != Vector2i(-1, -1):
 		features[portal] = "portal"
@@ -90,16 +96,29 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 		enemies[sentry].elite = true
 	for offset in [Vector2i(-2, 1), Vector2i(2, 1)]:
 		traps[special.get_center() + offset] = true
-	if World.boss_at(route, floor_no):
+	if Campaign.is_boss(floor_no) if campaign else World.boss_at(route, floor_no):
 		add_enemy(enemies, special.get_center(), 3, floor_no, level, run_id)
 		enemies[special.get_center()]["storm"] = route == World.Route.ISLANDS
 		enemies[special.get_center()]["boss_route"] = route
+		if campaign:
+			var boss: Dictionary = enemies[special.get_center()]
+			var variant := (0 if floor_no == 10 else rng.randi_range(0, 2))
+			var style := Campaign.boss_style(floor_no, variant)
+			boss.boss_name = Campaign.BOSSES[Campaign.boss_index(floor_no)]
+			boss.boss_art = Campaign.BOSS_ART[Campaign.boss_index(floor_no)]
+			boss.boss_style = style
+			boss.storm = style == 1
+			boss.aimed_shot = style == 1
+			boss.hp += 12 + floor_no / 2
+			boss.damage += floor_no / 20
+			var portal_cell: Vector2i = special.get_center() + Vector2i(1, 2)
+			features[portal_cell] = "boss_portal"
 	var encounter_cell: Vector2i = centers[1 if floor_no % 2 == 1 else 3]
 	if encounter_cell == special.get_center():
 		encounter_cell = centers[0] + Vector2i(1, 0)
 	if not features.has(encounter_cell) and not enemies.has(encounter_cell) and not chests.has(encounter_cell) and not traps.has(encounter_cell):
 		features[encounter_cell] = Encounters.KEYS[(floor_no - 1 + route) % Encounters.KEYS.size()]
-	if World.cavern_checkpoint(route, floor_no):
+	if not campaign and World.cavern_checkpoint(route, floor_no):
 		place_zone_portal(tiles, features, stairs, exit_pos, [enemies, chests, traps])
 	var cells := tiles.keys()
 	for i in range(cells.size() - 1, 0, -1):
@@ -110,7 +129,7 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 	for pos in cells:
 		if pos.distance_to(exit_pos) < 5 or pos == stairs or enemies.has(pos) or chests.has(pos) or traps.has(pos) or features.has(pos):
 			continue
-		if enemies.size() < 5 + tier * 2 + (2 if branch else 0):
+		if enemies.size() < 5 + tier * 2 + (2 if branch else 0) + (4 if campaign else 0):
 			var species := zone * 2 + enemies.size() % 2
 			add_enemy(enemies, pos, Depths.role(species) if deep else enemies.size() % 3, floor_no, level, run_id)
 			if deep:

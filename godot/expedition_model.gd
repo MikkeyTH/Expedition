@@ -107,6 +107,11 @@ var enchant_scrolls := 0
 var inserts := [[0, 0], [0, 0]]
 var forge_mastery := 0
 var auto_tidy := 0
+const Campaign = preload("res://systems/campaign.gd")
+var campaign_mode := false
+var campaign_entry := 1
+var run_experience := 0
+
 const World = preload("res://systems/world.gd")
 var route_kind := 0
 var next_route := 0
@@ -157,7 +162,7 @@ func save_game() -> Error:
 		last_save_error = ERR_INVALID_DATA
 		return last_save_error
 	var state := {
-		"version": SaveStore.VERSION, "run_contract": run_contract, "contract_progress": contract_progress, "courier_following": courier_following, "courier_home": courier_home, "run_id": run_id, "level": level, "xp": xp, "gold": gold, "weapon": weapon,
+		"version": SaveStore.VERSION, "campaign": campaign_mode, "campaign_entry": campaign_entry, "run_experience": run_experience, "run_contract": run_contract, "contract_progress": contract_progress, "courier_following": courier_following, "courier_home": courier_home, "run_id": run_id, "level": level, "xp": xp, "gold": gold, "weapon": weapon,
 		"base": base, "floor_no": floor_no, "pending": pending, "scroll": scroll,
 		"hp": hp, "hero": hero, "tiles": tiles, "seen": seen, "enemies": enemies,
 		"loot": loot, "rng_state": rng.state,
@@ -251,7 +256,7 @@ func restore(state: Dictionary) -> bool:
 	var loaded_route = state.get("route_kind", 0)
 	if not loaded_route is int:
 		return false
-	if loaded_route < 0 or loaded_route >= World.ROUTES.size() or state.floor_no < 1 or not World.allows_depth(loaded_route, state.floor_no):
+	if loaded_route < 0 or loaded_route >= World.ROUTES.size() or state.floor_no < 1 or not (state.floor_no <= Campaign.FLOORS if campaign_mode and state.get("campaign", false) else World.allows_depth(loaded_route, state.floor_no)):
 		return false
 	for key in ["attributes", "mastery"]:
 		if state.has(key):
@@ -463,6 +468,12 @@ func restore(state: Dictionary) -> bool:
 	if not base:
 		ensure_zone_portal()
 	message = "Поселение" if base else "Вылазка восстановлена"
+	if campaign_mode:
+		stairs = Vector2i(34, 24)
+		campaign_entry = clampi(int(state.get("campaign_entry", 1)), 1, Campaign.FLOORS)
+		run_experience = maxi(0, int(state.get("run_experience", 0)))
+		saved_dungeon.clear()
+		scroll = 0
 	if not state.has("plots"):
 		if quarry_at > 0:
 			plots[OLD_PLOTS[4]] = 1
@@ -473,7 +484,22 @@ func restore(state: Dictionary) -> bool:
 		if pos is int and pos >= 0 and pos < OLD_PLOTS.size():
 			plots[OLD_PLOTS[pos]] = plots[pos]
 			plots.erase(pos)
+	if campaign_mode:
+		prepare_campaign_home()
+		if not state.get("campaign", false) and not base:
+			return_base(false)
 	return true
+
+const HOME_FACILITIES := {Vector2i(4, 6): 3, Vector2i(10, 6): 4, Vector2i(10, 9): 5}
+
+func prepare_campaign_home() -> void:
+	if not campaign_mode:
+		return
+	workshop = true
+	for station in HOME_FACILITIES:
+		var kind: int = HOME_FACILITIES[station]
+		if not plots.values().has(kind):
+			plots[station] = kind
 
 func choose_class(index: int) -> bool:
 	if not base or save_write_locked or hero_class >= 0 or index < 0 or index >= Balance.CLASSES.size():
@@ -531,7 +557,7 @@ func attribute_points() -> int:
 	return maxi(0, available)
 
 func can_raise_attribute(index: int) -> bool:
-	return index >= 0 and index < attributes.size() and attribute_points() > 0 and attributes[index] < Progression.ATTRIBUTE_CAPS.get(index, 2147483647)
+	return (base or not campaign_mode) and index >= 0 and index < attributes.size() and attribute_points() > 0 and attributes[index] < Progression.ATTRIBUTE_CAPS.get(index, 2147483647)
 
 func raise_attribute(index: int) -> bool:
 	if not can_raise_attribute(index):
@@ -699,7 +725,7 @@ func generate(seed_value = null):
 		rng.seed = seed_value
 	if run_id.is_empty():
 		run_id = new_run_id()
-	var floor_data := Dungeon.generate(rng, exit_pos, stairs, floor_no, level, run_id, route_kind, branch)
+	var floor_data := Dungeon.generate(rng, exit_pos, stairs, floor_no, level, run_id, route_kind, branch, campaign_mode)
 	tiles = floor_data.tiles
 	enemies = floor_data.enemies
 	loot = floor_data.loot
@@ -729,7 +755,7 @@ func read_floor_features(record: Dictionary) -> void:
 	room_kind = str(record.get("room_kind", ""))
 
 func ensure_zone_portal() -> void:
-	if World.cavern_checkpoint(route_kind, floor_no):
+	if not campaign_mode and World.cavern_checkpoint(route_kind, floor_no):
 		Dungeon.place_zone_portal(tiles, features, stairs, exit_pos, [doors, enemies, chests, traps, loot, ground, tall_grass])
 
 func floor_snapshot() -> Dictionary:
@@ -778,6 +804,12 @@ func update_seen():
 			if visible(pos):
 				seen[pos] = true
 func start_run(resume := false):
+	if campaign_mode:
+		stairs = Vector2i(34, 24)
+		resume = false
+		next_route = World.Route.CAVERNS
+		saved_dungeon.clear()
+		run_experience = 0
 	run_contract = next_contract
 	contract_progress = 1 if run_contract == Contracts.Kind.SCOUT else 0
 	branch = false
@@ -788,7 +820,8 @@ func start_run(resume := false):
 	highest_floor = 1
 	pending_blueprint = false
 	base = false
-	floor_no = 1
+	floor_no = campaign_entry if campaign_mode else 1
+	highest_floor = floor_no
 	floors = {}
 	pending = 0
 	pending_wood = 0
@@ -805,7 +838,7 @@ func start_run(resume := false):
 	hands = banked_hands.duplicate()
 	carried_supplies = banked_supplies.duplicate()
 	worn = equipment.duplicate()
-	scroll = 1
+	scroll = 0 if campaign_mode else 1
 	hp = max_hp()
 	mana = max_mana()
 	power_cooldown = 0
@@ -844,6 +877,8 @@ func refill_starter_supply(item: int, minimum: int) -> void:
 		change_item_count(item, 1)
 
 func use_return_scroll() -> bool:
+	if campaign_mode:
+		return false
 	if base or scroll <= 0:
 		return false
 	scroll -= 1
@@ -852,6 +887,22 @@ func use_return_scroll() -> bool:
 	return true
 
 func return_base(success: bool, completed := false):
+	var earned := 0
+	if campaign_mode:
+		if base:
+			return
+		if success and (not Campaign.is_boss(floor_no) or features.get(hero) != "boss_portal" or enemies.values().any(func(enemy): return enemy.kind == 3)):
+			return
+		completed = true
+		saved_dungeon.clear()
+		floors.clear()
+		earned = run_experience
+		run_experience = 0
+		award_experience(earned)
+		if success:
+			campaign_entry = mini(floor_no + 1, Campaign.FLOORS - 9)
+		else:
+			campaign_entry = Campaign.region_start(campaign_entry)
 	var paid_contract := -1
 	if success and run_contract >= 0 and contract_progress >= Contracts.GOALS[run_contract]:
 		paid_contract = run_contract
@@ -890,12 +941,25 @@ func return_base(success: bool, completed := false):
 		stone += pending_stone
 	else:
 		banked_supplies = carried_supplies.duplicate()
+	if campaign_mode and not success:
+		gear = banked_gear.duplicate()
+		greatswords = banked_greatswords
+		pack_traits = banked_traits.duplicate(true)
+		equipped_traits = banked_equipped_traits.duplicate(true)
+		accessories = banked_accessories.duplicate()
+		accessory_slots = banked_accessory_slots.duplicate()
+		hands = banked_hands.duplicate()
+		worn = equipment.duplicate()
+		potions = banked_supplies[0]
+		knives = banked_supplies[1]
 	courier_following = false
 	pending_wood = 0
 	pending_stone = 0
 	message = Contracts.PAYOUTS[paid_contract] if paid_contract >= 0 else ("Добыча сохранена" if success else "Гибель: добыча потеряна")
 	run_contract = -1
 	contract_progress = 0
+	if campaign_mode:
+		message += " · опыт +%d" % earned
 	pending = 0
 	base = true
 	hp = max_hp()
@@ -1004,6 +1068,8 @@ func step(d:Vector2i):
 				message = "Сундук запечатан. Победите стража сокровищницы."
 			elif can_take_item(item):
 				chest.opened = true
+				if campaign_mode:
+					record_experience(3)
 				advance_contract(Contracts.Kind.SUPPLIES)
 				pending += int(chest.gold)
 				var chest_trait := Traits.create(rng) if item >= Balance.Item.BLADE else {}
@@ -1416,7 +1482,7 @@ func resolve_attack(target: Vector2i, damage: int, style: int, interrupts := fal
 			mana = mini(max_mana(), mana + 1)
 		message = "Внезапный удар · цель застигнута врасплох"
 	combat.append({"from": hero, "to": target, "damage": damage, "style": style, "hero_hit": false, "thrown": thrown, "surprise": surprise, "interrupts": interrupts,
-		"target_id": enemy.get("uid", enemy.id), "target_kind": enemy.kind, "target_species": enemy.get("species", -1), "target_facing": enemy.get("facing", Vector2i.RIGHT).x, "defeated": enemy.hp <= damage})
+		"target_id": enemy.get("uid", enemy.id), "target_kind": enemy.kind, "target_species": enemy.get("boss_art", enemy.get("species", -1)), "target_facing": enemy.get("facing", Vector2i.RIGHT).x, "defeated": enemy.hp <= damage})
 	enemies[target].hp -= damage
 	if enemies[target].hp <= 0:
 		var kind: int = enemies[target].kind
@@ -1444,19 +1510,30 @@ func resolve_attack(target: Vector2i, damage: int, style: int, interrupts := fal
 		if style == 2:
 			mana = mini(max_mana(), mana + specialization_bonus("magic_kill_mana"))
 		pending += (15 if kind == 3 else 3 * mini(12, floor_no)) + 2 * int(perks[6])
-		xp += 8 if kind == 3 else 2
-		while xp >= xp_goal():
-			xp -= xp_goal()
-			level += 1
-			hp = mini(max_hp(), hp + 5)
+		record_experience(15 if kind == 3 and campaign_mode else (8 if kind == 3 else 2))
 		message = ("Хранитель побеждён · чертёж найден" if pending_blueprint else "Мини-босс побеждён") if kind == 3 else "Враг побеждён"
-		if enemy.has("species"):
+		if enemy.has("boss_name"):
+			message = "%s повержен · телепорт открыт" % enemy.boss_name
+		elif enemy.has("species"):
 			var species_key := "species_%d" % enemy.species
 			bestiary[species_key] = bestiary.get(species_key, 0) + 1
 			message = "%s побеждён" % Depths.name_of(enemy.species)
 		elif first_victory:
 			message += " · новая запись в бестиарии"
 	turn(false)
+
+func record_experience(amount: int) -> void:
+	if campaign_mode:
+		run_experience += amount
+	else:
+		award_experience(amount)
+
+func award_experience(amount: int) -> void:
+	xp += amount
+	while xp >= xp_goal():
+		xp -= xp_goal()
+		level += 1
+		hp = mini(max_hp(), hp + 5)
 
 func turn(reset_combat := true):
 	if base:
@@ -1584,6 +1661,13 @@ func use_stairs() -> void:
 	if base:
 		return
 	match features.get(hero, ""):
+		"boss_portal":
+			if enemies.values().any(func(enemy): return enemy.kind == 3):
+				message = "Телепорт откроется после победы над боссом"
+				return
+			combat.clear()
+			return_base(true)
+			return
 		"altar":
 			if hp >= max_hp() and mana >= max_mana():
 				message = "Алтарь пока не нужен"
@@ -1614,21 +1698,36 @@ func use_stairs() -> void:
 			return
 	if hero == exit_pos:
 		if floor_no == earliest_floor():
-			return_base(true)
+			if campaign_mode:
+				message = "Добычу можно вынести через телепорт босса"
+			else:
+				return_base(true)
 		else:
 			enter_floor(floor_no - 1, true)
 	elif hero == stairs:
-		if World.allows_depth(route_kind, floor_no + 1):
+		if campaign_mode:
+			if Campaign.is_boss(floor_no) and enemies.values().any(func(enemy): return enemy.kind == 3):
+				message = "Сначала победите босса этого этажа"
+				return
+			if floor_no % Campaign.REGION_SIZE == 0:
+				message = "Воспользуйтесь телепортом босса"
+				return
+			enter_floor(floor_no + 1, false)
+		elif World.allows_depth(route_kind, floor_no + 1):
 			enter_floor(floor_no + 1, false)
 		else:
 			message = "Это последний ярус. Рядом портал в убежище." if World.cavern_checkpoint(route_kind, floor_no) else "Это последний ярус. Обратно — по лестнице вверх."
 
 func earliest_floor() -> int:
+	if campaign_mode:
+		return maxi(campaign_entry, highest_floor - 9)
 	return maxi(1, highest_floor - World.RETAINED_FLOORS + 1) if route_kind == World.Route.ABYSS else 1
 
 func enter_floor(number: int, ascending: bool, side_path := false):
 	floors[floor_no] = floor_snapshot()
 	floor_no = number
+	if campaign_mode and number > highest_floor:
+		record_experience(4)
 	highest_floor = maxi(highest_floor, number)
 	if run_contract == Contracts.Kind.SCOUT:
 		contract_progress = mini(highest_floor, Contracts.GOALS[run_contract])

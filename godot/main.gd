@@ -53,7 +53,16 @@ const FORGE := Vector2i(11, 7)
 const WORKSHOP := Vector2i(11, 12)
 const QUARRY := Vector2i(7, 11)
 const TOWN_START := Vector2i(7, 7)
+@export var campaign_enabled := true
 var game := Model.new()
+const Campaign = preload("res://systems/campaign.gd")
+const HOME_ROOM := Rect2i(3, 4, 9, 7)
+const HOME_SERVICES := {Vector2i(4, 6): "Кузница", Vector2i(10, 6): "Ремесло", Vector2i(10, 9): "Склад", Vector2i(4, 9): "Развитие"}
+
+func configure_campaign(model) -> void:
+	model.campaign_mode = campaign_enabled
+	model.prepare_campaign_home()
+
 var town_hero := TOWN_START
 var town_seconds := 0.0
 var route: Array[Vector2i] = []
@@ -213,6 +222,7 @@ const HUD_KEYS := [KEY_ENTER, KEY_M, KEY_H, KEY_SPACE, KEY_I, KEY_P, KEY_B, KEY_
 const HUD_NAMES := ["Новая вылазка", "Продолжить данж", "Выпить зелье", "Защита на ход", "Рюкзак", "Продолжить маршрут", "Планировка", "Главное меню", "Способности", "Подсказки", "Бестиарий", "К верхней лестнице", "Быстрый слот 1", "Быстрый слот 2", "Быстрый слот 3"]
 
 func _ready():
+	configure_campaign(game)
 	var settings := ConfigFile.new()
 	if settings.load("user://settings.cfg") == OK:
 		locale.language = "en" if settings.get_value("display", "language", "ru") == "en" else "ru"
@@ -250,11 +260,12 @@ func _ready():
 	refresh()
 
 func refresh():
+	game.prepare_campaign_home()
 	place_hud()
 	enemy_last.clear()
 	for pos in game.enemies:
 		enemy_last[game.enemies[pos].get("uid", game.enemies[pos].id)] = pos
-	buttons[KEY_B].visible = game.base
+	buttons[KEY_B].visible = game.base and not game.campaign_mode
 	buttons[KEY_ESCAPE].visible = true
 	if not main_menu and game.base and game.hero_class < 0:
 		choosing = true
@@ -537,7 +548,7 @@ func command(key):
 		return
 	if choosing or subclass_open:
 		return
-	if key == KEY_B and game.base:
+	if key == KEY_B and game.base and not game.campaign_mode:
 		build_mode = not build_mode
 		selected = NO_PLOT
 		route.clear()
@@ -583,7 +594,7 @@ func command(key):
 		return
 	if Controls.MOVE_KEYS.has(key) and clock < next_step:
 		return
-	var uses_zone_portal: bool = key == KEY_ENTER and not game.base and game.features.get(game.hero) == "zone_portal"
+	var uses_zone_portal: bool = key == KEY_ENTER and not game.base and game.features.get(game.hero) in ["zone_portal", "boss_portal"]
 	if not game.base and clock < effects_until and key != KEY_R and not uses_zone_portal:
 		return
 	if game.base and key == KEY_ENTER and not game.saved_dungeon.is_empty():
@@ -830,10 +841,13 @@ func _unhandled_input(event):
 			elif BUILD_BRANCH.has_point(panel_point) and game.building_level(game.plots[selected]) == 1 and Settlement.SPECIALIZATIONS.has(game.plots[selected]):
 				building_branch = 1 - building_branch
 			return
-		if not build_mode and merchant_hit().has_point(town_point):
+		if game.campaign_mode and HOME_SERVICES.has(target):
+			open_home_service(target)
+			return
+		if not game.campaign_mode and not build_mode and merchant_hit().has_point(town_point):
 			command(KEY_F)
 			return
-		for at in game.plots:
+		for at in ([] if game.campaign_mode else game.plots.keys()):
 			if building_bounds(at).has_point(town_point):
 				route.clear()
 				selected = at
@@ -847,7 +861,7 @@ func _unhandled_input(event):
 			else:
 				game.message = "Эта клетка занята или слишком близко к дороге"
 			return
-		if Rect2(224, 155, 64, 85).has_point(town_point):
+		if not game.campaign_mode and Rect2(224, 155, 64, 85).has_point(town_point):
 			target = GATE
 		if not town_floor(target):
 			return
@@ -863,7 +877,7 @@ func _unhandled_input(event):
 				advance_attack()
 			return
 		attack_target = null
-		if target == game.hero and pending_ability < 0 and throw_item < 0 and game.features.get(target) == "zone_portal":
+		if target == game.hero and pending_ability < 0 and throw_item < 0 and game.features.get(target) in ["zone_portal", "boss_portal"]:
 			command(KEY_ENTER)
 			return
 		if clock < effects_until:
@@ -1561,6 +1575,8 @@ func describe_copy(item: int, copy: int) -> String:
 	return "%s +%d · ур. %d · заточка +%d%s" % [Traits.AFFIXES[instance.affix], instance.rank, instance.level, instance.temper, " · зачаровано" if instance.enchanted else ""]
 
 func town_floor(pos: Vector2i) -> bool:
+	if game.campaign_mode:
+		return HOME_ROOM.grow(-1).has_point(pos)
 	return Rect2i(Vector2i.ZERO, MAP_SIZE).has_point(pos) and not game.plots.has(pos)
 
 func building_bounds(at: Vector2i) -> Rect2:
@@ -1573,7 +1589,29 @@ func town_action(pos: Vector2i):
 		confirm_new_run = false
 		refresh()
 
+func open_home_service(cell: Vector2i) -> void:
+	route.clear()
+	if cell == Vector2i(10, 6):
+		command(KEY_F)
+		shop_page = 1
+	else:
+		command(KEY_I)
+		if inventory_open:
+			storage_tab = cell == Vector2i(10, 9)
+			inventory_page = InventoryPage.DEVELOPMENT if cell == Vector2i(4, 9) else InventoryPage.PACK
+			attribute_tab = cell == Vector2i(4, 9)
+
 func gate_tap(at: Vector2) -> void:
+	if game.campaign_mode:
+		if Rect2(48, 417, 369, 53).has_point(at):
+			gate_open = false
+			ability_open = false
+			command(KEY_ENTER)
+		elif merchant_close_bounds().has_point(at) or not Rect2(28, 146, 456, 409).has_point(at):
+			gate_open = false
+			ability_open = false
+			refresh()
+		return
 	if Rect2(48, 477, 369, 58).has_point(at):
 		game.next_contract = (game.next_contract + 2) % (Contracts.NAMES.size() + 1) - 1
 		queue_redraw()
@@ -1602,6 +1640,15 @@ func gate_tap(at: Vector2) -> void:
 
 func draw_gate() -> void:
 	panel(Rect2(28, 146, 456, 409))
+	if game.campaign_mode:
+		label_at(Vector2(48, 190), "Вылазка", 27, 400)
+		label_at(Vector2(48, 235), Campaign.progress_text(game.campaign_entry), 19, 400)
+		draw_wrapped(Vector2(48, 275), "Побеждайте врагов, открывайте сундуки и исследуйте этажи. Опыт начисляется после вылазки.", 17, 409)
+		draw_wrapped(Vector2(48, 342), "Чтобы вынести добычу, победите босса и войдите в его телепорт.", 17, 409)
+		panel(Rect2(48, 417, 369, 53))
+		label_at(Vector2(60, 452), "Начать вылазку", 20, 340)
+		draw_shop_close()
+		return
 	draw_string(TITLE_FONT, Vector2(47, 186), locale.text("Ворота экспедиций"), HORIZONTAL_ALIGNMENT_LEFT, -1, 25, Color("f4e5c2"))
 	for index in World.ROUTES.size():
 		var bounds := Rect2(48, 211 + index * 48, 416, 42)
@@ -1923,6 +1970,8 @@ func draw_hud():
 	var location := "Убежище" if game.base and not death_replay() else locale.text("%s · этаж %d") % [locale.text(World.biome(game.route_kind, game.floor_no)), game.floor_no]
 	if is_portrait() and (not game.base or death_replay()):
 		location = locale.text("Этаж %d · %s") % [game.floor_no, locale.text(World.biome(game.route_kind, game.floor_no))]
+	if game.campaign_mode:
+		location = "Дом-пещера" if game.base else ("%d/50 · %s" % [Campaign.local_floor(game.floor_no), Campaign.REGIONS[Campaign.region(game.floor_no)]])
 	label_at(Vector2(location_x, 28), location, 19, location_width)
 	var status: String
 	if game.base:
@@ -1931,6 +1980,8 @@ func draw_hud():
 		status = "Оберег %d · ослабление %d" % [game.ward_turns, game.weakened_turns]
 	else:
 		status = locale.text("%dз · %dд · %dк" if is_portrait() else "Добыча · %d зол.  %d дер.  %d кам.") % [game.pending, game.pending_wood, game.pending_stone]
+	if game.campaign_mode and not game.base:
+		status = "Опыт вылазки: %d" % game.run_experience
 	label_at(Vector2(location_x, 53), status, 15, location_width)
 	if not game.base and game.run_contract >= 0:
 		var order := game.run_contract
@@ -1952,7 +2003,7 @@ func draw_hud():
 	elif game.base and notice == "Добро пожаловать":
 		notice = "Коснитесь ворот, чтобы начать вылазку."
 	elif not game.base and notice == "Вылазка началась":
-		notice = "Коснитесь клетки, чтобы идти. Возврат — лестница или свиток."
+		notice = "Добычу можно вынести через телепорт босса." if game.campaign_mode else "Коснитесь клетки, чтобы идти. Возврат — лестница или свиток."
 	var tutorial_active := not (main_menu or choosing or inventory_open or ability_open or subclass_open or bestiary_open or build_mode or selected != NO_PLOT)
 	if throw_item >= 0 and game.last_save_error == OK:
 		notice = game.message
@@ -2000,6 +2051,8 @@ func draw_hud():
 		tutorial_focus(Rect2(buttons[KEY_I].position, HUD_BUTTON_SIZE))
 
 func tutorial_tip() -> String:
+	if game.campaign_mode:
+		return ""
 	if not game.base:
 		return "Коснись клетки, чтобы идти. Враг — цель атаки." if game.tutorial_step < 6 else ""
 	match game.tutorial_step:
@@ -2477,6 +2530,7 @@ func open_slot(index: int) -> void:
 		enter_menu_game()
 		return
 	var loaded := Model.new()
+	configure_campaign(loaded)
 	loaded.save_path = slot_path(index)
 	loaded.rng.randomize()
 	loaded.load_game()
@@ -2503,6 +2557,7 @@ func slot_management_tap(at: Vector2) -> void:
 			return
 		if managed_slot == active_slot:
 			var empty := Model.new()
+			configure_campaign(empty)
 			empty.save_path = slot_path(active_slot)
 			empty.rng.randomize()
 			game = empty
@@ -2541,6 +2596,7 @@ func enter_menu_game() -> void:
 func create_hero() -> void:
 	var index := active_slot if creating_slot < 0 else creating_slot
 	var candidate := Model.new()
+	configure_campaign(candidate)
 	candidate.save_path = game.save_path if index == active_slot else slot_path(index)
 	candidate.rng.randomize()
 	if not replacing_hero:
@@ -2986,7 +3042,34 @@ func town_tile(at: Vector2, index: int, tint := Color.WHITE) -> void:
 func road_at(cell: Vector2i) -> bool:
 	return (cell.x == 7 and cell.y >= 0 and cell.y <= 13) or (cell.y in [7, 12] and cell.x >= 0 and cell.x < MAP_SIZE.x)
 
+func draw_cave_home() -> void:
+	draw_set_transform_matrix(town_view())
+	for y in range(HOME_ROOM.position.y, HOME_ROOM.end.y):
+		for x in range(HOME_ROOM.position.x, HOME_ROOM.end.x):
+			var cell := Vector2i(x, y)
+			var at := Vector2(OLD_TOWN_ORIGIN + cell * TILE)
+			pixel_a_tile(at, posmod(x * 3 + y, 8), int(not HOME_ROOM.grow(-1).has_point(cell)))
+	for cell in HOME_SERVICES:
+		var at := Vector2(OLD_TOWN_ORIGIN + cell * TILE)
+		world_sprite(at, 2 if cell == Vector2i(10, 9) else 5, 6)
+		label_at(at + Vector2(-16, -1), HOME_SERVICES[cell], 13, 100)
+	var bed_at := Vector2(OLD_TOWN_ORIGIN + Vector2i(5, 8) * TILE)
+	draw_rect(Rect2(bed_at, Vector2(24, 38)), Color("3e2d24"))
+	draw_rect(Rect2(bed_at + Vector2(3, 3), Vector2(18, 10)), Color("d4bda2"))
+	draw_rect(Rect2(bed_at + Vector2(3, 15), Vector2(18, 19)), Color("7c6051"))
+	draw_line(bed_at + Vector2(4, 32), bed_at + Vector2(20, 32), Color("a08264"), 2)
+	var gate_at := Vector2(OLD_TOWN_ORIGIN + GATE * TILE)
+	world_sprite(gate_at, 1, 6)
+	label_at(gate_at + Vector2(-15, -3), "Вылазка", 13, 86)
+	torch(Vector2(OLD_TOWN_ORIGIN + Vector2i(5, 4) * TILE), 0.0)
+	torch(Vector2(OLD_TOWN_ORIGIN + Vector2i(9, 4) * TILE), 2.0)
+	pixel_sprite(Vector2(OLD_TOWN_ORIGIN) + hero_display * TILE, 4, movement != null and movement.is_running())
+	draw_set_transform(Vector2.ZERO)
+
 func draw_town():
+	if game.campaign_mode:
+		draw_cave_home()
+		return
 	var camera := town_view()
 	draw_set_transform_matrix(camera)
 	var inverse := camera.affine_inverse()
@@ -3183,6 +3266,8 @@ func draw_dungeon():
 	var mossy_caves: bool = game.route_kind == World.Route.CAVERNS
 	var has_zone_tint: bool = game.route_kind == World.Route.CAVERNS and game.floor_no > 3
 	var zone_tint := Color(Color(Depths.PALETTES[Depths.zone(game.floor_no)]), 0.17)
+	if game.campaign_mode and Campaign.region(game.floor_no) > 0:
+		zone_tint = Color("6baba057") if Campaign.region(game.floor_no) == 1 else Color("815f9f55")
 	var first := Vector2i(camera_cell.floor()).max(Vector2i.ZERO)
 	var last := Vector2i((camera_cell + view_cells()).ceil()).min(Vector2i(Model.W, Model.H))
 	var biome: int = (game.floor_no - 1) % 3
@@ -3277,7 +3362,7 @@ func draw_dungeon():
 				"altar":
 					draw_rect(Rect2(at + Vector2(8, 13), Vector2(16, 12)), Color("826d91"))
 					draw_line(at + Vector2(9, 13), at + Vector2(23, 13), Color("ebc7e8"), 2)
-				"zone_portal":
+				"zone_portal", "boss_portal":
 					var center := at + Vector2(16, 15)
 					draw_circle(center, 11, Color("34625790"))
 					draw_arc(center, 10, 0, TAU, 24, Color("a6eed0"), 2)
@@ -3326,7 +3411,7 @@ func draw_dungeon():
 		var kind: int = game.enemies[pos].kind
 		var enemy_id = game.enemies[pos].get("uid", game.enemies[pos].id)
 		var facing := STEALTH.facing(game.enemies[pos], pos, game.hero)
-		var species: int = game.enemies[pos].get("species", -1)
+		var species: int = game.enemies[pos].get("boss_art", game.enemies[pos].get("species", -1))
 		var pose := combat_pose(pos, false, enemy_id)
 		var motion_phase := enemy_motion_progress(enemy_motion[pos]) if enemy_motion.has(pos) else 1.0
 		var stride := sin(motion_phase * PI)
@@ -3356,11 +3441,15 @@ func draw_dungeon():
 				var corner: Vector2 = aim + offset * 11
 				draw_line(corner, corner - Vector2(offset.x * 5, 0), Color("f0a17b"), 1.8)
 				draw_line(corner, corner - Vector2(0, offset.y * 5), Color("f0a17b"), 1.8)
-		if game.enemies[pos].get("windup", false):
+		if game.enemies[pos].get("windup", false) and game.enemies[pos].get("boss_style", -1) == 2:
+			draw_arc(sprite_at + Vector2(16, 16), TILE * 3.25, 0, TAU, 48, Color("df725b"), 1.25)
+		elif game.enemies[pos].get("windup", false):
 			draw_rect(Rect2(at + Vector2(3, 3), Vector2(26, 26)), Color("df725b"), false, 2)
 		if (attack_target != null and attack_target == enemy_id) or (pending_ability >= 0 and game.valid_ability_target(pending_ability, pos)) or (throw_item == Balance.Item.KNIFE and game.can_throw_at(pos)):
 			var marker := sprite_at + Vector2(16, -3)
 			draw_polyline(PackedVector2Array([marker + Vector2(-4, -3), marker, marker + Vector2(4, -3)]), Color("e8cc89"), 2.0)
+		if game.enemies[pos].has("boss_name"):
+			label_at(sprite_at + Vector2(-20, -15), game.enemies[pos].boss_name, 11, 100)
 		if kind == 3 or game.enemies[pos].get("elite", false):
 			var enemy: Dictionary = game.enemies[pos]
 			hud_meter(Rect2(sprite_at + Vector2(-3, -10), Vector2(38, 5)), enemy.hp, enemy.get("max_hp", enemy.hp), Color("dd7566"))
