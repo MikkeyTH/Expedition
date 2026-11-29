@@ -31,6 +31,8 @@ static func combined_report(previous_session: String, exits: Array[String]) -> S
 	var heading := "Shadows Hero %s · диагностика" % ProjectSettings.get_setting("application/config/version")
 	var device := "%s · %s %s · GPU %s" % [OS.get_model_name(), OS.get_name(), OS.get_version(),
 		RenderingServer.get_video_adapter_name()]
+	var graphics := "Рендерер: %s · API %s" % [RenderingServer.get_current_rendering_method(),
+		RenderingServer.get_video_adapter_api_version()]
 	var system_report := "\n".join(exits) if not exits.is_empty() else "Android не предоставил записи о завершении процесса."
-	return "\n".join([heading, device, "", "Завершения процесса по данным Android:", system_report,
+	return "\n".join([heading, device, graphics, "", "Завершения процесса по данным Android:", system_report,
 		"", "Последние события предыдущего запуска:", previous_session])
