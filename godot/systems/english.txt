@@ -496,3 +496,9 @@ HP %d/%d · ур. %d|HP %d/%d · Lv. %d
 Щит на 3 хода. Разбивает замахи видимых врагов.|Ward for 3 turns. Interrupts visible enemy windups.
 Приём I|Technique I
 Оберег +|Ward +
+Новая игра|New game
+Выберите свободный слот|Choose a free slot
+Выберите сохранение|Choose a save
+Все слоты заняты|All slots are occupied
+Сохранение недоступно|Save unavailable
+В этом слоте нет доступного героя|No available hero in this slot

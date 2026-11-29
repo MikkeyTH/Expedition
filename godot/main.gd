@@ -155,7 +155,7 @@ const Localizer = preload("res://systems/localizer.gd")
 var locale := Localizer.new()
 var frame_limit := 60
 var settings_open := false
-const MENU_SETTINGS := Rect2(261, 510, 155, 54)
+const MENU_SETTINGS := Rect2(96, 510, 320, 54)
 const SETTING_LANGUAGE := [Rect2(48, 225, 198, 53), Rect2(266, 225, 198, 53)]
 const SETTING_FPS := [Rect2(48, 340, 198, 53), Rect2(266, 340, 198, 53)]
 var previous_sound_notice := ""
@@ -171,13 +171,13 @@ var active_slot := 0
 var primary_save_path := ""
 var creating_slot := -1
 var slots_open := false
+var new_game_slots := false
 var slot_cards: Array[Dictionary] = []
 var subclass_open := false
 var subclass_preview := ""
 
 const MENU_PLAY := Rect2(96, 366, 320, 62)
 const MENU_HERO := Rect2(96, 443, 320, 54)
-const MENU_SAVE := Rect2(96, 510, 156, 54)
 var save_notice := ""
 var perk_focus := 0
 var practice_focus := 0
@@ -219,6 +219,7 @@ func _ready():
 		add_child(button)
 	get_viewport().size_changed.connect(update_screen)
 	update_screen()
+	read_slot_cards()
 	refresh()
 
 func refresh():
@@ -443,12 +444,17 @@ func command(key):
 		else:
 			main_menu = not main_menu
 			inventory_open = false
+			if main_menu:
+				read_slot_cards()
 		route.clear()
 		refresh()
 		return
 	if main_menu:
 		if key == KEY_ENTER and not slots_open:
-			enter_menu_game()
+			if has_saved_hero():
+				open_slots(false)
+			else:
+				open_slots(true)
 		return
 	if choosing or subclass_open:
 		return
@@ -682,15 +688,13 @@ func _unhandled_input(event):
 				if slot_bounds(index).has_point(overlay_point):
 					open_slot(index)
 					break
-		elif MENU_PLAY.has_point(overlay_point):
-			enter_menu_game()
+		elif MENU_PLAY.has_point(overlay_point) and has_saved_hero():
+			open_slots(false)
 		elif MENU_HERO.has_point(overlay_point):
-			open_slots()
+			open_slots(true)
 		elif MENU_SETTINGS.has_point(overlay_point):
 			settings_open = true
 			refresh()
-		elif game.hero_class >= 0 and MENU_SAVE.has_point(overlay_point):
-			save_notice = "Игра сохранена" if game.save_game() == OK else "Не удалось сохранить"
 		return
 	if choosing:
 		if OVERLAY_BACK.has_point(overlay_point):
@@ -2172,38 +2176,58 @@ func slot_path(index: int) -> String:
 func slot_bounds(index: int) -> Rect2:
 	return Rect2(60, 205 + index * 105, 392, 84)
 
-func open_slots() -> void:
+func read_slot_cards() -> void:
 	slot_cards.clear()
 	for index in HERO_SLOTS:
 		if index == active_slot and game.hero_class >= 0:
 			slot_cards.append({"hero_class": game.hero_class, "level": game.level, "occupied": true})
 			continue
 		var path := slot_path(index)
-		var occupied := FileAccess.file_exists(path) or FileAccess.file_exists(path + ".bak")
-		var summary := SaveStore.read_snapshot(path) if occupied else {}
-		if summary.is_empty() or int(summary.get("hero_class", -1)) < 0:
-			summary = SaveStore.read_snapshot(path + ".bak") if occupied else {}
-		slot_cards.append({"hero_class": summary.get("hero_class", -1), "level": summary.get("level", 1), "occupied": occupied})
-	slots_open = true
+		var exists := FileAccess.file_exists(path) or FileAccess.file_exists(path + ".bak")
+		var summary := SaveStore.read_snapshot(path) if exists else {}
+		if summary.is_empty() and exists:
+			summary = SaveStore.read_snapshot(path + ".bak")
+		var hero_class := clampi(int(summary.get("hero_class", -1)), -1, Balance.CLASSES.size() - 1)
+		slot_cards.append({"hero_class": hero_class, "level": summary.get("level", 1), "occupied": hero_class >= 0 or (exists and summary.is_empty())})
+
+func has_saved_hero() -> bool:
+	return slot_cards.any(func(card): return card.hero_class >= 0)
+
+func open_slots(create: bool) -> void:
+	read_slot_cards()
+	new_game_slots = create
 	save_notice = ""
+	slots_open = true
+	if create:
+		var free_slot := slot_cards.find_custom(func(card): return not card.occupied)
+		if free_slot < 0:
+			save_notice = "Все слоты заняты"
+		elif not slot_cards.any(func(card): return card.occupied):
+			begin_class_picker(free_slot)
+			slots_open = false
 
 func open_slot(index: int) -> void:
+	var card := slot_cards[index]
+	if new_game_slots:
+		if card.occupied:
+			save_notice = "Выберите свободный слот"
+		else:
+			begin_class_picker(index)
+		return
+	if card.hero_class < 0:
+		save_notice = "В этом слоте нет доступного героя"
+		return
 	if index == active_slot:
 		enter_menu_game()
-	elif not slot_cards[index].occupied:
-		begin_class_picker(index)
+		return
+	var loaded := Model.new()
+	loaded.save_path = slot_path(index)
+	loaded.rng.randomize()
+	loaded.load_game()
+	if loaded.save_write_locked or loaded.hero_class < 0:
+		save_notice = loaded.message
 	else:
-		var loaded := Model.new()
-		loaded.save_path = slot_path(index)
-		loaded.rng.randomize()
-		loaded.load_game()
-		if loaded.save_write_locked:
-			save_notice = loaded.message
-			return
-		if loaded.hero_class < 0:
-			begin_class_picker(index)
-		else:
-			activate_hero(loaded, index)
+		activate_hero(loaded, index)
 
 func begin_class_picker(index: int) -> void:
 	creating_slot = index
@@ -2310,7 +2334,7 @@ func draw_slots() -> void:
 	panel(Rect2(22, 99, 468, 511))
 	panel(OVERLAY_BACK)
 	label_at(Vector2(43, 138), "Назад", 16)
-	label_at(Vector2(60, 182), "Персонажи", 27)
+	label_at(Vector2(60, 182), "Выберите свободный слот" if new_game_slots else "Выберите сохранение", 24, 390)
 	for index in HERO_SLOTS:
 		var card := slot_cards[index]
 		var bounds := slot_bounds(index)
@@ -2322,7 +2346,7 @@ func draw_slots() -> void:
 			label_at(bounds.position + Vector2(82, 61), locale.text("Уровень %d%s") % [card.level, locale.text(" · текущий герой") if index == active_slot else ""], 16)
 		else:
 			label_at(bounds.position + Vector2(18, 37), "Герой %d" % (index + 1), 22)
-			label_at(bounds.position + Vector2(18, 61), "Открыть сохранение" if card.occupied else "Создать персонажа", 16)
+			label_at(bounds.position + Vector2(18, 61), "Сохранение недоступно" if card.occupied else ("Создать персонажа" if new_game_slots else "Свободный слот"), 16)
 	label_at(Vector2(60, 567), save_notice, 16, 392)
 
 func open_subclass() -> void:
@@ -2430,15 +2454,11 @@ func draw_main_menu():
 	draw_string(TITLE_FONT, Vector2(84, 305), "Shadows Hero", HORIZONTAL_ALIGNMENT_CENTER, 344, 46, Color("f4e5c2"))
 	label_at(Vector2(116, 338), ProjectSettings.get_setting("application/config/version") + locale.text(" · Предрелизная сборка"), 17)
 	panel(MENU_PLAY)
-	label_at(Vector2(122, 405), "Начать" if game.hero_class < 0 else "Продолжить", 24)
+	label_at(Vector2(122, 405), "Продолжить", 24, 267, Color("f4e6c3") if has_saved_hero() else Color("9fa6ad"))
 	panel(MENU_HERO)
-	label_at(Vector2(122, 478), "Персонажи", 22)
-
-	if game.hero_class >= 0:
-		panel(MENU_SAVE)
-		label_at(Vector2(108, 544), "Сохранить", 19, 132)
+	label_at(Vector2(122, 478), "Новая игра", 22)
 	panel(MENU_SETTINGS)
-	label_at(Vector2(273, 544), "Настройки", 19, 130)
+	label_at(Vector2(122, 544), "Настройки", 22)
 	if game.save_write_locked:
 		draw_multiline_string(font, Vector2(96, 588), "Сохранение защищено. Запись отключена.", HORIZONTAL_ALIGNMENT_LEFT, 330, 16, 2, Color("edb990"))
 	elif not save_notice.is_empty():
