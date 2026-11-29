@@ -1471,10 +1471,8 @@ func check_scene():
 		scene.game.seen[pos] = true
 	tap.position = Vector2(scene.MAP_ORIGIN) + (Vector2(5.5, 2.5) - scene.camera_cell) * scene.TILE * scene.dungeon_scale
 	scene._unhandled_input(tap)
-	for i in range(8):
-		scene._process(0.15)
-	verify(scene.route_paused and scene.game.doors[Vector2i(3, 2)], "Door did not pause route")
-	scene.command(KEY_P)
+	scene._process(1.0)
+	verify(not scene.route_paused and scene.game.doors[Vector2i(3, 2)] and not scene.route.is_empty(), "Door interrupted the automatic route")
 	var route_before_pan: Array = scene.route.duplicate()
 	var grab := InputEventMouseButton.new()
 	grab.button_index = MOUSE_BUTTON_LEFT
@@ -1781,6 +1779,31 @@ func check_scene():
 		scene.inventory_tap(scene.STORAGE_ACTION.get_center())
 		verify(scene.game.storage.get(0, 0) == 0 and scene.game.item_count(0) == 1, "Warehouse button did not withdraw the item")
 	root.size = original_size
+	scene.main_menu = false
+	scene.slots_open = false
+	scene.inventory_open = false
+	scene.game.base = false
+	scene.game.hero = Vector2i(4, 4)
+	var door := Vector2i(5, 4)
+	var beyond := Vector2i(6, 4)
+	scene.game.tiles = {scene.game.hero: true, door: true, beyond: true}
+	scene.game.doors = {door: false}
+	scene.game.enemies.clear()
+	scene.game.update_seen()
+	scene.route.assign([door, beyond])
+	scene.destination = beyond
+	scene.route_paused = false
+	scene._process(1.0)
+	verify(scene.game.doors[door] and not scene.route_paused and scene.route.front() == door, "Opening the door consumed the route step")
+	scene._process(1.0)
+	scene._process(1.0)
+	verify(scene.game.hero == beyond and scene.route.is_empty(), "Hero did not continue beyond the opened door")
+	scene.game.hero = Vector2i(4, 4)
+	scene.game.doors[door] = false
+	scene.game.enemies[beyond] = {"id": 77, "kind": 3, "hp": 15, "damage": 1}
+	scene.route.assign([door, beyond])
+	scene._process(1.0)
+	verify(scene.route_paused and scene.game.hero == Vector2i(4, 4), "Enemy revealed by opening the door did not pause the route")
 	DirAccess.remove_absolute(original_path)
 	DirAccess.remove_absolute(original_path + ".bak")
 	for slot in range(1, 3):

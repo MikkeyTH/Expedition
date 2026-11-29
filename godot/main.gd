@@ -1887,39 +1887,48 @@ func _process(delta):
 		if route.is_empty():
 			town_action(town_hero)
 		return
-	var threat := false
-	for at in game.enemies:
-		if game.visible(at):
-			threat = true
-			break
+	var known := visible_enemy_ids()
 	var before: Vector2i = game.hero
-	var next: Vector2i = route.pop_front()
-	var target_enemy: bool = game.enemies.has(next)
+	var next: Vector2i = route.front()
+	if game.enemies.has(next):
+		route_paused = true
+		refresh()
+		return
+	var opening_door: bool = not game.doors.get(next, true)
 	var previous_hp: int = game.hp
 	game.step(next - before)
 	play_combat()
-	if target_enemy:
-		show_impact(next, Color("ffd69c"))
-	elif previous_hp > game.hp:
+	if previous_hp > game.hp:
 		show_impact(game.hero, Color("ed826f"))
-	if before != game.hero and not game.base:
+	if game.base:
+		reset_town_after_route()
+	elif game.hero != before:
+		route.pop_front()
 		slide()
 		if game.tutorial_step == 5:
 			set_tutorial_step(6)
-	if game.base:
-		reset_town_after_route()
-	elif ascend_pending and game.hero == game.exit_pos and game.combat.is_empty():
-		command(KEY_ENTER)
-		return
-	elif game.hero != destination and (before == game.hero or not game.combat.is_empty() or (game.traps.get(route.front(), false) if not route.is_empty() else false)):
-		route_paused = true
-	else:
-		for at in game.enemies:
-			if (not threat or game.enemies[at].get("windup", false) or game.enemies[at].has("shot_target")) and game.visible(at) and game.hero != destination:
+	elif not opening_door or not game.doors.get(next, false):
+		route = find_path(destination)
+		if route.is_empty():
+			game.message = "Маршрут недоступен"
+	if not game.base and not route.is_empty():
+		for id in visible_enemy_ids():
+			if not known.has(id):
 				route_paused = true
 				break
+	if not game.base and ascend_pending and game.hero == game.exit_pos and game.combat.is_empty():
+		command(KEY_ENTER)
+		return
 	next_step = clock + STEP_TIME
 	refresh()
+
+func visible_enemy_ids() -> Dictionary:
+	var ids := {}
+	for cell in game.enemies:
+		if game.visible(cell):
+			var enemy: Dictionary = game.enemies[cell]
+			ids[enemy.get("uid", enemy.id)] = true
+	return ids
 
 func reset_town_after_route() -> void:
 	home_focus = Vector2i(-1, -1)
