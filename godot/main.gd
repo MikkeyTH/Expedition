@@ -23,6 +23,7 @@ const HERO_TILE := 128
 const HERO_GRIPS := [Vector2(45, 73), Vector2(57, 71), Vector2(59, 69), Vector2(45, 71), Vector2(49, 77), Vector2(40, 71)]
 const HERO_POSE_OFFSETS := [Vector2.ZERO, Vector2(0, -1), Vector2.ZERO, Vector2(3, -1), Vector2(-3, 0)]
 const HERO_ART = preload("res://art/hero_portraits_128.png")
+const PIXEL_A = preload("res://art/dungeon_pixel_a.png")
 const WORLD_ART = preload("res://art/shadows_world_48.png")
 const DUSK_ART = preload("res://art/shadows_dusk.png")
 const ART_TILE := 48
@@ -3106,9 +3107,13 @@ func draw_enemy_facing(at: Vector2, facing: Vector2i, alerted: bool) -> void:
 	var color := Color("ed8068") if alerted else Color("b4c6a0")
 	draw_colored_polygon(PackedVector2Array([point, tail + flank, tail - flank]), color)
 
+func pixel_a_tile(at: Vector2, col: int, row: int) -> void:
+	draw_texture_rect_region(PIXEL_A, Rect2(at.round(), Vector2.ONE * TILE), Rect2(col * ART_TILE, row * ART_TILE, ART_TILE, ART_TILE))
+
 func draw_dungeon():
 	draw_set_transform(Vector2(MAP_ORIGIN) * (1.0 - dungeon_scale), 0, Vector2.ONE * dungeon_scale)
 	draw_rect(Rect2(Vector2(MAP_ORIGIN), view_cells() * TILE), DungeonLighting.SHADE)
+	var mossy_caves: bool = game.route_kind == World.Route.CAVERNS
 	var has_zone_tint: bool = game.route_kind == World.Route.CAVERNS and game.floor_no > 3
 	var zone_tint := Color(Color(Depths.PALETTES[Depths.zone(game.floor_no)]), 0.17)
 	var first := Vector2i(camera_cell.floor()).max(Vector2i.ZERO)
@@ -3133,7 +3138,10 @@ func draw_dungeon():
 			var terrain_hash := x * 17 + y * 31 + x * y * 5
 			if not game.tiles.has(pos):
 				if game.tiles.has(pos + Vector2i.DOWN):
-					draw_texture_rect_region(MATERIAL_ART, Rect2(at + Vector2(0, 6), Vector2(32, 26)), Rect2(posmod(x, 2) * 48, 96, 48, 63), Color("b8a58e"))
+					if mossy_caves:
+						pixel_a_tile(at, posmod(terrain_hash, 8), 1)
+					else:
+						draw_texture_rect_region(MATERIAL_ART, Rect2(at + Vector2(0, 6), Vector2(32, 26)), Rect2(posmod(x, 2) * 48, 96, 48, 63), Color("b8a58e"))
 					if posmod(terrain_hash, 11) < 2 and game.visible(pos):
 						lamps.append(pos)
 					elif posmod(terrain_hash, 5) == 1:
@@ -3152,7 +3160,10 @@ func draw_dungeon():
 				material = 1
 			elif themed_floor == 13:
 				material = 3
-			draw_material(at, pos, material, Color("ded0bc") if material == 1 else Color.WHITE)
+			if mossy_caves:
+				pixel_a_tile(at, posmod(terrain_hash, 8), 0)
+			else:
+				draw_material(at, pos, material, Color("ded0bc") if material == 1 else Color.WHITE)
 			var vegetation := sin(x * 0.72 + y * 0.42) + sin(y * 0.86 - x * 0.48)
 			if game.tall_grass.has(pos):
 				draw_grass(at, pos, false)
@@ -3170,7 +3181,9 @@ func draw_dungeon():
 				var right_post := Vector2(13, 28) if across else Vector2(28, 13)
 				draw_rect(Rect2(at + left_post, Vector2(5, 4)), Color("a2a19e"))
 				draw_rect(Rect2(at + right_post, Vector2(5, 4)), Color("a2a19e"))
-				if not game.doors[pos]:
+				if not game.doors[pos] and mossy_caves:
+					pixel_a_tile(at, 0 if across else 1, 2)
+				elif not game.doors[pos]:
 					draw_rect(Rect2(at + (Vector2(13, 3) if across else Vector2(3, 13)), Vector2(5, 26) if across else Vector2(26, 5)), Color("b1815c"))
 					draw_rect(Rect2(at + Vector2(15, 15), Vector2(3, 3)), Color("f6ca83"))
 			if pos == game.exit_pos or pos == game.stairs:
@@ -3223,7 +3236,12 @@ func draw_dungeon():
 	for pos in lamps:
 		var at := tile_position(pos)
 		soft_mask(Rect2(at - Vector2(46, 31), Vector2(124, 124)), true)
-		torch(at + Vector2(0, 7), pos.x + pos.y)
+		if mossy_caves:
+			var glow := 38.0 + sin(clock * 8.0 + pos.x + pos.y) * 2.0
+			soft_mask(Rect2(at + Vector2(16, 21) - Vector2.ONE * glow / 2.0, Vector2.ONE * glow), true)
+			pixel_a_tile(at + Vector2(0, 5), 2, 2)
+		else:
+			torch(at + Vector2(0, 7), pos.x + pos.y)
 	dungeon_lighting.update(game)
 	draw_texture_rect(dungeon_lighting.texture, Rect2(tile_position(Vector2i(-1, -1)), Vector2(Model.W + 2, Model.H + 2) * TILE), false)
 	draw_enemy_deaths()
