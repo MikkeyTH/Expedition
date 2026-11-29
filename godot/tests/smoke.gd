@@ -665,7 +665,33 @@ func check_campaign() -> void:
 	DirAccess.remove_absolute(game.save_path)
 	DirAccess.remove_absolute(game.save_path + ".bak")
 
+func check_frost_combat_actions() -> void:
+	var game := Model.new()
+	game.save_path = "user://frost-combat-test.dat"
+	game.base = false
+	game.hero_class = 2
+	game.hero = Vector2i(2, 2)
+	var target := Vector2i(3, 2)
+	game.tiles = {game.hero: true, target: true}
+	game.enemies[target] = {"id": 1, "kind": 3, "hp": 100, "max_hp": 100, "damage": 1, "facing": Vector2i.RIGHT}
+	game.update_seen()
+	game.mana = game.max_mana()
+	game.hero_status.frost = 4
+	game.chill_skip = true
+	var mana_before: int = game.mana
+	verify(game.ability(0, target), "Chilled ability did not consume the skipped turn")
+	verify(game.enemies[target].hp == 100 and game.mana == mana_before and game.power_cooldown == 0, "Chilled ability dealt damage or spent its resources")
+	verify(game.ability(0, target), "Ability could not fire on the next eligible turn")
+	verify(game.enemies[target].hp < 100 and game.mana < mana_before, "Allowed ability did not deal damage and consume mana")
+	game.give_pack_item(Balance.Item.KNIFE, {})
+	var knives_before: int = game.item_count(Balance.Item.KNIFE)
+	verify(game.item_action(Balance.Item.KNIFE, "throw", target), "Chilled knife did not consume the skipped turn")
+	verify(game.item_count(Balance.Item.KNIFE) == knives_before and not game.ground.has(target), "Skipped throw consumed the knife")
+	DirAccess.remove_absolute(game.save_path)
+	DirAccess.remove_absolute(game.save_path + ".bak")
+
 func _initialize():
+	check_frost_combat_actions()
 	check_floor_locks()
 	check_new_items()
 	var render = preload("res://main.gd")
@@ -1892,6 +1918,15 @@ func check_scene():
 		scene.update_screen()
 		await process_frame
 		verify(scene.is_portrait() == portrait, "Storage layout test used the wrong orientation")
+		var wait_button: Button = scene.buttons[KEY_PERIOD]
+		var resume_button: Button = scene.buttons[KEY_P]
+		var attack_button: Button = scene.buttons[KEY_T]
+		var wait_area := Rect2(wait_button.position, wait_button.size)
+		var resume_area := Rect2(resume_button.position, resume_button.size)
+		var attack_area := Rect2(attack_button.position, attack_button.size)
+		verify(not wait_area.intersects(resume_area) and not resume_area.intersects(attack_area), "Turn controls overlap the attack button")
+		verify(scene.get_viewport_rect().encloses(wait_area) and scene.get_viewport_rect().encloses(resume_area), "Turn controls leave the viewport")
+
 		var pack_cell: Rect2 = scene.storage_cell(0, 0)
 		var chest_cell: Rect2 = scene.storage_cell(1, 0)
 		verify(pack_cell.position.y > chest_cell.position.y if portrait else pack_cell.position.x < chest_cell.position.x, "Storage was not above the backpack in portrait or beside it in landscape")

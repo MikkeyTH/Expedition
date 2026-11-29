@@ -16,6 +16,7 @@ const ITEM_ART = preload("res://art/retro_items_48.png")
 const COURIER_AND_RANGED = preload("res://art/courier_and_ranged.png")
 const HELD_ART = preload("res://art/retro_held_48.png")
 const MATERIAL_ART = preload("res://art/ashen_materials_96.png")
+const WARDROBE_LAYERS = preload("res://art/wardrobe_layers_48.png")
 const RETRO_HEROES = preload("res://art/retro_heroes_48.png")
 const RETRO_CAST = preload("res://art/retro_cast_48.png")
 const RETRO_ENEMIES = preload("res://art/retro_enemies_48.png")
@@ -399,7 +400,7 @@ func place_hud():
 	var spacing := 68 if is_portrait() else 74
 	var positions := {
 		KEY_SPACE: Vector2(10, bottom),
-		KEY_P: Vector2(10 + spacing, bottom),
+		KEY_P: Vector2(10 + spacing, bottom - 116),
 		KEY_PERIOD: Vector2(10, bottom - 116),
 		KEY_ENTER: Vector2(10, bottom),
 		KEY_M: Vector2(84, bottom),
@@ -1581,25 +1582,24 @@ func draw_equipped_hero(point: Vector2, size: float, frame: int, tint := Color.W
 	var kind := maxi(0, game.hero_class)
 	var source := Rect2(kind * ART_TILE, frame * ART_TILE, ART_TILE, ART_TILE)
 	draw_texture_rect_region(RETRO_HEROES, Rect2(point, Vector2(size * facing, size)), source, tint)
-	var motion := -0.014 if frame in [3, 7, 10, 14] else 0.0
-	if wardrobe_item(2) == Balance.Item.MAIL:
-		draw_gear_layer(point, size, facing, motion, [Vector2(.35,.45), Vector2(.61,.44), Vector2(.65,.54), Vector2(.58,.65), Vector2(.40,.65), Vector2(.33,.54)], Color("657787") * tint)
-		for row in 3:
-			draw_gear_layer(point, size, facing, motion, [Vector2(.39,.49 + row * .043), Vector2(.59,.49 + row * .043), Vector2(.59,.51 + row * .043), Vector2(.39,.51 + row * .043)], Color("9cabac") * tint)
-	var head := wardrobe_item(3)
-	if head != GearMark.EMPTY:
-		var metal := Color("87614a") if head == 18 else Color("556f6d")
-		draw_gear_layer(point, size, facing, motion, [Vector2(.31,.30), Vector2(.34,.16), Vector2(.43,.11), Vector2(.56,.12), Vector2(.62,.19), Vector2(.64,.29), Vector2(.57,.32), Vector2(.56,.25), Vector2(.40,.25), Vector2(.37,.33)], metal * tint)
-		draw_gear_layer(point, size, facing, motion, [Vector2(.36,.18), Vector2(.44,.13), Vector2(.54,.14), Vector2(.57,.18), Vector2(.42,.18)], Color("b4bcab") * tint)
-	if game.extra_loadout().has(5):
-		draw_gear_layer(point, size, facing, motion, [Vector2(.45,.44), Vector2(.53,.45), Vector2(.56,.49), Vector2(.51,.53), Vector2(.47,.51)], Color("d4ab66") * tint)
+	# These pose-specific overlays use the same pixel grid and facing as the body.
+	var slots := [7, 2, 5, 6, 3, 4, 8, 9, 10, 11, 12]
+	var layers := [5, 0, 3, 4, 1, 2, 6, 7, 8, 9, 9]
+	var colors := [Color("87749e"), Color("a0aebd"), Color("91a0a3"), Color("b88a64"),
+		Color("9aa9ab"), Color("a58363"), Color("edcb79"), Color("d8ad73"), Color("b7bbdf"), Color("9dd5c4"), Color("9cc6e6")]
+	for index in slots.size():
+		var item := wardrobe_item(slots[index])
+		if item == GearMark.EMPTY:
+			continue
+		var layer_rect := source
+		layer_rect.position.x += layers[index] * RETRO_HEROES.get_width()
+		var layer_color: Color = colors[index]
+		if item in [17, 21, 23, 35, 36]:
+			layer_color = Color("9db285")
+		elif item in [18, 25, 30]:
+			layer_color = Color("d3a374")
+		draw_texture_rect_region(WARDROBE_LAYERS, Rect2(point, Vector2(size * facing, size)), layer_rect, layer_color * tint)
 	held_gear(point, wardrobe_item(0), size, tint, frame, facing)
-
-func draw_gear_layer(point: Vector2, size: float, facing: int, motion: float, shape: Array, color: Color) -> void:
-	var fitted := PackedVector2Array()
-	for part: Vector2 in shape:
-		fitted.append(point + Vector2(part.x if facing > 0 else 1.0 - part.x, part.y + motion) * size)
-	draw_colored_polygon(fitted, color)
 
 func wardrobe_tap(at: Vector2) -> void:
 	var item := wardrobe_item(gear_focus)
@@ -1613,7 +1613,7 @@ func wardrobe_tap(at: Vector2) -> void:
 func wardrobe_can_remove(slot: int, item: int) -> bool:
 	if item == GearMark.SEAL:
 		return game.base
-	return slot in VISIBLE_GEAR and item >= 0 and game.can_take_item(item)
+	return slot in VISIBLE_GEAR and item >= 0 and game.can_take_item(item, game.worn_traits().get(slot, {}))
 
 func draw_wardrobe() -> void:
 	var outfit := Rect2(180, 154, 150, 157)

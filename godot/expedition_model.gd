@@ -638,6 +638,8 @@ func ability(action: int, target: Vector2i) -> bool:
 		return false
 	if ability_needs_target(action) and not valid_ability_target(action, target):
 		return false
+	if action in [0, 1, 2, 4] and skip_chilled_action():
+		return true
 	match action:
 		0:
 			use_class_ability(target)
@@ -1579,6 +1581,8 @@ func item_action(item: int, action: String, target: Vector2i) -> bool:
 	elif not can_throw_at(target):
 		message = "Выберите видимую клетку в пределах 5 шагов"
 		return false
+	if action == "throw" and item == Balance.Item.KNIFE and skip_chilled_action():
+		return true
 	var instance := take_pack_item(item)
 	if not instance.is_empty():
 		if not ground_traits.has(target):
@@ -1680,12 +1684,17 @@ func status_damage(actor: Dictionary) -> int:
 			actor[effect] -= 1
 	return damage
 
+func skip_chilled_action() -> bool:
+	if hero_status.get("frost", 0) <= 0 or not chill_skip:
+		return false
+	message = "Мороз · боевое действие пропущено"
+	turn()
+	return true
+
 func attack(target: Vector2i, ranged := false, thrown := 0) -> void:
 	if not enemies.has(target) or (thrown == 0 and (not can_shoot(target) if ranged else not legal(hero, target))):
 		return
-	if hero_status.get("frost", 0) > 0 and chill_skip:
-		message = "Мороз · этот удар пропущен"
-		turn()
+	if thrown == 0 and skip_chilled_action():
 		return
 	hero_status.erase("invisible")
 	var style := shot_style() if ranged else 0
