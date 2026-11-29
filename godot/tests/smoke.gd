@@ -577,6 +577,9 @@ func check_campaign() -> void:
 
 func _initialize():
 	var render = preload("res://main.gd")
+	var cardinal: float = render.duration_for_step(Vector2.RIGHT)
+	var diagonal: float = render.duration_for_step(Vector2.ONE)
+	verify(is_equal_approx(1.0 / cardinal, sqrt(2.0) / diagonal), "Diagonal movement did not match the cardinal speed")
 	var frames := {}
 	for index in range(8):
 		frames[render.walk_frame((index + 0.5) / 8.0, 0)] = true

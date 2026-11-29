@@ -9,17 +9,15 @@ const GRASS_ART = preload("res://art/tall_grass_48.png")
 const CRYPT_ART = preload("res://art/crypt_48.png")
 const DungeonLighting = preload("res://systems/dungeon_lighting.gd")
 var dungeon_lighting := DungeonLighting.new()
-const ENCOUNTER_ART = preload("res://art/encounter_people_128.png")
 const Contracts = preload("res://systems/contracts.gd")
 const Encounters = preload("res://systems/encounters.gd")
 const Depths = preload("res://systems/depths.gd")
-const ENEMY_POSES = preload("res://art/enemy_poses_48.png")
-const DEEP_ENEMY_POSES = preload("res://art/deep_enemy_poses_48.png")
 const RESOURCE_ART = preload("res://art/resource_icons_48.png")
 const ITEM_ART = preload("res://art/shadows_items_48.png")
 const HELD_ART = preload("res://art/shadows_held_48.png")
 const MATERIAL_ART = preload("res://art/ashen_materials_96.png")
 const RETRO_HEROES = preload("res://art/retro_heroes_48.png")
+const RETRO_CAST = preload("res://art/retro_cast_48.png")
 const RETRO_ENEMIES = preload("res://art/retro_enemies_48.png")
 const RETRO_ROOMS = preload("res://art/retro_rooms_48.png")
 const WALK_FRAMES := 8
@@ -68,6 +66,7 @@ var town_hero := TOWN_START
 var town_seconds := 0.0
 var route: Array[Vector2i] = []
 const STEP_TIME := 0.20
+var step_duration := STEP_TIME
 const MAP_HERO_SIZE := 37.0
 var step_started := -1.0
 var step_foot := 0
@@ -649,7 +648,7 @@ func command(key):
 		if not game.base:
 			camera_cell = clamp_camera(hero_display - view_cells() / 2.0)
 	elif before != game.hero:
-		slide()
+		slide(before)
 		if game.tutorial_step == 5:
 			set_tutorial_step(6)
 	refresh()
@@ -664,19 +663,23 @@ func play_sound(name: String) -> void:
 		sfx.stream = sounds[name]
 		sfx.play()
 
-func slide():
+static func duration_for_step(delta: Vector2) -> float:
+	return STEP_TIME * maxf(1.0, delta.length())
+
+func slide(from_cell: Vector2i):
 	var destination_cell := Vector2(town_hero if game.base else game.hero)
 	var horizontal := destination_cell.x - hero_display.x
 	if absf(horizontal) > 0.05:
 		hero_facing = 1 if horizontal > 0.0 else -1
-	next_step = clock + STEP_TIME
+	step_duration = duration_for_step(destination_cell - Vector2(from_cell))
+	next_step = clock + step_duration
 	step_started = clock
 	step_foot = 1 - step_foot
 	play_sound("grass" if game.base or (game.route_kind == World.Route.FRONTIER and game.floor_no == 1) else "stone")
 	if movement:
 		movement.kill()
 	movement = create_tween()
-	var segment := movement.tween_method(show_hero, hero_display, destination_cell, STEP_TIME)
+	var segment := movement.tween_method(show_hero, hero_display, destination_cell, step_duration)
 	if route.is_empty() or route_paused:
 		segment.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
 
@@ -1803,7 +1806,7 @@ func show_impact(pos: Vector2i, color: Color):
 	impact_color = color
 
 func enemy_motion_progress(trace: Array) -> float:
-	return clampf((clock - trace[1]) / STEP_TIME, 0.0, 1.0)
+	return clampf((clock - trace[1]) / (trace[2] if trace.size() > 2 else STEP_TIME), 0.0, 1.0)
 
 func enemy_at_pointer(cell: Vector2i, world_pixels: Vector2) -> Vector2i:
 	# During movement the sprite can still be drawn over its previous cell.
@@ -1840,8 +1843,9 @@ func advance_attack() -> void:
 			if game.base:
 				reset_town_after_route()
 			elif before != game.hero:
-				slide()
-			next_step = clock + STEP_TIME
+				slide(before)
+			else:
+				next_step = clock + STEP_TIME
 			refresh()
 			return
 		break
@@ -1875,8 +1879,9 @@ func _process(delta):
 	if clock < next_step or (not game.base and clock < effects_until):
 		return
 	if game.base:
+		var previous := town_hero
 		town_hero = route.pop_front()
-		slide()
+		slide(previous)
 		if game.tutorial_step == 0:
 			set_tutorial_step(1)
 		if route.is_empty():
@@ -1899,7 +1904,7 @@ func _process(delta):
 		reset_town_after_route()
 	elif game.hero != before:
 		route.pop_front()
-		slide()
+		slide(before)
 		if game.tutorial_step == 5:
 			set_tutorial_step(6)
 	elif not opening_door or not game.doors.get(next, false):
@@ -1914,7 +1919,8 @@ func _process(delta):
 	if not game.base and ascend_pending and game.hero == game.exit_pos and game.combat.is_empty():
 		command(KEY_ENTER)
 		return
-	next_step = clock + STEP_TIME
+	if before == game.hero:
+		next_step = clock + STEP_TIME
 	refresh()
 
 func visible_enemy_ids() -> Dictionary:
@@ -1985,12 +1991,12 @@ func pixel_sprite(point: Vector2, kind: int, moving := false, pose := 0, tint :=
 	soft_mask(Rect2(point + Vector2(0, 22), Vector2(32, 12)))
 	if pose == 0 and moving:
 		if kind == 4:
-			var phase := clampf((clock - step_started) / STEP_TIME, 0, 1)
+			var phase := clampf((clock - step_started) / step_duration, 0, 1)
 			pose = walk_frame(phase, step_foot)
 		else:
 			pose = 1 + int(clock * 11) % 2
 	if kind != 4:
-		draw_texture_rect_region(WORLD_ART, Rect2(point.round(), Vector2(32 * facing, 32)), Rect2((kind + 6) * ART_TILE, (1 + pose) * ART_TILE, ART_TILE, ART_TILE), tint)
+		draw_retro_cast(Rect2(point.round(), Vector2(32 * facing, 32)), [36, 41, 30, 42][kind], pose, tint)
 	else:
 		draw_equipped_hero(point + Vector2((TILE - MAP_HERO_SIZE) * 0.5, 30 - MAP_HERO_SIZE * 119.0 / 128.0), MAP_HERO_SIZE, pose, tint, hero_facing)
 
@@ -2315,7 +2321,7 @@ func shop_block(page: int, index: int) -> String:
 	return "Действие сейчас недоступно"
 
 func encounter_sprite(at: Vector2, index: int, size: float) -> void:
-	draw_texture_rect_region(ENCOUNTER_ART, Rect2(at.round(), Vector2.ONE * size), Rect2(index * 128, 0, 128, 128))
+	draw_retro_cast(Rect2(at.round(), Vector2.ONE * size), [40, 31, 32][index], 0)
 
 func encounter_option_bounds(index: int) -> Rect2:
 	return Rect2(47, 332 + index * 57, 415, 49)
@@ -2368,21 +2374,18 @@ func bestiary_key(index: int) -> String:
 func bestiary_name(index: int) -> String:
 	return Bestiary.ENTRIES[index][0] if index < Bestiary.KEYS.size() else Depths.name_of(index - Bestiary.KEYS.size())
 
+func draw_retro_cast(bounds: Rect2, index: int, pose: int, tint := Color.WHITE) -> void:
+	var tile := pose * 43 + index
+	var source := Rect2((tile % 32) * ART_TILE, (tile / 32) * ART_TILE, ART_TILE, ART_TILE)
+	draw_texture_rect_region(RETRO_CAST, bounds, source, tint)
+
 func enemy_sprite(bounds: Rect2, kind: int, species := -1, tint := Color.WHITE, facing := 1, pose := 0) -> void:
-	if species >= 0 and species < 6:
-		bounds.size.x *= facing
-		draw_texture_rect_region(RETRO_ENEMIES, bounds, Rect2(species * ART_TILE, pose * ART_TILE, ART_TILE, ART_TILE), tint)
-		return
-	var redesign := -1
-	if species < 0:
-		redesign = clampi(kind, 0, 3)
 	bounds.size.x *= facing
-	if redesign >= 0:
-		draw_texture_rect_region(ENEMY_POSES, bounds, Rect2(redesign * ART_TILE, mini(pose, 2) * ART_TILE if pose < 3 else 0, ART_TILE, ART_TILE), tint)
-		return
-	var index := species - 4
-	var source := Rect2((index % 6) * ART_TILE, (pose * 5 + index / 6) * ART_TILE, ART_TILE, ART_TILE)
-	draw_texture_rect_region(DEEP_ENEMY_POSES, bounds, source, tint)
+	if species >= 0 and species < 6:
+		draw_texture_rect_region(RETRO_ENEMIES, bounds, Rect2(species * ART_TILE, pose * ART_TILE, ART_TILE, ART_TILE), tint)
+	else:
+		var index := species - 4 if species >= 6 else 36 + clampi(kind, 0, 3)
+		draw_retro_cast(bounds, index, pose, tint)
 
 func bestiary_sprite(point: Vector2, index: int, size: float) -> void:
 	var species := -1 if index < Bestiary.KEYS.size() else index - Bestiary.KEYS.size()
@@ -3062,10 +3065,11 @@ func play_combat():
 		var id = enemy.get("uid", enemy.id)
 		if enemy_last.has(id) and enemy_last[id] != pos:
 			var start := clock
+			var duration := duration_for_step(Vector2(pos - enemy_last[id]))
 			if impacts.has(id):
 				start = float(impacts[id]) + 0.15
-				turn_end = maxf(turn_end, start + STEP_TIME)
-			enemy_motion[pos] = [enemy_last[id], start]
+				turn_end = maxf(turn_end, start + duration)
+			enemy_motion[pos] = [enemy_last[id], start, duration]
 	effects_until = maxf(effects_until, turn_end)
 
 func combat_pose(cell: Vector2i, is_hero: bool, enemy_id = null) -> int:
@@ -3108,7 +3112,7 @@ func draw_enemy_deaths() -> void:
 		if fall < 1.0:
 			enemy_sprite(bounds, event.target_kind, species, Color(1, 1 - fall * 0.18, 1 - fall * 0.24, 1.0 - fall), facing)
 		if fall > 0.0:
-			enemy_sprite(bounds, event.target_kind, species, Color(1, 1, 1, fall * (1.0 - dissolve)), facing, 21 if species in range(6) else 2)
+			enemy_sprite(bounds, event.target_kind, species, Color(1, 1, 1, fall * (1.0 - dissolve)), facing, 21)
 		if since_hit >= 0.0 and dissolve < 1.0:
 			var count := 15 if spores else 6
 			var dust := Color("cfca80") if spores else Color("da885b")
@@ -3572,15 +3576,9 @@ func draw_dungeon():
 		var body_offset := Vector2(0, TILE - size.y - stride * 3.0)
 		var tint := Color("ffc1ad") if pose == 4 else Color.WHITE
 		soft_mask(Rect2(sprite_at + Vector2(0, 24), Vector2(32, 10)))
-		var enemy_frame := 0
-		if pose == 3:
-			enemy_frame = 1
-		elif pose == 0 and motion_phase > 0.12 and motion_phase < 0.9:
-			enemy_frame = 3 if motion_phase < 0.5 else 4
-		if species in range(6):
-			enemy_frame = retro_combat_frame(pos, false, enemy_id)
-			if enemy_frame == 0 and motion_phase < 1.0:
-				enemy_frame = walk_frame(motion_phase, int(hash(enemy_id) % 2) if enemy_id is String else posmod(enemy_id, 2))
+		var enemy_frame := retro_combat_frame(pos, false, enemy_id)
+		if enemy_frame == 0 and motion_phase < 1.0:
+			enemy_frame = walk_frame(motion_phase, int(hash(enemy_id) % 2) if enemy_id is String else posmod(enemy_id, 2))
 		enemy_sprite(Rect2((sprite_at + body_offset + recoil).round(), size), kind, species, tint, -1 if facing.x < 0 else 1, enemy_frame)
 		draw_enemy_facing(sprite_at, facing, game.enemies[pos].get("alert", false))
 		if game.enemies[pos].get("marked", false):
@@ -3618,7 +3616,7 @@ func draw_dungeon():
 	var tint := Color(1, 1, 1, clampf((effects_until - clock) / 0.36, 0, 1)) if death_replay() else Color.WHITE
 	if game.companion_active and game.companion > 0:
 		var buddy := (hero_at + Vector2(-4, 14 + sin(clock * 8.0) * 3)).round()
-		world_sprite(buddy - Vector2(4, 5), 9 + game.companion, 3, Vector2(18, 18))
+		draw_retro_cast(Rect2(buddy - Vector2(4, 5), Vector2(18, 18)), 32 + game.companion, int(clock * 18) % WALK_FRAMES + 1)
 	var cover_cell := Vector2i(hero_render.round())
 	var in_cover: bool = not game.base and game.tall_grass.has(cover_cell)
 	if in_cover:
