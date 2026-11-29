@@ -17,6 +17,9 @@ static func biome(route: int, depth: int) -> String:
 static func allows_depth(route: int, depth: int) -> bool:
 	return depth >= 1 and (route == Route.ABYSS or depth <= DEPTHS[route])
 
+static func cavern_checkpoint(route: int, depth: int) -> bool:
+	return route == Route.CAVERNS and (depth % 3 == 0 or depth == DEPTHS[Route.CAVERNS])
+
 static func boss_at(route: int, depth: int) -> bool:
 	if route == Route.CAVERNS:
 		return depth == 3 or depth % 5 == 0

@@ -449,6 +449,8 @@ func restore(state: Dictionary) -> bool:
 				banked_supplies = [dungeon.get("potions", 2), dungeon.get("knives", 2)]
 			if not state.has("banked_gear"):
 				banked_gear = dungeon.get("gear", [0, 0])
+	if not base:
+		ensure_zone_portal()
 	message = "Поселение" if base else "Вылазка восстановлена"
 	if not state.has("plots"):
 		if quarry_at > 0:
@@ -711,6 +713,10 @@ func read_floor_features(record: Dictionary) -> void:
 	special_room = record.get("special_room", Rect2i()) if record.get("special_room") is Rect2i else Rect2i()
 	room_kind = str(record.get("room_kind", ""))
 
+func ensure_zone_portal() -> void:
+	if World.cavern_checkpoint(route_kind, floor_no):
+		Dungeon.place_zone_portal(tiles, features, stairs, exit_pos, [doors, enemies, chests, traps, loot, ground, tall_grass])
+
 func floor_snapshot() -> Dictionary:
 	return {
 		"tiles": tiles, "seen": seen, "loot": loot, "ground": ground, "doors": doors, "enemies": enemies,
@@ -804,6 +810,7 @@ func start_run(resume := false):
 		validate_doors()
 		scroll = saved_dungeon.get("scroll", 1)
 		hero = saved_dungeon.get("return_pos", exit_pos)
+		ensure_zone_portal()
 		update_seen()
 	else:
 		run_id = new_run_id()
@@ -912,6 +919,7 @@ func step(d:Vector2i):
 		match features.get(p, ""):
 			"altar": message = "Алтарь · коснитесь клетки ещё раз"
 			"portal": message = "Портал · коснитесь клетки ещё раз"
+			"zone_portal": message = "Портал в убежище · коснитесь клетки ещё раз"
 			"fork": message = "Спуск в крипту · коснитесь клетки ещё раз"
 		if entering_room:
 			message = room_kind
@@ -1469,6 +1477,10 @@ func use_stairs() -> void:
 			message = "Алтарь восстановил силы"
 			turn()
 			return
+		"zone_portal":
+			combat.clear()
+			return_base(true)
+			return
 		"portal":
 			if enemies.values().any(func(enemy): return enemy.kind == 3):
 				message = "Портал закрыт, пока жив хранитель яруса"
@@ -1492,7 +1504,7 @@ func use_stairs() -> void:
 		if World.allows_depth(route_kind, floor_no + 1):
 			enter_floor(floor_no + 1, false)
 		else:
-			message = "Это последний ярус. Обратно — по лестнице вверх."
+			message = "Это последний ярус. Рядом портал в убежище." if World.cavern_checkpoint(route_kind, floor_no) else "Это последний ярус. Обратно — по лестнице вверх."
 
 func earliest_floor() -> int:
 	return maxi(1, highest_floor - World.RETAINED_FLOORS + 1) if route_kind == World.Route.ABYSS else 1
@@ -1511,6 +1523,7 @@ func enter_floor(number: int, ascending: bool, side_path := false):
 		doors = record.doors
 		enemies = record.enemies
 		read_floor_features(record)
+		ensure_zone_portal()
 		floors.erase(number)
 	else:
 		branch = side_path or (branch and not ascending)

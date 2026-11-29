@@ -524,3 +524,5 @@ HP %d/%d · ур. %d|HP %d/%d · Lv. %d
 Вблизи: сбивает замах и поднимает щит.|Melee: interrupts windups and raises a shield.
 Из травы: +3 урона и метка для удара вблизи.|From grass: +3 damage and marks the target for melee.
 Сменить специализацию · %d/2|Change specialization · %d/2
+Портал в убежище · коснитесь клетки ещё раз|Shelter portal · tap the tile again
+Это последний ярус. Рядом портал в убежище.|This is the final floor. The shelter portal is nearby.

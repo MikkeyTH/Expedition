@@ -311,6 +311,11 @@ func check_fifty_floors() -> void:
 						reachable[next] = true
 						queue.append(next)
 			verify(reachable.has(game.stairs) and reachable.size() == game.tiles.size(), "Unreachable floor at %d, seed %d" % [depth, seed_value])
+			var checkpoint = game.features.find_key("zone_portal")
+			if depth % 3 == 0 or depth == 50:
+				verify(checkpoint is Vector2i and reachable.has(checkpoint) and checkpoint != game.stairs and not game.doors.has(checkpoint) and not game.enemies.has(checkpoint) and not game.loot.has(checkpoint), "Missing or blocked checkpoint portal")
+			else:
+				verify(checkpoint == null, "Portal spawned outside the end of a zone")
 			var roster := {}
 			for enemy in game.enemies.values():
 				if enemy.has("species"):
@@ -335,6 +340,24 @@ func check_fifty_floors() -> void:
 	restored.hero = restored.exit_pos
 	restored.use_stairs()
 	verify(restored.floor_no == 49 and restored.floors.has(50), "Deep ascent lost the visited floor")
+	restored.enter_floor(42, true)
+	var old_checkpoint: Vector2i = restored.features.find_key("zone_portal")
+	restored.features.erase(old_checkpoint)
+	restored.pending = 12
+	restored.save_game()
+	restored.load_game()
+	var portal = restored.features.find_key("zone_portal")
+	verify(portal is Vector2i and restored.tiles.has(portal), "Legacy floor 42 did not gain a portal")
+	restored.hero = portal
+	var before_gold: int = restored.gold
+	var before_scroll: int = restored.scroll
+	restored.use_stairs()
+	verify(restored.base and restored.gold == before_gold + 12 and restored.combat.is_empty(), "Zone portal did not evacuate immediately or bank the loot")
+	restored.load_game()
+	restored.start_run(true)
+	verify(restored.floor_no == 42 and restored.hero == portal and restored.features.get(portal) == "zone_portal" and restored.scroll == before_scroll, "Portal resume lost progress or spent a scroll")
+	restored.use_stairs()
+	verify(restored.base and restored.gold == before_gold + 12, "Reusing portal duplicated secured loot")
 	DirAccess.remove_absolute(game.save_path)
 	DirAccess.remove_absolute(game.save_path + ".bak")
 	if failures == 0:

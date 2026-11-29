@@ -527,7 +527,8 @@ func command(key):
 		return
 	if Controls.MOVE_KEYS.has(key) and clock < next_step:
 		return
-	if not game.base and clock < effects_until and key != KEY_R:
+	var uses_zone_portal: bool = key == KEY_ENTER and not game.base and game.features.get(game.hero) == "zone_portal"
+	if not game.base and clock < effects_until and key != KEY_R and not uses_zone_portal:
 		return
 	if game.base and key == KEY_ENTER and not game.saved_dungeon.is_empty():
 		if not confirm_new_run:
@@ -550,7 +551,7 @@ func command(key):
 		if not game.base and game.tutorial_step < 5:
 			set_tutorial_step(5)
 		play_sound("transition")
-		if key == KEY_R or previous_floor != game.floor_no:
+		if key == KEY_R or uses_zone_portal or previous_floor != game.floor_no:
 			effects.clear()
 			effects_until = clock
 		enemy_motion.clear()
@@ -802,6 +803,9 @@ func _unhandled_input(event):
 				advance_attack()
 			return
 		attack_target = null
+		if target == game.hero and pending_ability < 0 and throw_item < 0 and game.features.get(target) == "zone_portal":
+			command(KEY_ENTER)
+			return
 		if clock < effects_until:
 			return
 		if pending_ability >= 0:
@@ -3095,6 +3099,12 @@ func draw_dungeon():
 				"altar":
 					draw_rect(Rect2(at + Vector2(8, 13), Vector2(16, 12)), Color("826d91"))
 					draw_line(at + Vector2(9, 13), at + Vector2(23, 13), Color("ebc7e8"), 2)
+				"zone_portal":
+					var center := at + Vector2(16, 15)
+					draw_circle(center, 11, Color("34625790"))
+					draw_arc(center, 10, 0, TAU, 24, Color("a6eed0"), 2)
+					draw_arc(center, 6, clock * 1.9, clock * 1.9 + PI * 1.4, 14, Color("d1eb9e"), 1.5)
+					draw_rect(Rect2(at + Vector2(7, 25), Vector2(18, 4)), Color("5f827a"))
 				"portal":
 					draw_arc(at + Vector2(16, 15), 10, 0, TAU, 20, Color("75bfc4"), 3)
 				"spent": draw_rect(Rect2(at + Vector2(12, 17), Vector2(8, 4)), Color("57505b"))

@@ -93,6 +93,8 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 		add_enemy(enemies, special.get_center(), 3, floor_no, level, run_id)
 		enemies[special.get_center()]["storm"] = route == World.Route.ISLANDS
 		enemies[special.get_center()]["boss_route"] = route
+	if World.cavern_checkpoint(route, floor_no):
+		place_zone_portal(tiles, features, stairs, exit_pos, [enemies, chests, traps])
 	var cells := tiles.keys()
 	for i in range(cells.size() - 1, 0, -1):
 		var j := rng.randi_range(0, i)
@@ -145,6 +147,23 @@ static func chest_pool(tier: int, branch: bool) -> Array:
 
 static func roll_item(rng: RandomNumberGenerator, pool: Array) -> int:
 	return pool[rng.randi_range(0, pool.size() - 1)]
+
+static func place_zone_portal(tiles: Dictionary, features: Dictionary, stairs: Vector2i, entrance: Vector2i, reserved: Array) -> void:
+	if features.values().has("zone_portal"):
+		return
+	var nearest_distance := 2147483647
+	var best := Vector2i(-1, -1)
+	for cell: Vector2i in tiles:
+		if cell == stairs or cell == entrance or features.has(cell):
+			continue
+		if reserved.any(func(table): return table.has(cell)):
+			continue
+		var distance := cell.distance_squared_to(stairs)
+		if distance < nearest_distance:
+			best = cell
+			nearest_distance = distance
+	if best != Vector2i(-1, -1):
+		features[best] = "zone_portal"
 
 static func connect_cells(tiles: Dictionary, start: Vector2i, end: Vector2i, horizontal_first: bool) -> void:
 	var at := start
