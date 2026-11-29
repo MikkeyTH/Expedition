@@ -113,6 +113,7 @@ var branch := false
 var companion_xp := {}
 var companion_modes := {}
 var companion_timer := 0
+const Bestiary = preload("res://systems/bestiary.gd")
 var bestiary := {}
 
 const Specializations = preload("res://systems/specializations.gd")
@@ -1200,6 +1201,8 @@ func attack(target: Vector2i, ranged := false, thrown := 0) -> void:
 func resolve_attack(target: Vector2i, damage: int, style: int) -> void:
 	combat.clear()
 	var enemy: Dictionary = enemies[target]
+	var entry := Bestiary.key_for(enemy.kind, route_kind)
+	damage += Bestiary.bonus(entry, style)
 	combat.append({"from": hero, "to": target, "damage": damage, "style": style, "hero_hit": false,
 		"target_id": enemy.get("uid", enemy.id), "target_kind": enemy.kind, "defeated": enemy.hp <= damage})
 	enemies[target].hp -= damage
@@ -1211,7 +1214,7 @@ func resolve_attack(target: Vector2i, damage: int, style: int) -> void:
 			pending_frontier_clear = true
 		if kind == 3 and not relic_blueprint:
 			pending_blueprint = true
-		var entry: String = "boss_%d" % route_kind if kind == 3 else str(kind)
+		var first_victory := not bestiary.has(entry)
 		bestiary[entry] = int(bestiary.get(entry, 0)) + 1
 		if companion_active and companion > 0:
 			companion_xp[companion] = int(companion_xp.get(companion, 0)) + (3 if kind == 3 else 1)
@@ -1234,6 +1237,8 @@ func resolve_attack(target: Vector2i, damage: int, style: int) -> void:
 			level += 1
 			hp = mini(max_hp(), hp + 5)
 		message = ("Хранитель побеждён · чертёж найден" if pending_blueprint else "Мини-босс побеждён") if kind == 3 else "Враг побеждён"
+		if first_victory:
+			message += " · новая запись в бестиарии"
 	turn(false)
 
 func turn(reset_combat := true):

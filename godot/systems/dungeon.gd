@@ -25,8 +25,11 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 		terrain_rng.seed = 0x53484F52
 	if branch:
 		neighbors = [[0, 3], [3, 4], [4, 1], [1, 2], [2, 5]]
-	elif route != World.Route.CAVERNS:
+	elif route != World.Route.CAVERNS or terrain_rng.randf() < 0.7:
+		# Removing one edge from the two loops leaves all six rooms connected.
 		neighbors.remove_at(terrain_rng.randi_range(0, neighbors.size() - 1))
+	for index in range(centers.size()):
+		centers[index] += Vector2i(terrain_rng.randi_range(-1, 1), terrain_rng.randi_range(-1, 1))
 	var special_index: int = [2, 3, 4][tier - 1]
 	var special := Rect2i()
 	for index in range(centers.size()):
@@ -37,7 +40,11 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 		var room := Rect2i(center - half, half * 2 + Vector2i.ONE)
 		for y in range(room.position.y, room.end.y):
 			for x in range(room.position.x, room.end.x):
-				carve(tiles, Vector2i(x, y))
+				var at := Vector2i(x, y)
+				var offset := (at - center).abs()
+				var cut_corner := index != special_index and (index + tier) % 3 == 0 and offset == half
+				if not cut_corner:
+					carve(tiles, at)
 		if index == special_index:
 			special = room
 	for link in neighbors:
@@ -45,7 +52,7 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 	connect_cells(tiles, exit_pos, centers[0], true)
 	connect_cells(tiles, stairs, centers[5], false)
 
-	var fork := Vector2i(21, 12)
+	var fork: Vector2i = centers[5] + Vector2i(0, -1)
 	var altar := special.get_center() + Vector2i(-1, -1)
 	var portal := special.get_center() + Vector2i(1, 2) if route != World.Route.CAVERNS else Vector2i(-1, -1)
 	var features := {altar: "altar"}
@@ -61,7 +68,7 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 	var ground_traits := {}
 	var doors := {}
 	var chest_pos := special.get_center() + Vector2i(1, -1)
-	var chests := {chest_pos: {"gold": Balance.CHEST_GOLD[tier - 1] + (8 if branch else 0), "item": Balance.CHEST_ITEMS[tier - 1], "opened": false}}
+	var chests := {chest_pos: {"gold": Balance.CHEST_GOLD[tier - 1] + (8 if branch else 0), "item": roll_item(rng, chest_pool(tier, branch)), "opened": false}}
 	var traps := {}
 	for offset in [Vector2i(-2, 1), Vector2i(2, 1)]:
 		traps[special.get_center() + offset] = true
@@ -86,11 +93,10 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 				enemies[pos].damage += 1
 		elif loot.size() < 9:
 			loot[pos] = {"kind": loot.size() % 3, "count": rng.randi_range(3, 9) * tier}
-		elif ground.size() < 4:
-			var drops := [Balance.Item.BLADE, Balance.Item.MAIL, Balance.Item.KNIFE]
-			drops.append(5 + rng.randi_range(0, 7) if ground.size() == 3 else 5)
-			var item: int = drops[ground.size()]
-			ground[pos] = {item: 1}
+		elif ground.size() < 5 + int(branch):
+			var pool := [0, 1, 2, 3, 5, 6, 7, 8] if ground.is_empty() else [0, 1, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+			var item := roll_item(rng, pool)
+			ground[pos] = {item: rng.randi_range(1, 3) if item == Balance.Item.KNIFE else 1}
 			if item >= 2:
 				ground_traits[pos] = {item: [Traits.create(rng, "%s:%d:%d:%d" % [run_id, floor_no, pos.x, pos.y])]}
 	for pos in tiles:
@@ -102,6 +108,14 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 		"tiles": tiles, "enemies": enemies, "loot": loot, "ground": ground, "ground_traits": ground_traits, "doors": doors,
 		"chests": chests, "traps": traps, "special_room": special, "room_kind": room_kind, "features": features, "branch": branch,
 	}
+
+static func chest_pool(tier: int, branch: bool) -> Array:
+	if branch:
+		return [3, 4, 9, 10, 11, 12]
+	return [[0, 2, 5, 6, 8], [3, 7, 8, 9, 11], [4, 9, 10, 11, 12]][tier - 1]
+
+static func roll_item(rng: RandomNumberGenerator, pool: Array) -> int:
+	return pool[rng.randi_range(0, pool.size() - 1)]
 
 static func connect_cells(tiles: Dictionary, start: Vector2i, end: Vector2i, horizontal_first: bool) -> void:
 	var at := start

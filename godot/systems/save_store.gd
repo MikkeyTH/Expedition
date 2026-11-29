@@ -98,7 +98,7 @@ static func valid_floor(record: Dictionary, require_terrain: bool) -> bool:
 		var chest = record.chests[pos]
 		if not chest is Dictionary or not chest.get("gold") is int or not chest.get("item") is int or not chest.get("opened") is bool:
 			return false
-		if chest.gold < 0 or chest.item not in [0, 2, 3, 4]:
+		if chest.gold < 0 or chest.item < 0 or chest.item >= Balance.ITEM_NAMES.size():
 			return false
 	for floor_id in record.get("floors", {}):
 		var floor_data = record.floors[floor_id]

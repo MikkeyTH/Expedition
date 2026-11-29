@@ -129,6 +129,8 @@ func _initialize():
 	model.save_path = "user://smoke.dat"
 	DirAccess.remove_absolute(model.save_path)
 	DirAccess.remove_absolute(model.save_path + ".bak")
+	var chest_items := {}
+	var ground_items := {}
 	for depth in range(1, 4):
 		model.floor_no = depth
 		for seed_value in range(100):
@@ -147,6 +149,11 @@ func _initialize():
 			verify(reachable.has(model.stairs) and reachable.size() == model.tiles.size(), "Unreachable tiles: %d" % seed_value)
 			verify(model.chests.size() == 1 and model.traps.size() == 2 and not model.room_kind.is_empty(), "Missing special room features")
 			verify(model.chests.keys().all(func(pos): return reachable.has(pos) and model.special_room.has_point(pos)), "Special chest is unreachable")
+			chest_items[model.chests.values()[0].item] = true
+			for stack in model.ground.values():
+				for item in stack:
+					ground_items[item] = true
+			verify(model.features.keys().all(func(pos): return reachable.has(pos)), "Interaction is outside generated terrain")
 			var types := {}
 			for enemy in model.enemies.values():
 				types[enemy.kind] = true
@@ -155,6 +162,7 @@ func _initialize():
 			model.generate(seed_value)
 			verify(snapshot == model.floor_snapshot(), "Seed changed floor contents")
 			verify(reachable.size() == model.tiles.size() and model.tiles.keys().all(func(pos): return reachable.has(pos)), "Seed changed the layout")
+	verify(chest_items.size() >= 10 and ground_items.size() == Balance.ITEM_NAMES.size(), "Dungeon loot pools did not cover the expected range")
 	model.floor_no = 1
 	model.hero = Vector2i(1, 1)
 	model.tiles = {model.hero: true, Vector2i(2, 2): true}
@@ -416,7 +424,7 @@ func check_branches_combat_and_companion() -> void:
 	game.save_path = "user://branch-companion-smoke.dat"
 	game.select_route(1)
 	game.start_run()
-	var fork := Vector2i(21, 12)
+	var fork: Vector2i = game.features.find_key("fork")
 	verify(game.tiles.has(fork) and game.features[fork] == "fork", "Branch entrance is missing")
 	game.hero = fork
 	game.use_stairs()
@@ -627,7 +635,7 @@ func check_specializations() -> void:
 				loaded.enemies = {loaded.hero + Vector2i.RIGHT: {"id": 99, "kind": 0, "hp": 1, "damage": 1}}
 				var before := loaded.mana
 				verify(loaded.ability(1, loaded.hero + Vector2i.RIGHT), "Mage could not cast Spark")
-				verify(loaded.combat[0].damage == (10 if option.id == "fire" else 6), "Fire bonus failed")
+				verify(loaded.combat[0].damage == (12 if option.id == "fire" else 8), "Fire bonus failed")
 				verify(loaded.mana == before - (1 if option.id == "necromancer" else 3), "Necromancer did not regain mana on kill")
 				verify(loaded.potion_healing() == (22 if option.id == "healer" else 14), "Healer bonus failed")
 			DirAccess.remove_absolute(game.save_path)
@@ -1127,6 +1135,41 @@ func check_scene():
 	tap.position = scene.overlay_offset() + scene.slot_bounds(0).get_center()
 	scene._unhandled_input(tap)
 	verify(scene.game.save_path == original_path and scene.game.hero_class == 1 and scene.game.level == 2 and not scene.game.base and scene.game.run_id == saved_id, "Switching profiles lost the original expedition")
+	scene.game.tiles = {Vector2i(5, 5): true, Vector2i(6, 5): true, Vector2i(7, 5): true}
+	scene.game.hero = Vector2i(5, 5)
+	scene.game.seen = scene.game.tiles.duplicate()
+	scene.game.doors.clear()
+	scene.game.traps.clear()
+	scene.game.loot.clear()
+	scene.game.ground.clear()
+	scene.game.chests.clear()
+	scene.game.hands[0] = Balance.Item.BLADE
+	scene.game.bestiary.clear()
+	var enemy_cell := Vector2i(7, 5)
+	scene.game.enemies = {enemy_cell: {"id": 77, "uid": "queued-target", "kind": 0, "hp": 1, "damage": 1}}
+	scene.dungeon_scale = 1.0
+	scene.camera_cell = Vector2(0, 2)
+	scene.effects_until = scene.clock + 0.1
+	scene.next_step = scene.clock
+	scene.enemy_motion = {enemy_cell: [Vector2i(7, 4), scene.clock]}
+	tap.position = Vector2(scene.MAP_ORIGIN) + (Vector2(7.5, 4.5) - scene.camera_cell) * scene.TILE
+	scene._unhandled_input(tap)
+	verify(scene.attack_target == "queued-target", "Enemy tap during animation was dropped")
+	scene._process(0.11)
+	verify(scene.game.hero == Vector2i(6, 5), "Queued melee did not approach the enemy")
+	scene._process(1.0)
+	verify(scene.game.bestiary.get("0", 0) == 1 and scene.attack_target == null, "Queued attack did not unlock the bestiary entry")
+	verify(scene.buttons[KEY_J].visible, "Bestiary HUD button is hidden during play")
+	scene.command(KEY_J)
+	scene.bestiary_tap(scene.bestiary_row(1).get_center())
+	verify(scene.bestiary_open and scene.bestiary_entry == -1, "Undefeated enemy entry opened")
+	scene.bestiary_tap(scene.bestiary_row(0).get_center())
+	verify(scene.bestiary_entry == 0, "Defeated enemy card did not open")
+	scene.command(KEY_ESCAPE)
+	var journal_reload := Model.new()
+	journal_reload.save_path = scene.game.save_path
+	journal_reload.load_game()
+	verify(journal_reload.bestiary.get("0", 0) == 1, "Bestiary unlock was lost on reload")
 	for slot in range(1, 3):
 		DirAccess.remove_absolute(scene.slot_path(slot))
 		DirAccess.remove_absolute(scene.slot_path(slot) + ".bak")

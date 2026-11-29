@@ -380,3 +380,29 @@ HP %d/%d · ур. %d|HP %d/%d · Lv. %d
 Тяжёлый меч · +4 урона.|Heavy sword · damage +4.
 Лук в свободном слоте|Bow in the empty weapon slot
 Посох в свободном слоте|Staff in the empty weapon slot
+Откроется после победы|Unlocks after defeating this enemy
+Побед: %d|Defeated: %d
+К списку|Back to list
+Слизень|Slime
+Заклинатель|Spellcaster
+Дозорный|Sentry
+Хранитель|Guardian
+Хранитель Северной тропы|Northern Trail Guardian
+Грозовой хранитель|Storm Guardian
+Хранитель Разлома|Rift Guardian
+Густая слизь собирается вокруг тёплых жил в камне.|Thick slime gathers around warm veins in the rock.
+Подземный колдун ослабляет путников проклятием.|This underground mage weakens travelers with a curse.
+Бывший страж продолжает обходить опустевшие коридоры.|A former guard that still patrols abandoned corridors.
+Каменный страж охраняет нижние залы пещер.|This stone sentinel guards the lower cavern halls.
+Дозорный древних ворот, переживший зиму и падение крепости.|An ancient gatekeeper that survived the winter and the fall of its fortress.
+Грозы небесных островов оживили броню этого стража.|The storms of the sky islands brought this guardian's armor to life.
+В его броне застряли осколки глубинных пород.|Shards from the depths are lodged in its armor.
+Уязвимость: магия, +2 урона. Держите дистанцию: слизень атакует вблизи.|Weakness: magic deals 2 extra damage. Keep your distance from its melee attacks.
+Уязвимость: стрельба и ножи, +2 урона. Прячьтесь за углами: ему нужна линия обзора.|Weakness: arrows and knives deal 2 extra damage. Break line of sight around corners.
+Уязвимость: магия, +2 урона. После обнаружения дозорный преследует героя.|Weakness: magic deals 2 extra damage. The sentry pursues you once alerted.
+Уязвимость: стрельба и ножи, +2 урона. Увидев замах, отойдите дальше двух клеток или за стену.|Weakness: arrows and knives deal 2 extra damage. When it winds up, retreat beyond two tiles or behind a wall.
+Уязвимость: магия, +2 урона. После замаха у вас есть ход, чтобы уйти за угол.|Weakness: magic deals 2 extra damage. Once it winds up, you have a turn to duck around a corner.
+Уязвимость: ближний бой, +2 урона. Идите через укрытия: на открытом месте он бьёт магией.|Weakness: melee deals 2 extra damage. Approach through cover to avoid its spell.
+Уязвимость: магия, +2 урона. Не оставайтесь рядом после предупреждения о замахе.|Weakness: magic deals 2 extra damage. Back away when it winds up.
+%dз · %dд · %dк · %dр|%dg · %dw · %ds · %do
+%dз · %dд · %dк|%dg · %dw · %ds
