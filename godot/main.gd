@@ -12,9 +12,8 @@ var dungeon_lighting := DungeonLighting.new()
 const Contracts = preload("res://systems/contracts.gd")
 const Encounters = preload("res://systems/encounters.gd")
 const Depths = preload("res://systems/depths.gd")
-const RESOURCE_ART = preload("res://art/resource_icons_48.png")
-const ITEM_ART = preload("res://art/shadows_items_48.png")
-const HELD_ART = preload("res://art/shadows_held_48.png")
+const ITEM_ART = preload("res://art/retro_items_48.png")
+const HELD_ART = preload("res://art/retro_held_48.png")
 const MATERIAL_ART = preload("res://art/ashen_materials_96.png")
 const RETRO_HEROES = preload("res://art/retro_heroes_48.png")
 const RETRO_CAST = preload("res://art/retro_cast_48.png")
@@ -148,6 +147,10 @@ var clock := 0.0
 var impact_at := Vector2i.ZERO
 var impact_time := -1.0
 var impact_color := Color.WHITE
+var class_potion_tick := -1
+var class_potion_at := -10.0
+var class_brace_tick := -1
+var class_brace_at := -10.0
 var enemy_motion := {}
 var enemy_last := {}
 var effects: Array[Dictionary] = []
@@ -1234,11 +1237,7 @@ func pack_bounds(index: int) -> Rect2:
 	return Rect2(46 + (index % columns) * width, 399 + floori(float(index) / columns) * 44, width - 4, 40)
 
 func resource_sprite(point: Vector2, kind: int, size: Vector2) -> void:
-	if kind == 0:
-		item_sprite(point, 15, size)
-	else:
-		var source := Rect2((kind - 1) * ART_TILE, 0, ART_TILE, ART_TILE)
-		draw_texture_rect_region(RESOURCE_ART, Rect2(point.round(), size), source)
+	item_sprite(point, 15 if kind == 0 else 16 + kind, size)
 
 func item_sprite(point: Vector2, item: int, size := Vector2(32, 32), tint := Color.WHITE, mirror := false) -> void:
 	var source := Rect2((item % 8) * ART_TILE, floori(item / 8.0) * ART_TILE, ART_TILE, ART_TILE)
@@ -1389,7 +1388,8 @@ func draw_inventory():
 		label_at(Vector2(48, 518), "В этой категории нет предметов", 16, 416)
 	if not game.base and game.scroll > 0:
 		panel(PACK_SCROLL)
-		label_at(PACK_SCROLL.position + Vector2(9, 21), "Свиток возвращения ×1 · Использовать", 15, 397)
+		item_sprite(PACK_SCROLL.position + Vector2(6, 2), 20, Vector2(25, 25))
+		label_at(PACK_SCROLL.position + Vector2(40, 21), "Свиток возвращения ×1 · Использовать", 15, 367)
 	elif game.tutorial_step == 3 and not slots.is_empty():
 		draw_rect(pack_bounds(0).grow(2), Color("e7be79"), false, 2)
 		label_at(Vector2(49, 601), "Коснись предмета, чтобы увидеть действия", 15, 416)
@@ -2499,7 +2499,11 @@ func draw_shop() -> void:
 		var bounds := shop_row(index)
 		panel(bounds)
 		var highlighted := shop_page == 2 and index < Forge.ACTIONS.size() and not Forge.block(game, index, shop_socket).is_empty()
-		label_at(bounds.position + Vector2(6, 26), rows[index], 15, bounds.size.x - 12, Color("a9adae") if highlighted else Color("f4e6c3"))
+		var material_icon := 21 if shop_page == 1 and index in [5, 7] else (22 if shop_page == 1 and index in [6, 8] else (23 if shop_page == 4 and index == 1 else -1))
+		if material_icon >= 0:
+			item_sprite(bounds.position + Vector2(5, 6), material_icon, Vector2(25, 25))
+		var text_x := 35 if material_icon >= 0 else 6
+		label_at(bounds.position + Vector2(text_x, 26), rows[index], 15, bounds.size.x - text_x - 6, Color("a9adae") if highlighted else Color("f4e6c3"))
 	label_at(Vector2(45, 510), status, 14, 374)
 	draw_fitted_note(Vector2(45, 530), game.message, 14, 365, 29)
 	draw_shop_close()
@@ -3035,6 +3039,14 @@ func draw_class_info(index: int) -> void:
 		draw_wrapped(row.at, row.text, row.size, row.width, row.color)
 
 func play_combat():
+	if class_potion_tick != game.potion_visual_tick:
+		class_potion_tick = game.potion_visual_tick
+		if game.potion_visual_tick > 0:
+			class_potion_at = clock
+	if class_brace_tick != game.brace_visual_tick:
+		class_brace_tick = game.brace_visual_tick
+		if game.brace_visual_tick > 0:
+			class_brace_at = clock
 	if not game.combat.is_empty():
 		var first: Dictionary = game.combat[0]
 		var style: int = first.style
@@ -3407,6 +3419,35 @@ func pixel_a_tile(at: Vector2, col: int, row: int) -> void:
 func retro_room_tile(at: Vector2, col: int, row: int) -> void:
 	draw_texture_rect_region(RETRO_ROOMS, Rect2(at.round(), Vector2.ONE * TILE), Rect2(col * ART_TILE, row * ART_TILE, ART_TILE, ART_TILE))
 
+func draw_class_feedback(at: Vector2, pose: int) -> void:
+	var grip := at + Vector2(16 + hero_facing * 9, 14)
+	match game.hero_class:
+		0:
+			var block_age := clock - class_brace_at
+			if block_age >= 0.0 and block_age < 0.35:
+				draw_arc(at + Vector2(16, 14), 15, -1.05 + (PI if hero_facing < 0 else 0.0), 1.05 + (PI if hero_facing < 0 else 0.0), 9, Color(0.90, 0.82, 0.66, 1.0 - block_age / 0.35), 2.0)
+		2:
+			if pose >= 9 and pose <= 16:
+				soft_mask(Rect2(grip - Vector2(12, 15), Vector2(24, 24)), true)
+				for i in range(3):
+					var ember := grip + Vector2(hero_facing * (i * 3), -posmod(pose + i * 3, 10))
+					draw_rect(Rect2(ember.round(), Vector2(2, 2)), Color("f9b46a"))
+		3:
+			if pose >= 11 and pose <= 15:
+				var reach := float(pose - 10) * 2.1
+				draw_line(grip, grip + Vector2(reach * hero_facing, -reach * 0.34), Color("e5edff"), 1.0)
+		4:
+			var age := (clock - class_potion_at) / 0.6
+			if age >= 0.0 and age < 1.0:
+				for i in range(5):
+					var bubble := at + Vector2(16, 22 - age * 23) + Vector2.from_angle(float(i) * TAU / 5.0 + age * 2.0) * (4 + age * 8)
+					draw_rect(Rect2(bubble.round(), Vector2(2, 2)), Color(0.47, 0.93, 0.73, 1.0 - age))
+		5:
+			if game.ward_turns > 0:
+				for i in range(4):
+					var spark := at + Vector2(16, 18) + Vector2.from_angle(clock * 2.1 + float(i) * TAU / 4.0) * 14.0
+					draw_rect(Rect2(spark.round(), Vector2(2, 2)), Color("bce993"))
+
 func draw_dungeon():
 	draw_set_transform(map_origin() * (1.0 - dungeon_scale), 0, Vector2.ONE * dungeon_scale)
 	draw_rect(Rect2(map_origin(), view_cells() * TILE), DungeonLighting.SHADE)
@@ -3619,11 +3660,15 @@ func draw_dungeon():
 		draw_retro_cast(Rect2(buddy - Vector2(4, 5), Vector2(18, 18)), 32 + game.companion, int(clock * 18) % WALK_FRAMES + 1)
 	var cover_cell := Vector2i(hero_render.round())
 	var in_cover: bool = not game.base and game.tall_grass.has(cover_cell)
-	if in_cover:
+	if in_cover and game.hero_class == 1:
+		tint *= Color("434767e6")
+	elif in_cover:
 		tint.a *= 0.55
 	if not game.base and game.courier_following:
 		encounter_sprite(hero_at + Vector2(25, 7), 1, 28)
 	pixel_sprite(hero_at, 4, movement != null and movement.is_running(), hero_pose, tint)
+	if not game.base:
+		draw_class_feedback(hero_at, hero_pose)
 	if in_cover:
 		draw_grass(tile_position(cover_cell), cover_cell, true)
 	if not game.base and game.tutorial_step == 5 and not (main_menu or inventory_open or ability_open or subclass_open or bestiary_open):

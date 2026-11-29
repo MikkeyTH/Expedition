@@ -1578,6 +1578,9 @@ func upgrade_weapon() -> void:
 	message = "Оружие улучшено"
 	save_game()
 
+var potion_visual_tick := 0
+var brace_visual_tick := 0
+
 func potion_healing() -> int:
 	return Balance.POTION_HEAL + specialization_bonus("heal") + Balance.class_bonus(hero_class, "heal") + 6 * int(perks[4])
 
@@ -1590,6 +1593,7 @@ func drink_potion() -> void:
 	if extra_loadout().has(9):
 		ward_turns = maxi(ward_turns, 2)
 	train(Progression.Practice.ALCHEMY)
+	potion_visual_tick += 1
 	message = "Зелье выпито"
 	turn()
 
@@ -1597,6 +1601,7 @@ func brace() -> void:
 	if base:
 		return
 	bracing = true
+	brace_visual_tick += 1
 	message = "Защита поднята на этот ход"
 	turn()
 
