@@ -38,7 +38,7 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 		centers = layout.centers.duplicate()
 		neighbors = layout.edges
 	var tier := mini(3, floor_no)
-	var deep := route == World.Route.CAVERNS and floor_no > 3
+	var deep := route == World.Route.CAVERNS and (floor_no > 3 or campaign)
 	var zone := Depths.zone(Campaign.local_floor(floor_no) if campaign else floor_no)
 	if campaign:
 		zone = posmod(zone + Campaign.region(floor_no) * 7, Depths.ZONES.size())

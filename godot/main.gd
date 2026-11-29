@@ -9,7 +9,6 @@ const GRASS_ART = preload("res://art/tall_grass_48.png")
 const CRYPT_ART = preload("res://art/crypt_48.png")
 const DungeonLighting = preload("res://systems/dungeon_lighting.gd")
 var dungeon_lighting := DungeonLighting.new()
-const BODY_ART = preload("res://art/hero_bodies_128.png")
 const ENCOUNTER_ART = preload("res://art/encounter_people_128.png")
 const Contracts = preload("res://systems/contracts.gd")
 const Encounters = preload("res://systems/encounters.gd")
@@ -20,10 +19,10 @@ const RESOURCE_ART = preload("res://art/resource_icons_48.png")
 const ITEM_ART = preload("res://art/shadows_items_48.png")
 const HELD_ART = preload("res://art/shadows_held_48.png")
 const MATERIAL_ART = preload("res://art/ashen_materials_96.png")
-const HERO_TILE := 128
-const HERO_GRIPS := [Vector2(45, 73), Vector2(57, 71), Vector2(59, 69), Vector2(45, 71), Vector2(49, 77), Vector2(40, 71)]
-const HERO_POSE_OFFSETS := [Vector2.ZERO, Vector2(0, -1), Vector2.ZERO, Vector2(3, -1), Vector2(-3, 0)]
-const HERO_ART = preload("res://art/hero_portraits_128.png")
+const RETRO_HEROES = preload("res://art/retro_heroes_48.png")
+const RETRO_ENEMIES = preload("res://art/retro_enemies_48.png")
+const RETRO_ROOMS = preload("res://art/retro_rooms_48.png")
+const WALK_FRAMES := 8
 const PIXEL_A = preload("res://art/dungeon_pixel_a.png")
 const WORLD_ART = preload("res://art/shadows_world_48.png")
 const DUSK_ART = preload("res://art/shadows_dusk.png")
@@ -677,7 +676,9 @@ func slide():
 	if movement:
 		movement.kill()
 	movement = create_tween()
-	movement.tween_method(show_hero, hero_display, destination_cell, STEP_TIME).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	var segment := movement.tween_method(show_hero, hero_display, destination_cell, STEP_TIME)
+	if route.is_empty() or route_paused:
+		segment.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
 
 func show_hero(pos: Vector2):
 	hero_display = pos
@@ -1487,39 +1488,33 @@ func wardrobe_icon(point: Vector2, item: int, size: float) -> void:
 	if item != GearMark.EMPTY:
 		item_sprite(point, icons.get(item, item), Vector2.ONE * size)
 
-func hand_pivot(pose: int) -> Vector2:
-	return HERO_GRIPS[maxi(0, game.hero_class)] + HERO_POSE_OFFSETS[pose]
-
-func held_gear(point: Vector2, item: int, size: float, tint: Color, pose: int, facing: int) -> void:
+func held_gear(point: Vector2, item: int, size: float, tint: Color, frame: int, facing: int) -> void:
 	var columns := {Balance.Item.BLADE: 0, Balance.Item.GREATSWORD: 1, GearMark.BOW: 2, GearMark.STAFF: 3}
 	if not columns.has(item):
 		return
-	var mirrored := facing < 0
-	var pivot := hand_pivot(pose)
-	if mirrored:
-		pivot.x = HERO_TILE - pivot.x
-	var image_size := size * (0.88 if item == Balance.Item.GREATSWORD else 0.74)
-	var grip := Vector2(0.75 if mirrored else 0.25, 28.0 / ART_TILE)
-	var at := point + pivot * (size / HERO_TILE) - grip * image_size
+	var grip_x: float = [0.72, 0.75, 0.70, 0.73, 0.75, 0.74][maxi(0, game.hero_class)]
+	var pivot := Vector2(grip_x, 0.61)
+	if frame >= 9 and frame <= 16:
+		pivot.x += sin(float(frame - 9) / 7.0 * PI - 0.7) * 0.045
+	if facing < 0:
+		pivot.x = 1.0 - pivot.x
+	var image_size := size * (0.73 if item == Balance.Item.GREATSWORD else 0.61)
+	var grip := Vector2(0.75 if facing < 0 else 0.25, 28.0 / ART_TILE)
+	var at := point + pivot * size - grip * image_size
 	var source := Rect2(int(columns[item]) * ART_TILE, 0, ART_TILE, ART_TILE)
 	draw_texture_rect_region(HELD_ART, Rect2(at.round(), Vector2(image_size * facing, image_size)), source, tint)
 
-func draw_equipped_hero(point: Vector2, size: float, pose: int, tint := Color.WHITE, facing := 1) -> void:
-	var outfit := int(wardrobe_item(2) == Balance.Item.MAIL) + 2 * int(wardrobe_item(3) == 5) + 4 * int(wardrobe_item(7) == 9)
-	var main_hand := wardrobe_item(0)
-	var row := pose + 5 * outfit
-	var source := Rect2(maxi(0, game.hero_class) * HERO_TILE, row * HERO_TILE, HERO_TILE, HERO_TILE)
-	draw_texture_rect_region(BODY_ART, Rect2(point.round(), Vector2(size * facing, size)), source, tint)
-	if main_hand != GearMark.EMPTY:
-		held_gear(point, main_hand, size, tint, pose, facing)
-		# Draw the hand back over the wrap of the handle.
-		var cutout := Rect2(hand_pivot(pose) - Vector2(6, 4), Vector2(12, 10))
-		var origin := cutout.position
-		if facing < 0:
-			origin.x = HERO_TILE - cutout.end.x
-		var pixel_scale := size / HERO_TILE
-		var hand_at := point + origin * pixel_scale
-		draw_texture_rect_region(BODY_ART, Rect2(hand_at.round(), Vector2(cutout.size.x * facing, cutout.size.y) * pixel_scale), Rect2(source.position + cutout.position, cutout.size), tint)
+func draw_equipped_hero(point: Vector2, size: float, frame: int, tint := Color.WHITE, facing := 1) -> void:
+	var kind := maxi(0, game.hero_class)
+	var source := Rect2(kind * ART_TILE, frame * ART_TILE, ART_TILE, ART_TILE)
+	draw_texture_rect_region(RETRO_HEROES, Rect2(point.round(), Vector2(size * facing, size)), source, tint)
+	if wardrobe_item(2) == Balance.Item.MAIL:
+		var shoulder := point + Vector2(0.42 if facing > 0 else 0.53, 0.43) * size
+		draw_rect(Rect2(shoulder.round(), Vector2(0.09, 0.11) * size), Color("66727c") * tint)
+		draw_rect(Rect2(shoulder.round(), Vector2(0.09, 0.035) * size), Color("c8d3d7") * tint)
+	if wardrobe_item(3) == 5:
+		item_sprite(point + Vector2(0.37, 0.05) * size, 5, Vector2.ONE * size * 0.28, tint, facing < 0)
+	held_gear(point, wardrobe_item(0), size, tint, frame, facing)
 
 func wardrobe_tap(at: Vector2) -> void:
 	var item := wardrobe_item(gear_focus)
@@ -1984,22 +1979,23 @@ func world_sprite(point: Vector2, index: int, row: int, size := Vector2(32, 32),
 	draw_texture_rect_region(WORLD_ART, Rect2(point.round(), size), Rect2(index * ART_TILE, row * ART_TILE, ART_TILE, ART_TILE), tint)
 
 func hero_sprite(point: Vector2, index: int, pose: int, size: Vector2, tint := Color.WHITE):
-	draw_texture_rect_region(HERO_ART, Rect2(point.round(), size), Rect2(index * HERO_TILE, pose * HERO_TILE, HERO_TILE, HERO_TILE), tint)
+	draw_texture_rect_region(RETRO_HEROES, Rect2(point.round(), size), Rect2(index * ART_TILE, pose * ART_TILE, ART_TILE, ART_TILE), tint)
 
 func pixel_sprite(point: Vector2, kind: int, moving := false, pose := 0, tint := Color.WHITE, facing := 1):
 	soft_mask(Rect2(point + Vector2(0, 22), Vector2(32, 12)))
 	if pose == 0 and moving:
 		if kind == 4:
 			var phase := clampf((clock - step_started) / STEP_TIME, 0, 1)
-			if phase >= 0.12 and phase <= 0.90:
-				pose = 1 + step_foot
-			point.y -= sin(phase * PI) * 2.3
+			pose = walk_frame(phase, step_foot)
 		else:
 			pose = 1 + int(clock * 11) % 2
 	if kind != 4:
 		draw_texture_rect_region(WORLD_ART, Rect2(point.round(), Vector2(32 * facing, 32)), Rect2((kind + 6) * ART_TILE, (1 + pose) * ART_TILE, ART_TILE, ART_TILE), tint)
 	else:
 		draw_equipped_hero(point + Vector2((TILE - MAP_HERO_SIZE) * 0.5, 30 - MAP_HERO_SIZE * 119.0 / 128.0), MAP_HERO_SIZE, pose, tint, hero_facing)
+
+static func walk_frame(phase: float, foot: int) -> int:
+	return 1 + posmod(clampi(floori(phase * WALK_FRAMES), 0, WALK_FRAMES - 1) + foot * 4, WALK_FRAMES)
 
 func soft_mask(bounds: Rect2, glow := false):
 	draw_texture_rect(SOFT_LIGHT, bounds, false, Color("edb66b60") if glow else Color("07091380"))
@@ -2367,17 +2363,19 @@ func bestiary_row(index: int) -> Rect2:
 	return Rect2(47, 207 + index * 44, 418, 40)
 
 func bestiary_key(index: int) -> String:
-	return Bestiary.KEYS[index] if index < Bestiary.KEYS.size() else "species_%d" % (index - Bestiary.KEYS.size() + 2)
+	return Bestiary.KEYS[index] if index < Bestiary.KEYS.size() else "species_%d" % (index - Bestiary.KEYS.size())
 
 func bestiary_name(index: int) -> String:
-	return Bestiary.ENTRIES[index][0] if index < Bestiary.KEYS.size() else Depths.name_of(index - Bestiary.KEYS.size() + 2)
+	return Bestiary.ENTRIES[index][0] if index < Bestiary.KEYS.size() else Depths.name_of(index - Bestiary.KEYS.size())
 
 func enemy_sprite(bounds: Rect2, kind: int, species := -1, tint := Color.WHITE, facing := 1, pose := 0) -> void:
+	if species >= 0 and species < 6:
+		bounds.size.x *= facing
+		draw_texture_rect_region(RETRO_ENEMIES, bounds, Rect2(species * ART_TILE, pose * ART_TILE, ART_TILE, ART_TILE), tint)
+		return
 	var redesign := -1
 	if species < 0:
 		redesign = clampi(kind, 0, 3)
-	elif species < 4:
-		redesign = [0, 2, 4, 5][species]
 	bounds.size.x *= facing
 	if redesign >= 0:
 		draw_texture_rect_region(ENEMY_POSES, bounds, Rect2(redesign * ART_TILE, mini(pose, 2) * ART_TILE if pose < 3 else 0, ART_TILE, ART_TILE), tint)
@@ -2387,7 +2385,7 @@ func enemy_sprite(bounds: Rect2, kind: int, species := -1, tint := Color.WHITE, 
 	draw_texture_rect_region(DEEP_ENEMY_POSES, bounds, source, tint)
 
 func bestiary_sprite(point: Vector2, index: int, size: float) -> void:
-	var species := -1 if index < Bestiary.KEYS.size() else index - Bestiary.KEYS.size() + 2
+	var species := -1 if index < Bestiary.KEYS.size() else index - Bestiary.KEYS.size()
 	enemy_sprite(Rect2(point, Vector2.ONE * size), index, species)
 
 func bestiary_tap(at: Vector2) -> void:
@@ -2404,7 +2402,7 @@ func bestiary_tap(at: Vector2) -> void:
 	else:
 		for row in range(7):
 			var index := bestiary_page * 7 + row
-			if index < 39 and bestiary_row(row).has_point(at) and game.bestiary.get(bestiary_key(index), 0) > 0:
+			if index < Bestiary.KEYS.size() + Depths.SPECIES.size() * 2 and bestiary_row(row).has_point(at) and game.bestiary.get(bestiary_key(index), 0) > 0:
 				bestiary_entry = index
 				break
 
@@ -2414,7 +2412,7 @@ func draw_bestiary() -> void:
 	if bestiary_entry < 0:
 		for row in range(7):
 			var index := bestiary_page * 7 + row
-			if index >= 39:
+			if index >= Bestiary.KEYS.size() + Depths.SPECIES.size() * 2:
 				break
 			var bounds := bestiary_row(row)
 			var total: int = game.bestiary.get(bestiary_key(index), 0)
@@ -2439,7 +2437,7 @@ func draw_bestiary() -> void:
 			draw_wrapped(Vector2(48, 318), entry[1], 18, 410)
 			draw_wrapped(Vector2(48, 395), entry[2], 18, 410, Color("ead096"))
 		else:
-			var species := bestiary_entry - Bestiary.KEYS.size() + 2
+			var species := bestiary_entry - Bestiary.KEYS.size()
 			var zone: int = species / 2
 			draw_wrapped(Vector2(48, 318), "%s · этажи %d–%d" % [Depths.ZONES[zone], zone * 3 + 1, mini(zone * 3 + 3, 50)], 18, 410)
 			var tips := ["Подходит для внезапной атаки со спины.", "Дальнобойный заклинатель замечает вас через открытые проходы.", "Уходите с линии удара при замахе.", "Устойчив к стрелам и ножам. Попробуйте ближний бой.", "Забирает 1 ману при попадании.", "Спрячьтесь за углом, чтобы сбить преследование."]
@@ -3083,6 +3081,17 @@ func combat_pose(cell: Vector2i, is_hero: bool, enemy_id = null) -> int:
 			return 3
 	return 0
 
+func retro_combat_frame(cell: Vector2i, is_hero: bool, enemy_id = null) -> int:
+	for effect in effects:
+		var after_impact: float = clock - effect.impact
+		var target_matches: bool = effect.get("target_id") == enemy_id if effect.has("target_id") else effect.to == cell
+		if effect.hero_hit == is_hero and target_matches and after_impact >= 0.0 and after_impact < 0.16:
+			return 17 + clampi(floori(after_impact / 0.04), 0, 3)
+		var elapsed: float = clock - effect.start
+		if effect.from == cell and effect.hero_hit != is_hero and elapsed >= 0.0 and elapsed < 0.18:
+			return 9 + clampi(floori(elapsed * 8.0 / 0.18), 0, 7)
+	return 0
+
 func draw_enemy_deaths() -> void:
 	for event in effects:
 		if not event.get("defeated", false) or not game.visible(event.to):
@@ -3099,7 +3108,7 @@ func draw_enemy_deaths() -> void:
 		if fall < 1.0:
 			enemy_sprite(bounds, event.target_kind, species, Color(1, 1 - fall * 0.18, 1 - fall * 0.24, 1.0 - fall), facing)
 		if fall > 0.0:
-			enemy_sprite(bounds, event.target_kind, species, Color(1, 1, 1, fall * (1.0 - dissolve)), facing, 2)
+			enemy_sprite(bounds, event.target_kind, species, Color(1, 1, 1, fall * (1.0 - dissolve)), facing, 21 if species in range(6) else 2)
 		if since_hit >= 0.0 and dissolve < 1.0:
 			var count := 15 if spores else 6
 			var dust := Color("cfca80") if spores else Color("da885b")
@@ -3127,6 +3136,14 @@ func draw_combat():
 				if axis.is_zero_approx():
 					axis = Vector2.RIGHT
 				draw_projectile(point, axis, progress, event.style, event.get("thrown", false))
+		if event.style == 0 and elapsed < 0.18 and world_rect().grow(-16).has_point(target):
+			var origin := tile_position(event.from) + Vector2(16, 15)
+			var axis := (tile_position(event.to) + Vector2(16, 15) - origin).angle()
+			var sweep := smoothstep(0.045, 0.16, elapsed)
+			if sweep > 0.0 and sweep < 1.0:
+				var lead := axis - 1.0 + sweep * 1.9
+				var center := target - Vector2.from_angle(axis) * 8
+				draw_arc(center, 13, lead - 0.58, lead, 8, Color("ffe2a0") * Color(1, 1, 1, 0.75 * (1.0 - sweep)), 2)
 		if not world_rect().has_point(target):
 			continue
 		var hit: float = clock - event.impact
@@ -3173,7 +3190,12 @@ func draw_cave_home() -> void:
 		for x in range(HOME_ROOM.position.x, HOME_ROOM.end.x):
 			var cell := Vector2i(x, y)
 			var at := Vector2(OLD_TOWN_ORIGIN + cell * TILE)
-			pixel_a_tile(at, posmod(x * 3 + y, 8), int(not HOME_ROOM.grow(-1).has_point(cell)))
+			retro_room_tile(at, posmod(x * 3 + y, 8), int(not HOME_ROOM.grow(-1).has_point(cell)))
+	var rug := Vector2(OLD_TOWN_ORIGIN + Vector2i(6, 8) * TILE) + Vector2(6, 5)
+	draw_rect(Rect2(rug, Vector2(52, 39)), Color("56403c"))
+	draw_rect(Rect2(rug + Vector2(2, 2), Vector2(48, 35)), Color("986644"), false, 2)
+	draw_rect(Rect2(rug + Vector2(6, 5), Vector2(40, 29)), Color("753f3b"))
+	draw_colored_polygon(PackedVector2Array([rug + Vector2(20, 19), rug + Vector2(26, 13), rug + Vector2(32, 19), rug + Vector2(26, 25)]), Color("bd8756"))
 	var props := [Vector2i(4, 6), Vector2i(10, 6), Vector2i(10, 9), Vector2i(4, 9), GATE, Vector2i(5, 8)]
 	for index in props.size():
 		var at := Vector2(OLD_TOWN_ORIGIN + props[index] * TILE)
@@ -3378,10 +3400,14 @@ func draw_enemy_facing(at: Vector2, facing: Vector2i, alerted: bool) -> void:
 func pixel_a_tile(at: Vector2, col: int, row: int) -> void:
 	draw_texture_rect_region(PIXEL_A, Rect2(at.round(), Vector2.ONE * TILE), Rect2(col * ART_TILE, row * ART_TILE, ART_TILE, ART_TILE))
 
+func retro_room_tile(at: Vector2, col: int, row: int) -> void:
+	draw_texture_rect_region(RETRO_ROOMS, Rect2(at.round(), Vector2.ONE * TILE), Rect2(col * ART_TILE, row * ART_TILE, ART_TILE, ART_TILE))
+
 func draw_dungeon():
 	draw_set_transform(map_origin() * (1.0 - dungeon_scale), 0, Vector2.ONE * dungeon_scale)
 	draw_rect(Rect2(map_origin(), view_cells() * TILE), DungeonLighting.SHADE)
 	var mossy_caves: bool = game.route_kind == World.Route.CAVERNS
+	var mushroom_gallery: bool = mossy_caves and game.floor_no in range(4, 7)
 	var has_zone_tint: bool = game.route_kind == World.Route.CAVERNS and game.floor_no > 3
 	var zone_tint := Color(Color(Depths.PALETTES[Depths.zone(game.floor_no)]), 0.17)
 	if game.campaign_mode and Campaign.region(game.floor_no) > 0:
@@ -3408,7 +3434,9 @@ func draw_dungeon():
 			var terrain_hash := x * 17 + y * 31 + x * y * 5
 			if not game.tiles.has(pos):
 				if game.tiles.has(pos + Vector2i.DOWN):
-					if mossy_caves:
+					if mushroom_gallery:
+						retro_room_tile(at, posmod(terrain_hash, 8), 3)
+					elif mossy_caves:
 						pixel_a_tile(at, posmod(terrain_hash, 8), 1)
 					else:
 						draw_texture_rect_region(MATERIAL_ART, Rect2(at + Vector2(0, 6), Vector2(32, 26)), Rect2(posmod(x, 2) * 48, 96, 48, 63), Color("b8a58e"))
@@ -3430,11 +3458,15 @@ func draw_dungeon():
 				material = 1
 			elif themed_floor == 13:
 				material = 3
-			if mossy_caves:
+			if mushroom_gallery:
+				retro_room_tile(at, posmod(terrain_hash, 8), 2)
+			elif mossy_caves:
 				pixel_a_tile(at, posmod(terrain_hash, 8), 0)
 			else:
 				draw_material(at, pos, material, Color("ded0bc") if material == 1 else Color.WHITE)
 			var vegetation := sin(x * 0.72 + y * 0.42) + sin(y * 0.86 - x * 0.48)
+			if mushroom_gallery and posmod(terrain_hash, 7) == 0 and not game.features.has(pos) and not game.doors.has(pos) and not game.chests.has(pos) and pos not in [game.exit_pos, game.stairs]:
+				retro_room_tile(at, posmod(terrain_hash, 4), 4)
 			if game.tall_grass.has(pos):
 				draw_grass(at, pos, false)
 				draw_grass(at, pos, true)
@@ -3545,6 +3577,10 @@ func draw_dungeon():
 			enemy_frame = 1
 		elif pose == 0 and motion_phase > 0.12 and motion_phase < 0.9:
 			enemy_frame = 3 if motion_phase < 0.5 else 4
+		if species in range(6):
+			enemy_frame = retro_combat_frame(pos, false, enemy_id)
+			if enemy_frame == 0 and motion_phase < 1.0:
+				enemy_frame = walk_frame(motion_phase, int(hash(enemy_id) % 2) if enemy_id is String else posmod(enemy_id, 2))
 		enemy_sprite(Rect2((sprite_at + body_offset + recoil).round(), size), kind, species, tint, -1 if facing.x < 0 else 1, enemy_frame)
 		draw_enemy_facing(sprite_at, facing, game.enemies[pos].get("alert", false))
 		if game.enemies[pos].get("marked", false):
@@ -3576,9 +3612,9 @@ func draw_dungeon():
 	if impact_color == Color("ffd69c") and clock - impact_time < 0.12:
 		hero_at += Vector2(impact_at - game.hero).normalized() * (1.0 - (clock - impact_time) / 0.12) * 7.0
 	var hit_flash := clock - impact_time < 0.15
-	var hero_pose := combat_pose(game.hero, true)
+	var hero_pose := retro_combat_frame(game.hero, true)
 	if hero_pose == 0 and hit_flash and impact_color == Color("ffd69c"):
-		hero_pose = 3
+		hero_pose = 12
 	var tint := Color(1, 1, 1, clampf((effects_until - clock) / 0.36, 0, 1)) if death_replay() else Color.WHITE
 	if game.companion_active and game.companion > 0:
 		var buddy := (hero_at + Vector2(-4, 14 + sin(clock * 8.0) * 3)).round()

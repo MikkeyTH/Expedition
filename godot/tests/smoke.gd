@@ -576,6 +576,12 @@ func check_campaign() -> void:
 	DirAccess.remove_absolute(game.save_path + ".bak")
 
 func _initialize():
+	var render = preload("res://main.gd")
+	var frames := {}
+	for index in range(8):
+		frames[render.walk_frame((index + 0.5) / 8.0, 0)] = true
+	verify(frames.size() == 8, "Hero gait did not use all eight frames")
+
 	check_campaign()
 	check_hud_safe_area()
 	check_living_dungeon()
