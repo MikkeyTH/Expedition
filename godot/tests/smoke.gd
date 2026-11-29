@@ -573,6 +573,7 @@ func _initialize():
 	check_pre_release_save()
 	check_full_pack_departure()
 	check_equipment_storage()
+	check_storage_copies()
 	check_item_instances_and_staff()
 	var model := Model.new()
 	model.save_path = "user://smoke.dat"
@@ -797,6 +798,23 @@ func check_item_instances_and_staff() -> void:
 	verify(game.pack_trait(9, 1).uid == uid and game.use_return_scroll(), "Pickup did not recover the same instance")
 	game.load_game()
 	verify(game.pack_trait(9, 1).level == 2 and game.staff.has(2), "Final save lost crafting progress")
+	DirAccess.remove_absolute(game.save_path)
+	DirAccess.remove_absolute(game.save_path + ".bak")
+
+func check_storage_copies() -> void:
+	var game := Model.new()
+	game.save_path = "user://storage-copies-smoke.dat"
+	game.plots[Vector2i(4, 4)] = 5
+	var first := game.Traits.create(game.rng, "warehouse-first")
+	var second := game.Traits.create(game.rng, "warehouse-second")
+	game.give_pack_item(9, first)
+	game.give_pack_item(9, second)
+	verify(game.move_storage(9, false, 1, 1) and game.stored_trait(9, 0).uid == second.uid, "Warehouse deposit ignored the selected copy")
+	verify(game.move_storage(9, false, 1, 0) and game.stored_trait(9, 1).uid == first.uid, "Warehouse merged distinct copies")
+	var loaded := Model.new()
+	loaded.save_path = game.save_path
+	loaded.load_game()
+	verify(loaded.move_storage(9, true, 1, 0) and loaded.pack_trait(9, 0).uid == second.uid and loaded.stored_trait(9, 0).uid == first.uid, "Warehouse withdrew the wrong copy after reload")
 	DirAccess.remove_absolute(game.save_path)
 	DirAccess.remove_absolute(game.save_path + ".bak")
 
@@ -1734,6 +1752,25 @@ func check_scene():
 	previous.save_path = scene.slot_path(1)
 	previous.load_game()
 	verify(previous.hero_class < 0 and not previous.save_write_locked and scene.slot_cards[0].hero_class == 1, "Deleted hero reappeared or another slot changed")
+	scene.game.plots[Vector2i(4, 4)] = 5
+	scene.game.banked_supplies = [1, 0]
+	scene.inventory_open = true
+	scene.open_storage()
+	var drag := InputEventMouseButton.new()
+	drag.button_index = MOUSE_BUTTON_LEFT
+	drag.pressed = true
+	drag.position = scene.inventory_transform() * scene.storage_cell(0, 0).get_center()
+	scene._unhandled_input(drag)
+	var mouse := InputEventMouseMotion.new()
+	mouse.position = scene.inventory_transform() * scene.storage_cell(1, 0).get_center()
+	scene._unhandled_input(mouse)
+	drag.pressed = false
+	drag.position = mouse.position
+	scene._unhandled_input(drag)
+	verify(scene.game.storage.get(0, 0) == 1 and scene.game.item_count(0) == 0, "Warehouse drag did not deposit the item")
+	scene.inventory_tap(scene.storage_cell(1, 0).get_center())
+	scene.inventory_tap(scene.STORAGE_ACTION.get_center())
+	verify(scene.game.storage.get(0, 0) == 0 and scene.game.item_count(0) == 1, "Warehouse button did not withdraw the item")
 	DirAccess.remove_absolute(original_path)
 	DirAccess.remove_absolute(original_path + ".bak")
 	for slot in range(1, 3):

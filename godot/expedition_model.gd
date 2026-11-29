@@ -1306,15 +1306,25 @@ func storage_transfer_limit(item: int, withdraw: bool) -> int:
 	var capacity := maxi(0, Balance.PACK_CAPACITY - pack_slots().size()) * per_slot + spare
 	return mini(int(storage.get(item, 0)), capacity)
 
-func move_storage(item: int, withdraw: bool, quantity := 1) -> bool:
+func stored_trait(item: int, index: int) -> Dictionary:
+	var entries: Array = stored_traits.get(item, [])
+	var offset := index - (int(storage.get(item, 0)) - entries.size())
+	return entries[offset] if offset >= 0 and offset < entries.size() else {}
+
+func move_storage(item: int, withdraw: bool, quantity := 1, copy := -1) -> bool:
 	var amount := mini(quantity, storage_transfer_limit(item, withdraw))
 	if amount <= 0:
 		return false
 	var count := int(storage.get(item, 0))
+	if copy >= 0 and (amount != 1 or copy >= (count if withdraw else item_count(item))):
+		return false
 	for index in range(amount):
 		if withdraw:
-			give_pack_item(item, take_trait(stored_traits, item, count - index, count - index - 1))
+			var chosen := copy if copy >= 0 else count - index - 1
+			give_pack_item(item, take_trait(stored_traits, item, count - index, chosen))
 		else:
+			if copy >= 0:
+				selected_copy = copy
 			append_trait(stored_traits, item, take_pack_item(item))
 	storage[item] = count - amount if withdraw else count + amount
 	save_game()

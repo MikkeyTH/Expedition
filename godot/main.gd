@@ -158,7 +158,16 @@ var ability_open := false
 var shop_page := 0
 var shop_item := 0
 var shop_copy := 0
-var storage_amount := 1
+const STORAGE_PAGE_SIZE := 16
+const STORAGE_BACK := Rect2(47, 147, 183, 43)
+const STORAGE_ACTION := Rect2(48, 545, 416, 44)
+var storage_pages := [0, 0]
+var storage_selection := Vector3i(-1, -1, -1)
+var storage_pressed := Vector3i(-1, -1, -1)
+var storage_press_at := Vector2.ZERO
+var storage_pointer := Vector2.ZERO
+var storage_dragging := false
+var storage_feedback := ""
 var ascend_pending := false
 var gate_open := false
 var shop_socket := 0
@@ -707,6 +716,30 @@ func zoom_at(value: float, point: Vector2):
 	camera_panned = true
 
 func _unhandled_input(event):
+	if inventory_open and storage_tab:
+		if event is InputEventMouseMotion and storage_pressed.x >= 0:
+			storage_pointer = inventory_transform().affine_inverse() * event.position
+			storage_dragging = storage_dragging or storage_pointer.distance_to(storage_press_at) > 10
+			queue_redraw()
+			return
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+			var at: Vector2 = inventory_transform().affine_inverse() * event.position
+			if event.pressed:
+				storage_pressed = storage_at(at)
+				storage_press_at = at
+				storage_pointer = at
+				storage_dragging = false
+			else:
+				if storage_dragging:
+					var target_side := storage_grid_side(at)
+					if target_side >= 0 and target_side != storage_pressed.x:
+						transfer_storage_entry(storage_pressed)
+				else:
+					inventory_tap(at)
+				storage_pressed = Vector3i(-1, -1, -1)
+				storage_dragging = false
+				refresh()
+			return
 	if pinching:
 		if touches.is_empty() and event is InputEventMouseButton and not event.pressed:
 			pinching = false
@@ -978,15 +1011,79 @@ func quickbar_row(index: int) -> Rect2:
 func quickbar_clear(index: int) -> Rect2:
 	return Rect2(385, 232 + index * 78, 77, 64)
 
-func storage_take_limit() -> int:
-	var capacity: int = game.storage_transfer_limit(chosen_item, true)
-	return capacity if game.building_level(5) == 2 else mini(capacity, Balance.STACK_LIMIT)
+func storage_count(side: int, item: int) -> int:
+	return game.item_count(item) if side == 0 else int(game.storage.get(item, 0))
 
-func storage_max_amount() -> int:
-	return maxi(game.storage_transfer_limit(chosen_item, false), storage_take_limit())
+func storage_page_count(side: int) -> int:
+	var total := 0
+	for item in Balance.ITEM_NAMES.size():
+		total += storage_count(side, item)
+	return maxi(1, ceili(float(total) / STORAGE_PAGE_SIZE))
 
-func storage_item_bounds(index: int) -> Rect2:
-	return Rect2(46 + (index % 8) * 52, 207 + floori(index / 8.0) * 48, 47, 44)
+func storage_cell(side: int, index: int) -> Rect2:
+	return Rect2(48 + side * 212 + (index % 4) * 51, 245 + (index / 4) * 49, 47, 45)
+
+func storage_entry(side: int, index: int) -> Vector3i:
+	var offset: int = storage_pages[side] * STORAGE_PAGE_SIZE + index
+	for item in Balance.ITEM_NAMES.size():
+		var count := storage_count(side, item)
+		if offset < count:
+			return Vector3i(side, item, offset)
+		offset -= count
+	return Vector3i(-1, -1, -1)
+
+func storage_grid_side(at: Vector2) -> int:
+	for side in range(2):
+		if Rect2(47 + side * 212, 243, 205, 197).has_point(at):
+			return side
+	return -1
+
+func storage_at(at: Vector2) -> Vector3i:
+	var side := storage_grid_side(at)
+	if side >= 0:
+		for index in STORAGE_PAGE_SIZE:
+			if storage_cell(side, index).has_point(at):
+				return storage_entry(side, index)
+	return Vector3i(-1, -1, -1)
+
+func storage_page_button(side: int, forward: bool) -> Rect2:
+	return Rect2(48 + side * 212 + (158 if forward else 0), 449, 40, 36)
+
+func open_storage() -> void:
+	storage_tab = true
+	storage_pages = [0, 0]
+	storage_selection = Vector3i(-1, -1, -1)
+	storage_pressed = storage_selection
+	storage_dragging = false
+	storage_feedback = ""
+
+func transfer_storage_entry(entry: Vector3i) -> void:
+	if entry.x < 0 or entry.z >= storage_count(entry.x, entry.y):
+		return
+	var withdraw := entry.x == 1
+	if game.move_storage(entry.y, withdraw, 1, entry.z):
+		storage_feedback = "В рюкзаке" if withdraw else "На складе"
+		storage_selection = Vector3i(-1, -1, -1)
+		for side in range(2):
+			storage_pages[side] = mini(storage_pages[side], storage_page_count(side) - 1)
+	else:
+		storage_feedback = "В рюкзаке нет места" if withdraw else "Перенос недоступен"
+
+func storage_tap(at: Vector2) -> void:
+	if STORAGE_BACK.has_point(at):
+		storage_tab = false
+		return
+	if STORAGE_ACTION.has_point(at):
+		transfer_storage_entry(storage_selection)
+		return
+	for side in range(2):
+		for forward in [false, true]:
+			if storage_page_button(side, forward).has_point(at):
+				storage_pages[side] = clampi(storage_pages[side] + (1 if forward else -1), 0, storage_page_count(side) - 1)
+				storage_selection = Vector3i(-1, -1, -1)
+				return
+	storage_feedback = ""
+	storage_selection = storage_at(at)
 
 func practice_bounds(index: int) -> Rect2:
 	return Rect2(49 + (index % 3) * 138, 506 + floori(index / 3.0) * 34, 131, 31)
@@ -1038,25 +1135,7 @@ func inventory_tap(at: Vector2):
 				return
 		return
 	if storage_tab:
-		if Rect2(47, 147, 183, 43).has_point(at):
-			storage_tab = false
-			return
-		for item in range(Balance.ITEM_NAMES.size()):
-			if storage_item_bounds(item).has_point(at):
-				chosen_item = item
-				chosen_copy = 0
-				storage_amount = 1
-				return
-		if Rect2(48, 405, 65, 42).has_point(at):
-			storage_amount = maxi(1, storage_amount - 1)
-		elif Rect2(197, 405, 65, 42).has_point(at):
-			storage_amount = mini(maxi(1, storage_max_amount()), storage_amount + 1)
-		elif Rect2(271, 405, 190, 42).has_point(at):
-			storage_amount = maxi(1, storage_max_amount())
-		elif Rect2(48, 459, 199, 47).has_point(at):
-			game.move_storage(chosen_item, false, storage_amount)
-		elif Rect2(263, 459, 198, 47).has_point(at):
-			game.move_storage(chosen_item, true, mini(storage_amount, storage_take_limit()))
+		storage_tap(at)
 		return
 	for page in range(2):
 		if inventory_tab_bounds(page).has_point(at):
@@ -1081,7 +1160,7 @@ func inventory_tap(at: Vector2):
 		pack_sort = not pack_sort
 		return
 	if game.base and game.plots.values().has(5) and PACK_STORE.has_point(at):
-		storage_tab = true
+		open_storage()
 		return
 	if not game.base and game.scroll > 0 and PACK_SCROLL.has_point(at):
 		inventory_open = false
@@ -1180,6 +1259,40 @@ func draw_quick_slot(key: int, at: Vector2) -> void:
 	if item == throw_item:
 		draw_rect(Rect2(at + Vector2.ONE * 2, buttons[key].size - Vector2.ONE * 4), Color("ebc88e"), false, 2)
 
+func draw_storage() -> void:
+	panel(STORAGE_BACK)
+	label_at(Vector2(56, 176), "Назад", 19)
+	draw_inventory_close()
+	for side in range(2):
+		var x := 48 + side * 212
+		label_at(Vector2(x, 230), "Рюкзак %d/%d" % [game.pack_slots().size(), Balance.PACK_CAPACITY] if side == 0 else "Склад", 19, 198)
+		for index in STORAGE_PAGE_SIZE:
+			var bounds := storage_cell(side, index)
+			var entry := storage_entry(side, index)
+			panel(bounds)
+			if entry.x >= 0:
+				item_sprite(bounds.position + Vector2(6, 4), entry.y, Vector2(35, 35))
+				if entry == storage_selection or (storage_dragging and entry == storage_pressed):
+					draw_rect(bounds, Color("e9be84"), false, 2)
+		for forward in [false, true]:
+			var arrow := storage_page_button(side, forward)
+			panel(arrow)
+			label_at(arrow.position + Vector2(13, 25), "›" if forward else "‹", 20)
+		label_at(Vector2(x + 70, 474), "%d / %d" % [storage_pages[side] + 1, storage_page_count(side)], 16, 83)
+	var entry := storage_selection
+	if entry.x >= 0:
+		label_at(Vector2(49, 510), Balance.ITEM_NAMES[entry.y], 18, 414)
+		var item: Dictionary = game.pack_trait(entry.y, entry.z) if entry.x == 0 else game.stored_trait(entry.y, entry.z)
+		label_at(Vector2(49, 531), describe_trait(item), 14, 414)
+		panel(STORAGE_ACTION)
+		label_at(STORAGE_ACTION.position + Vector2(12, 28), "Положить на склад" if entry.x == 0 else "Забрать в рюкзак", 17, 390)
+	else:
+		label_at(Vector2(49, 519), "Выберите предмет или перетащите его в соседнюю сетку.", 14, 414)
+	if not storage_feedback.is_empty():
+		label_at(Vector2(49, 606), storage_feedback, 14, 414)
+	if storage_dragging and storage_pressed.x >= 0:
+		item_sprite(storage_pointer - Vector2(19, 19), storage_pressed.y, Vector2(38, 38))
+
 func draw_inventory():
 	panel(INVENTORY_PANEL)
 	if compare_open:
@@ -1212,32 +1325,7 @@ func draw_inventory():
 			label_at(Vector2(49, 556), "Перековок %d · свитков %d" % [item.reforges, game.enchant_scrolls], 15, 414)
 		return
 	if storage_tab:
-		panel(Rect2(47, 147, 183, 43))
-		label_at(Vector2(56, 176), "Назад", 19)
-		draw_inventory_close()
-		for item in range(Balance.ITEM_NAMES.size()):
-			var bounds := storage_item_bounds(item)
-			panel(bounds)
-			if chosen_item == item:
-				draw_rect(bounds, Color("e9be84"), false, 2)
-			item_sprite(bounds.position + Vector2(3, 3), item)
-			label_at(bounds.position + Vector2(29, 41), str(game.storage.get(item, 0)), 12)
-		label_at(Vector2(49, 323), Balance.ITEM_NAMES[chosen_item], 21, 412)
-		label_at(Vector2(49, 350), "В рюкзаке ×%d · На складе ×%d" % [game.item_count(chosen_item), game.storage.get(chosen_item, 0)], 17, 412)
-		label_at(Vector2(49, 376), "Можно положить %d · Забрать %d" % [game.storage_transfer_limit(chosen_item, false), storage_take_limit()], 15, 412)
-		var controls := [Rect2(48, 405, 65, 42), Rect2(120, 405, 70, 42), Rect2(197, 405, 65, 42), Rect2(271, 405, 190, 42)]
-		var captions := ["−", str(storage_amount), "+", "Максимум"]
-		for index in controls.size():
-			panel(controls[index])
-			label_at(controls[index].position + Vector2(12, 27), captions[index], 16)
-		var transfers := [Rect2(48, 459, 199, 47), Rect2(263, 459, 198, 47)]
-		for index in transfers.size():
-			var limit: int = game.storage_transfer_limit(chosen_item, false) if index == 0 else storage_take_limit()
-			panel(transfers[index])
-			label_at(transfers[index].position + Vector2(11, 30), ["Положить ×%d", "Забрать ×%d"][index] % mini(storage_amount, limit), 16, 176)
-		label_at(Vector2(49, 537), "Склад не ограничен · рюкзак %d/%d" % [game.pack_slots().size(), Balance.PACK_CAPACITY], 15, 411)
-		if game.building_level(5) == 1:
-			label_at(Vector2(49, 563), "Ур. I: за раз можно забрать до 5 предметов", 14, 411)
+		draw_storage()
 		return
 	draw_inventory_tabs()
 	if inventory_page == InventoryPage.DEVELOPMENT:
@@ -1569,7 +1657,9 @@ func draw_development() -> void:
 		label_at(upgrade.position + Vector2(9, 27), "Улучшить · 1 очко" if game.can_spend_perk(perk_focus) else "Недоступно", 15, 151)
 
 func describe_copy(item: int, copy: int) -> String:
-	var instance: Dictionary = game.pack_trait(item, copy)
+	return describe_trait(game.pack_trait(item, copy))
+
+func describe_trait(instance: Dictionary) -> String:
 	if instance.is_empty():
 		return "Без свойств"
 	return "%s +%d · ур. %d · заточка +%d%s" % [Traits.AFFIXES[instance.affix], instance.rank, instance.level, instance.temper, " · зачаровано" if instance.enchanted else ""]
@@ -1597,7 +1687,8 @@ func open_home_service(cell: Vector2i) -> void:
 	else:
 		command(KEY_I)
 		if inventory_open:
-			storage_tab = cell == Vector2i(10, 9)
+			if cell == Vector2i(10, 9):
+				open_storage()
 			inventory_page = InventoryPage.DEVELOPMENT if cell == Vector2i(4, 9) else InventoryPage.PACK
 			attribute_tab = cell == Vector2i(4, 9)
 
@@ -1688,7 +1779,7 @@ func building_action():
 		5:
 			inventory_page = InventoryPage.PACK
 			inventory_open = true
-			storage_tab = true
+			open_storage()
 			refresh()
 	queue_redraw()
 

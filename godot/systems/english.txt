@@ -574,3 +574,9 @@ HP %d/%d · ур. %d|HP %d/%d · Lv. %d
 Этаж %d · %s|Floor %d · %s
 Работает сам|Automatic production
 Работает автоматически|Production runs automatically
+Положить на склад|Store item
+Забрать в рюкзак|Take to backpack
+Выберите предмет или перетащите его в соседнюю сетку.|Select an item or drag it to the other grid.
+В рюкзаке|In backpack
+На складе|In storage
+Перенос недоступен|Transfer unavailable
