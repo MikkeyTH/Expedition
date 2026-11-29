@@ -57,6 +57,8 @@ const TOWN_START := Vector2i(7, 7)
 var game := Model.new()
 const Campaign = preload("res://systems/campaign.gd")
 const HOME_ROOM := Rect2i(3, 4, 9, 7)
+const HOME_ART = preload("res://art/cave_home_48.png")
+var home_focus := Vector2i(-1, -1)
 const HOME_SERVICES := {Vector2i(4, 6): "Кузница", Vector2i(10, 6): "Ремесло", Vector2i(10, 9): "Склад", Vector2i(4, 9): "Развитие"}
 
 func configure_campaign(model) -> void:
@@ -121,7 +123,7 @@ const Equipment = preload("res://systems/equipment.gd")
 var throw_item := -1
 const WAREHOUSE_ART = preload("res://art/warehouse.png")
 const TITLE_FONT = preload("res://art/fonts/RuslanDisplay.ttf")
-var font = ThemeDB.fallback_font
+const font = preload("res://art/fonts/OpenSans-Regular.ttf")
 var buttons := {}
 const NO_PLOT := Vector2i(-1, -1)
 var selected := NO_PLOT
@@ -628,6 +630,7 @@ func command(key):
 	if not game.base and game.hp != previous_hp:
 		show_impact(game.hero, Color("ed826f") if game.hp < previous_hp else Color("9fd7ab"))
 	if game.base != was_base or previous_floor != game.floor_no:
+		home_focus = Vector2i(-1, -1)
 		if not game.base and game.tutorial_step < 5:
 			set_tutorial_step(5)
 		play_sound("transition")
@@ -874,6 +877,8 @@ func _unhandled_input(event):
 			elif BUILD_BRANCH.has_point(panel_point) and game.building_level(game.plots[selected]) == 1 and Settlement.SPECIALIZATIONS.has(game.plots[selected]):
 				building_branch = 1 - building_branch
 			return
+		if game.campaign_mode:
+			home_focus = Vector2i(-1, -1)
 		if game.campaign_mode and HOME_SERVICES.has(target):
 			open_home_service(target)
 			return
@@ -1685,12 +1690,15 @@ func building_bounds(at: Vector2i) -> Rect2:
 
 func town_action(pos: Vector2i):
 	if pos == GATE:
+		if game.campaign_mode:
+			home_focus = pos
 		ability_open = true
 		gate_open = true
 		confirm_new_run = false
 		refresh()
 
 func open_home_service(cell: Vector2i) -> void:
+	home_focus = cell
 	route.clear()
 	if cell == Vector2i(10, 6):
 		command(KEY_F)
@@ -1914,6 +1922,7 @@ func _process(delta):
 	refresh()
 
 func reset_town_after_route() -> void:
+	home_focus = Vector2i(-1, -1)
 	if movement:
 		movement.kill()
 	town_hero = TOWN_START
@@ -2102,8 +2111,12 @@ func draw_hud():
 		notice = "Игра сохранена. Ошибка резервной копии."
 	elif game.base and not game.town_job.is_empty():
 		notice = "Работа · осталось %d сек." % maxi(0, game.town_job.end - int(Time.get_unix_time_from_system()))
+	elif game.base and game.campaign_mode and home_focus == GATE:
+		notice = "Вылазка"
+	elif game.base and game.campaign_mode and HOME_SERVICES.has(home_focus):
+		notice = HOME_SERVICES[home_focus]
 	elif game.base and notice == "Добро пожаловать":
-		notice = "Коснитесь ворот, чтобы начать вылазку."
+		notice = "Коснитесь лестницы, чтобы начать вылазку." if game.campaign_mode else "Коснитесь ворот, чтобы начать вылазку."
 	elif not game.base and notice == "Вылазка началась":
 		notice = "Добычу можно вынести через телепорт босса." if game.campaign_mode else "Коснитесь клетки, чтобы идти. Возврат — лестница или свиток."
 	var tutorial_active := not (main_menu or choosing or inventory_open or ability_open or subclass_open or bestiary_open or build_mode or selected != NO_PLOT)
@@ -2113,10 +2126,11 @@ func draw_hud():
 		var tip := tutorial_tip()
 		if not tip.is_empty() and not Contracts.PAYOUTS.has(notice) and not (game.tall_grass.has(game.hero) or game.message.begins_with("Внезапный удар")):
 			notice = tip
+	var notice_size := 15 if game.base and game.campaign_mode else 17
 	if is_portrait():
-		draw_multiline_string(font, Vector2(12, viewport.y - 100), locale.text(notice), HORIZONTAL_ALIGNMENT_LEFT, viewport.x - 24, 17, 2, Color("f4e6c3"), TextServer.BREAK_MANDATORY | TextServer.BREAK_WORD_BOUND | TextServer.BREAK_ADAPTIVE)
+		draw_multiline_string(font, Vector2(12, viewport.y - 100), locale.text(notice), HORIZONTAL_ALIGNMENT_LEFT, viewport.x - 24, notice_size, 2, Color("f4e6c3"), TextServer.BREAK_MANDATORY | TextServer.BREAK_WORD_BOUND | TextServer.BREAK_ADAPTIVE)
 	else:
-		label_at(Vector2(12, viewport.y - 82), notice, 17, viewport.x - 24)
+		label_at(Vector2(12, viewport.y - 82), notice, notice_size, viewport.x - 24)
 	if game.base and (not game.construction_queue.is_empty() or not game.production_queue.is_empty()):
 		label_at(Vector2(231, viewport.y - 31), "Стройки %d · заказы %d" % [game.construction_queue.size(), game.production_queue.size()], 16, viewport.x - 460)
 
@@ -3151,18 +3165,11 @@ func draw_cave_home() -> void:
 			var cell := Vector2i(x, y)
 			var at := Vector2(OLD_TOWN_ORIGIN + cell * TILE)
 			pixel_a_tile(at, posmod(x * 3 + y, 8), int(not HOME_ROOM.grow(-1).has_point(cell)))
-	for cell in HOME_SERVICES:
-		var at := Vector2(OLD_TOWN_ORIGIN + cell * TILE)
-		world_sprite(at, 2 if cell == Vector2i(10, 9) else 5, 6)
-		label_at(at + Vector2(-16, -1), HOME_SERVICES[cell], 13, 100)
-	var bed_at := Vector2(OLD_TOWN_ORIGIN + Vector2i(5, 8) * TILE)
-	draw_rect(Rect2(bed_at, Vector2(24, 38)), Color("3e2d24"))
-	draw_rect(Rect2(bed_at + Vector2(3, 3), Vector2(18, 10)), Color("d4bda2"))
-	draw_rect(Rect2(bed_at + Vector2(3, 15), Vector2(18, 19)), Color("7c6051"))
-	draw_line(bed_at + Vector2(4, 32), bed_at + Vector2(20, 32), Color("a08264"), 2)
-	var gate_at := Vector2(OLD_TOWN_ORIGIN + GATE * TILE)
-	world_sprite(gate_at, 1, 6)
-	label_at(gate_at + Vector2(-15, -3), "Вылазка", 13, 86)
+	var props := [Vector2i(4, 6), Vector2i(10, 6), Vector2i(10, 9), Vector2i(4, 9), GATE, Vector2i(5, 8)]
+	for index in props.size():
+		var at := Vector2(OLD_TOWN_ORIGIN + props[index] * TILE)
+		soft_mask(Rect2(at + Vector2(-2, 21), Vector2(36, 13)))
+		draw_texture_rect_region(HOME_ART, Rect2(at, Vector2.ONE * TILE), Rect2(index * ART_TILE, 0, ART_TILE, ART_TILE))
 	torch(Vector2(OLD_TOWN_ORIGIN + Vector2i(5, 4) * TILE), 0.0)
 	torch(Vector2(OLD_TOWN_ORIGIN + Vector2i(9, 4) * TILE), 2.0)
 	pixel_sprite(Vector2(OLD_TOWN_ORIGIN) + hero_display * TILE, 4, movement != null and movement.is_running())

@@ -580,3 +580,4 @@ HP %d/%d · ур. %d|HP %d/%d · Lv. %d
 В рюкзаке|In backpack
 На складе|In storage
 Перенос недоступен|Transfer unavailable
+Коснитесь лестницы, чтобы начать вылазку.|Tap the stairs to begin an expedition.
