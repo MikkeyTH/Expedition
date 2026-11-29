@@ -2451,7 +2451,7 @@ func draw_main_menu():
 	panel(Rect2(64, 148, 384, 454))
 	soft_mask(Rect2(60, 140, 390, 208), true)
 	world_sprite(Vector2(213, 167), 1, 6, Vector2(86, 98))
-	draw_string(TITLE_FONT, Vector2(84, 305), "Shadows Hero", HORIZONTAL_ALIGNMENT_CENTER, 344, 46, Color("f4e5c2"))
+	draw_string(TITLE_FONT, Vector2(84, 305), "Shadows Hero", HORIZONTAL_ALIGNMENT_CENTER, 344, 35, Color("f4e5c2"))
 	label_at(Vector2(116, 338), ProjectSettings.get_setting("application/config/version") + locale.text(" · Предрелизная сборка"), 17)
 	panel(MENU_PLAY)
 	label_at(Vector2(122, 405), "Продолжить", 24, 267, Color("f4e6c3") if has_saved_hero() else Color("9fa6ad"))
