@@ -484,7 +484,14 @@ func check_living_dungeon() -> void:
 	DirAccess.remove_absolute(game.save_path)
 	DirAccess.remove_absolute(game.save_path + ".bak")
 
+func check_hud_safe_area() -> void:
+	var hud = preload("res://main.gd")
+	verify(hud.hud_safe_insets(Rect2i(0, 80, 1080, 2200), Rect2i(0, 0, 1080, 2340), Vector2(560, 1213.33)) == Vector4(0, 42, 0, 32), "Portrait cutout did not scale to logical HUD coordinates")
+	verify(hud.hud_safe_insets(Rect2i(84, 0, 2196, 1080), Rect2i(0, 0, 2340, 1080), Vector2(1213.33, 560)) == Vector4(44, 0, 32, 0), "Landscape cutout did not protect both sides")
+	verify(hud.hud_safe_insets(Rect2i(0, 80, 1080, 2200), Rect2i(0, 80, 1080, 2200), Vector2(560, 1140)) == Vector4.ZERO, "Window already inset by the system was inset twice")
+
 func _initialize():
+	check_hud_safe_area()
 	check_living_dungeon()
 	check_deep_loot()
 	check_fifty_floors()

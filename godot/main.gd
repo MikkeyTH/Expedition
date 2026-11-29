@@ -34,6 +34,8 @@ const PORTRAIT_SIZE := Vector2i(560, 1008)
 const GameSound = preload("res://systems/sound.gd")
 const TILE := 32
 const MAP_ORIGIN := Vector2i(0, 76)
+var safe_insets := Vector4.ZERO
+var safe_area_elapsed := 0.0
 const MERCHANT_BOUNDS := Rect2(392, 315, 46, 46)
 const TOWN_OFFSET := Vector2(248, -4)
 const OLD_TOWN_ORIGIN := Vector2i(16, 64)
@@ -279,10 +281,36 @@ func update_screen() -> void:
 	var scale_size := PORTRAIT_SIZE if physical_size.y > physical_size.x else LANDSCAPE_SIZE
 	if window.content_scale_size != scale_size:
 		window.content_scale_size = scale_size
+	update_safe_area()
 	place_hud()
 	if not game.base and not camera_panned:
 		camera_cell = clamp_camera(hero_display - view_cells() / 2.0)
 	queue_redraw()
+
+static func hud_safe_insets(safe_area: Rect2i, window_area: Rect2i, logical_size: Vector2) -> Vector4:
+	var visible := window_area.intersection(safe_area)
+	if not visible.has_area():
+		return Vector4.ZERO
+	var scale := logical_size / Vector2(window_area.size)
+	var start := (Vector2(visible.position - window_area.position) * scale).ceil()
+	var end := (Vector2(window_area.end - visible.end) * scale).ceil()
+	return Vector4(start.x, start.y, end.x, end.y)
+
+func update_safe_area() -> bool:
+	if not OS.has_feature("android"):
+		return false
+	var window := get_window()
+	var insets := hud_safe_insets(DisplayServer.get_display_safe_area(), Rect2i(window.position, window.size), get_viewport_rect().size)
+	if insets == safe_insets:
+		return false
+	var old_origin := map_origin()
+	safe_insets = insets
+	if camera_panned and not game.base:
+		camera_cell += (map_origin() - old_origin) / (TILE * dungeon_scale)
+	return true
+
+func map_origin() -> Vector2:
+	return Vector2(MAP_ORIGIN) + Vector2(0, safe_insets.y)
 
 func overlay_offset() -> Vector2:
 	return (get_viewport_rect().size - Vector2(LANDSCAPE_SIZE)) / 2.0 + Vector2(248, -72)
@@ -327,7 +355,7 @@ func zoom_map(value: float, point: Vector2) -> void:
 
 func place_hud():
 	var viewport := get_viewport_rect().size
-	var bottom := viewport.y - 76
+	var bottom := viewport.y - safe_insets.w - 76
 	var spacing := 68 if is_portrait() else 74
 	var positions := {
 		KEY_SPACE: Vector2(10, bottom),
@@ -347,10 +375,16 @@ func place_hud():
 		positions[QUICK_KEYS[slot]] = Vector2(viewport.x - 78 - spacing * (4 - slot), bottom)
 	for key in HUD_KEYS:
 		buttons[key].position = positions[key]
+		if key in [KEY_ESCAPE, KEY_J]:
+			buttons[key].position += Vector2(-safe_insets.z, safe_insets.y)
+		elif key in [KEY_SPACE, KEY_P, KEY_G, KEY_ENTER, KEY_M, KEY_B]:
+			buttons[key].position.x += safe_insets.x
+		elif key != KEY_T or not game.base:
+			buttons[key].position.x -= safe_insets.z
 		buttons[key].size = Vector2(54, 54) if key in [KEY_ESCAPE, KEY_J] else Vector2(spacing - 4, HUD_BUTTON_SIZE.y)
 
 func world_rect() -> Rect2:
-	return Rect2(Vector2(MAP_ORIGIN), get_viewport_rect().size - Vector2(0, MAP_ORIGIN.y + (116 if is_portrait() else HUD_FOOTER)))
+	return Rect2(map_origin(), get_viewport_rect().size - Vector2(0, map_origin().y + safe_insets.w + (116 if is_portrait() else HUD_FOOTER)))
 
 func view_cells() -> Vector2:
 	return world_rect().size / (TILE * dungeon_scale)
@@ -652,7 +686,7 @@ func _input(event):
 			zoom_map(pinch_scale * points[0].distance_to(points[1]) / pinch_span, (points[0] + points[1]) / 2.0)
 
 func zoom_at(value: float, point: Vector2):
-	var local := point - Vector2(MAP_ORIGIN)
+	var local := point - map_origin()
 	var at := camera_cell + local / (TILE * dungeon_scale)
 	if not is_finite(value) or value <= 0:
 		return
@@ -772,7 +806,7 @@ func _unhandled_input(event):
 		return
 	if not world_rect().has_point(event.position):
 		return
-	var point: Vector2 = event.position - Vector2(MAP_ORIGIN)
+	var point: Vector2 = event.position - map_origin()
 	var target: Vector2i
 	if game.base:
 		var panel_point: Vector2 = event.position - town_offset()
@@ -1662,6 +1696,13 @@ func advance_attack() -> void:
 
 func _process(delta):
 	clock += delta
+	if OS.has_feature("android"):
+		safe_area_elapsed += delta
+		if safe_area_elapsed >= 0.5:
+			safe_area_elapsed = 0.0
+			if update_safe_area():
+				place_hud()
+				queue_redraw()
 	redraw_elapsed += delta
 	effects = effects.filter(func(event): return clock < event.impact + 0.48)
 	if redraw_elapsed >= 1.0 / frame_limit:
@@ -1766,7 +1807,7 @@ func fit_label(value: String, size: int, max_width: float) -> String:
 	return value.left(low).strip_edges(false, true) + suffix
 
 func tile_position(pos: Vector2i) -> Vector2:
-	return Vector2(MAP_ORIGIN) + (Vector2(pos) - camera_cell) * TILE
+	return map_origin() + (Vector2(pos) - camera_cell) * TILE
 
 func tile(point: Vector2, index: int, row := 0, size := Vector2(32, 32)):
 	draw_texture_rect_region(ATLAS, Rect2(point.round(), size), Rect2(index * 32, row, 32, 32))
@@ -1863,7 +1904,8 @@ func hud_meter(bounds: Rect2, value: int, maximum: int, fill: Color) -> void:
 	draw_rect(Rect2(bounds.position, Vector2(bounds.size.x * fraction, bounds.size.y)), fill)
 
 func draw_hud():
-	var viewport := get_viewport_rect().size
+	var viewport := get_viewport_rect().size - Vector2(safe_insets.x + safe_insets.z, safe_insets.w)
+	draw_set_transform(Vector2(safe_insets.x, safe_insets.y))
 	var brass := Color("ae926a")
 	hud_frame(Rect2(10, 9, 56, 58), brass)
 	hero_sprite(Vector2(16, 12), maxi(0, game.hero_class), 0, Vector2(44, 44))
@@ -1896,6 +1938,7 @@ func draw_hud():
 			objective = locale.text("Заказ готов · вернитесь")
 		label_at(Vector2(12, 86), objective, 16, viewport.x - 24, Color("e8bd76"))
 
+	draw_set_transform(Vector2(safe_insets.x, 0))
 	var notice: String = game.message
 	if game.save_write_locked:
 		notice = "Запись отключена. Прежнее сохранение защищено."
@@ -1923,6 +1966,7 @@ func draw_hud():
 	if game.base and (not game.construction_queue.is_empty() or not game.production_queue.is_empty()):
 		label_at(Vector2(231, viewport.y - 31), "Стройки %d · заказы %d" % [game.construction_queue.size(), game.production_queue.size()], 16, viewport.x - 460)
 
+	draw_set_transform(Vector2.ZERO)
 	for key in HUD_KEYS:
 		if not buttons[key].visible:
 			continue
@@ -2869,9 +2913,9 @@ func draw_combat():
 		if elapsed < 0:
 			continue
 		var color := Color("f27b75") if event.hero_hit else (Color("ffe17d") if event.get("surprise", false) else Color("f5cf93"))
-		var target := Vector2(MAP_ORIGIN) + (tile_position(event.to) + Vector2(16, 15) - Vector2(MAP_ORIGIN)) * dungeon_scale
+		var target := map_origin() + (tile_position(event.to) + Vector2(16, 15) - map_origin()) * dungeon_scale
 		if elapsed < event.flight and (not game.base or death_replay()):
-			var origin := Vector2(MAP_ORIGIN) + (tile_position(event.from) + Vector2(16, 15) - Vector2(MAP_ORIGIN)) * dungeon_scale
+			var origin := map_origin() + (tile_position(event.from) + Vector2(16, 15) - map_origin()) * dungeon_scale
 			var progress := elapsed / float(event.flight)
 			var point := origin.lerp(target, progress)
 			if world_rect().grow(-12).has_point(point):
@@ -3111,8 +3155,8 @@ func pixel_a_tile(at: Vector2, col: int, row: int) -> void:
 	draw_texture_rect_region(PIXEL_A, Rect2(at.round(), Vector2.ONE * TILE), Rect2(col * ART_TILE, row * ART_TILE, ART_TILE, ART_TILE))
 
 func draw_dungeon():
-	draw_set_transform(Vector2(MAP_ORIGIN) * (1.0 - dungeon_scale), 0, Vector2.ONE * dungeon_scale)
-	draw_rect(Rect2(Vector2(MAP_ORIGIN), view_cells() * TILE), DungeonLighting.SHADE)
+	draw_set_transform(map_origin() * (1.0 - dungeon_scale), 0, Vector2.ONE * dungeon_scale)
+	draw_rect(Rect2(map_origin(), view_cells() * TILE), DungeonLighting.SHADE)
 	var mossy_caves: bool = game.route_kind == World.Route.CAVERNS
 	var has_zone_tint: bool = game.route_kind == World.Route.CAVERNS and game.floor_no > 3
 	var zone_tint := Color(Color(Depths.PALETTES[Depths.zone(game.floor_no)]), 0.17)
@@ -3290,7 +3334,7 @@ func draw_dungeon():
 			var enemy: Dictionary = game.enemies[pos]
 			hud_meter(Rect2(sprite_at + Vector2(-3, -10), Vector2(38, 5)), enemy.hp, enemy.get("max_hp", enemy.hp), Color("dd7566"))
 	var hero_render := Vector2(game.hero) if death_replay() else hero_display
-	var hero_at := Vector2(MAP_ORIGIN) + (hero_render - Vector2(camera_cell)) * TILE
+	var hero_at := map_origin() + (hero_render - Vector2(camera_cell)) * TILE
 	if impact_color == Color("ffd69c") and clock - impact_time < 0.12:
 		hero_at += Vector2(impact_at - game.hero).normalized() * (1.0 - (clock - impact_time) / 0.12) * 7.0
 	var hit_flash := clock - impact_time < 0.15
@@ -3315,7 +3359,7 @@ func draw_dungeon():
 			var nearby: Vector2i = game.hero + direction
 			if game.legal(game.hero, nearby) and game.visible(nearby) and not game.enemies.has(nearby):
 				var target := tile_position(nearby)
-				if world_rect().grow(-20).has_point(Vector2(MAP_ORIGIN) + (target - Vector2(MAP_ORIGIN)) * dungeon_scale):
+				if world_rect().grow(-20).has_point(map_origin() + (target - map_origin()) * dungeon_scale):
 					tutorial_focus(Rect2(target, Vector2(32, 32)))
 					break
 	var elapsed := clock - impact_time
