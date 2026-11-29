@@ -217,7 +217,8 @@ const Localizer = preload("res://systems/localizer.gd")
 var locale := Localizer.new()
 var frame_limit := 60
 var settings_open := false
-const MENU_SETTINGS := Rect2(96, 510, 320, 54)
+const MENU_SETTINGS := Rect2(96, 510, 320, 44)
+const MENU_DIAGNOSTIC := Rect2(96, 560, 320, 44)
 const SETTING_LANGUAGE := [Rect2(48, 225, 198, 53), Rect2(266, 225, 198, 53)]
 const SETTING_FPS := [Rect2(48, 340, 198, 53), Rect2(266, 340, 198, 53)]
 var previous_sound_notice := ""
@@ -896,6 +897,9 @@ func _unhandled_input(event):
 			open_slots(false)
 		elif MENU_HERO.has_point(overlay_point):
 			open_slots(true)
+		elif MENU_DIAGNOSTIC.has_point(overlay_point):
+			copy_diagnostics()
+			refresh()
 		elif MENU_SETTINGS.has_point(overlay_point):
 			settings_open = true
 			refresh()
@@ -3228,10 +3232,13 @@ func save_preferences() -> void:
 	settings.set_value("display", "fps", frame_limit)
 	settings.save("user://settings.cfg")
 
+func copy_diagnostics() -> void:
+	DisplayServer.clipboard_set(previous_crash_report)
+	diagnostic_copied = true
+
 func settings_tap(at: Vector2) -> void:
 	if DIAGNOSTIC_BUTTON.has_point(at):
-		DisplayServer.clipboard_set(previous_crash_report)
-		diagnostic_copied = true
+		copy_diagnostics()
 		return
 	if OVERLAY_BACK.has_point(at):
 		settings_open = false
@@ -3272,7 +3279,7 @@ func draw_settings() -> void:
 	draw_wrapped(Vector2(48, 430), "Доступность 120 кадров/с зависит от экрана и настроек устройства.", 16, 408)
 
 func draw_main_menu():
-	panel(Rect2(64, 148, 384, 454))
+	panel(Rect2(64, 148, 384, 466))
 	soft_mask(Rect2(60, 140, 390, 208), true)
 	world_sprite(Vector2(213, 167), 1, 6, Vector2(86, 98))
 	draw_string(TITLE_FONT, Vector2(84, 305), "Shadows Hero", HORIZONTAL_ALIGNMENT_CENTER, 344, 35, Color("f4e5c2"))
@@ -3282,11 +3289,14 @@ func draw_main_menu():
 	panel(MENU_HERO)
 	label_at(Vector2(122, 478), "Новая игра", 22)
 	panel(MENU_SETTINGS)
-	label_at(Vector2(122, 544), "Настройки", 22)
+	label_at(Vector2(122, 540), "Настройки", 22)
+	panel(MENU_DIAGNOSTIC)
+	var diag_text := "Диагностика скопирована" if diagnostic_copied else "Скопировать диагностику"
+	label_at(MENU_DIAGNOSTIC.position + Vector2(26, 28), diag_text, 17, 268)
 	if game.save_write_locked:
-		draw_multiline_string(font, Vector2(96, 588), "Сохранение защищено. Запись отключена.", HORIZONTAL_ALIGNMENT_LEFT, 330, 16, 2, Color("edb990"))
+		label_at(Vector2(96, 358), "Сохранение защищено. Запись отключена.", 14, 330, Color("edb990"))
 	elif not save_notice.is_empty():
-		label_at(Vector2(98, 600), save_notice, 18)
+		label_at(Vector2(98, 358), save_notice, 15, 320)
 
 func class_bounds(index: int) -> Rect2:
 	return Rect2(35 + (index % 3) * 150, 347 + (index / 3) * 84, 142, 76)

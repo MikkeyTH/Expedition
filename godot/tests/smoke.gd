@@ -2005,6 +2005,21 @@ func check_scene():
 	verify("этаж 1 | Сбор из сундука | Ход завершён" in trace.report(), "Restart did not recover the chest checkpoint")
 	var persisted := SaveStore.read_snapshot(scene.game.save_path)
 	verify(persisted.get("pending") == gold_before + 3 and persisted.get("chests", {}).get(scene.game.hero, {}).get("opened", false), "Autosave lost the chest claim")
+	scene.main_menu = true
+	for size in [Vector2i(560, 1008), Vector2i(1008, 560)]:
+		root.size = size
+		scene.update_screen()
+		await process_frame
+		var diagnostic_area: Rect2 = scene.MENU_DIAGNOSTIC
+		diagnostic_area.position += scene.overlay_offset()
+		verify(scene.get_viewport_rect().encloses(diagnostic_area), "Diagnostics button is clipped")
+		scene.diagnostic_copied = false
+		var tap_diagnostics := InputEventMouseButton.new()
+		tap_diagnostics.button_index = MOUSE_BUTTON_LEFT
+		tap_diagnostics.position = diagnostic_area.get_center()
+		scene._unhandled_input(tap_diagnostics)
+		verify(scene.diagnostic_copied, "Diagnostics button did not react on the main menu")
+	root.size = original_size
 	DirAccess.remove_absolute(original_path)
 	DirAccess.remove_absolute(original_path + ".bak")
 	for slot in range(1, 3):
