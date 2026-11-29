@@ -29,6 +29,7 @@ var weapon = Balance.START_WEAPON
 var scroll = 1
 const DEFAULT_QUICK_ITEMS := [Balance.Item.POTION, Balance.Item.KNIFE, -1]
 var town_upgrades := {}
+var town_specializations := {}
 var successful_returns := 0
 var quick_items: Array = DEFAULT_QUICK_ITEMS.duplicate()
 var potions := 2
@@ -116,10 +117,12 @@ var companion_active := true
 var rebirths := 0
 var features := {}
 var tall_grass := {}
+var concealed_step := false
 var branch := false
 var companion_xp := {}
 var companion_modes := {}
 var companion_timer := 0
+const Depths = preload("res://systems/depths.gd")
 const Stealth = preload("res://systems/stealth.gd")
 const Bestiary = preload("res://systems/bestiary.gd")
 var bestiary := {}
@@ -152,7 +155,7 @@ func save_game() -> Error:
 		"loot": loot, "rng_state": rng.state,
 		"wood": wood, "stone": stone, "pending_wood": pending_wood,
 		"pending_stone": pending_stone, "workshop": workshop,
-		"quarry_at": quarry_at, "town_job": town_job, "potions": potions, "quick_items": quick_items, "town_upgrades": town_upgrades, "successful_returns": successful_returns,
+		"quarry_at": quarry_at, "town_job": town_job, "potions": potions, "quick_items": quick_items, "town_upgrades": town_upgrades, "town_specializations": town_specializations, "successful_returns": successful_returns,
 		"artisan_tasks": artisan_tasks, "studied": studied, "relic_blueprint": relic_blueprint, "relic": relic,
 		"pending_blueprint": pending_blueprint, "finished_potions": finished_potions, "enchant_scrolls": enchant_scrolls,
 		"inserts": inserts, "forge_mastery": forge_mastery, "auto_tidy": auto_tidy,
@@ -240,7 +243,7 @@ func restore(state: Dictionary) -> bool:
 	var loaded_route = state.get("route_kind", 0)
 	if not loaded_route is int:
 		return false
-	if loaded_route < 0 or loaded_route >= World.ROUTES.size() or state.floor_no < 1 or (loaded_route != World.Route.ABYSS and state.floor_no > Balance.MAX_DEPTH):
+	if loaded_route < 0 or loaded_route >= World.ROUTES.size() or state.floor_no < 1 or not World.allows_depth(loaded_route, state.floor_no):
 		return false
 	for key in ["attributes", "mastery"]:
 		if state.has(key):
@@ -271,7 +274,7 @@ func restore(state: Dictionary) -> bool:
 		if not parked.get("floor_no") is int or not SaveStore.valid_floor(parked, true):
 			return false
 		var parked_route = parked.get("route_kind", 0)
-		if not parked_route is int or parked_route < 0 or parked_route >= World.ROUTES.size() or parked.floor_no < 1 or (parked_route != World.Route.ABYSS and parked.floor_no > Balance.MAX_DEPTH):
+		if not parked_route is int or parked_route < 0 or parked_route >= World.ROUTES.size() or parked.floor_no < 1 or not World.allows_depth(parked_route, parked.floor_no):
 			return false
 		var returned = parked.get("return_pos", exit_pos)
 		if not returned is Vector2i or not parked.tiles.has(returned):
@@ -416,6 +419,7 @@ func restore(state: Dictionary) -> bool:
 	rng.state = state.rng_state
 	potions = maxi(0, int(state.get("potions", 2)))
 	town_upgrades = saved_upgrades
+	town_specializations = state.get("town_specializations", {}) if state.get("town_specializations") is Dictionary else {}
 	successful_returns = saved_returns
 	quick_items = DEFAULT_QUICK_ITEMS.duplicate()
 	var shortcuts = state.get("quick_items", [])
@@ -613,6 +617,8 @@ func use_class_ability(target: Vector2i) -> void:
 		1:
 			train(Progression.Practice.BOW)
 			var cover_bonus := (3 + 2 * first) if tall_grass.has(hero) else 0
+			if cover_bonus > 0:
+				enemies[target].marked = true
 			resolve_attack(target, attack_power() + int(attributes[1]) + cover_bonus, 1)
 		2:
 			mana -= 2 - first
@@ -638,7 +644,10 @@ func use_class_ability(target: Vector2i) -> void:
 				ward_turns = maxi(ward_turns, 2 + first + second)
 			if hero_class == 3:
 				power_cooldown = maxi(1, power_cooldown - first)
-			resolve_attack(target, attack_power() + 3 + int(attributes[0]) + specialization_bonus("melee") + specialization_bonus("power"), 0, hero_class == 3 and second > 0)
+			var shield_interrupt: bool = hero_class == 0 and enemies[target].get("windup", false)
+			if shield_interrupt:
+				enemies[target].windup = false
+			resolve_attack(target, attack_power() + 3 + int(attributes[0]) + specialization_bonus("melee") + specialization_bonus("power"), 0, shield_interrupt or (hero_class == 3 and second > 0))
 			if hero_class == 3 and not base and not combat.is_empty() and combat[0].get("defeated", false):
 				power_cooldown = 0
 				save_game()
@@ -895,6 +904,7 @@ func step(d:Vector2i):
 		var entering_room := not room_kind.is_empty() and not special_room.has_point(hero) and special_room.has_point(p)
 		var was_in_cover := tall_grass.has(hero)
 		hero = p
+		concealed_step = was_in_cover and not tall_grass.has(p) and extra_loadout().has(4)
 		if tall_grass.has(p) and not was_in_cover:
 			message = "Высокая трава скрывает вас на расстоянии"
 		elif was_in_cover and not tall_grass.has(p) and message == "Высокая трава скрывает вас на расстоянии":
@@ -947,7 +957,9 @@ func step(d:Vector2i):
 		if chests.has(p) and not chests[p].opened:
 			var chest: Dictionary = chests[p]
 			var item: int = chest.item
-			if can_take_item(item):
+			if chest.get("sealed", false) and enemies.values().any(func(enemy): return enemy.get("reliquary_guard", false)):
+				message = "Сундук запечатан. Победите стража сокровищницы."
+			elif can_take_item(item):
 				chest.opened = true
 				pending += int(chest.gold)
 				var chest_trait := Traits.create(rng) if item >= Balance.Item.BLADE else {}
@@ -1113,30 +1125,32 @@ func improve_pack_item(item: int, index: int, action: int) -> bool:
 	if not base or not plots.values().has(3) or item < 2 or index < 0 or index >= item_count(item):
 		return false
 	var instance := pack_trait(item, index)
-	message = Traits.block(self, instance, action)
+	message = Traits.block(self, instance, action, item)
 	if not message.is_empty():
 		return false
 	if not instance.is_empty():
-		return Traits.apply(self, instance, action)
+		return Traits.apply(self, instance, action, item)
 	if action != 0:
 		return false
 	var fresh := Traits.create(rng)
 	append_trait(item_traits(), item, fresh)
-	if Traits.apply(self, fresh, action):
+	if Traits.apply(self, fresh, action, item):
 		return true
 	item_traits()[item].pop_back()
 	return false
 
-func equip_accessory(item: int) -> bool:
+func accessory_destination(item: int) -> int:
 	var choices := Equipment.slots_for(item)
-	if choices.is_empty() or item_count(item) <= 0:
+	for candidate in choices:
+		if not extra_loadout().has(candidate):
+			return candidate
+	return -1 if choices.is_empty() else choices[0]
+
+func equip_accessory(item: int) -> bool:
+	var slot := accessory_destination(item)
+	if slot < 0 or item_count(item) <= 0:
 		return false
 	var loadout := extra_loadout()
-	var slot: int = choices[0]
-	for candidate in choices:
-		if not loadout.has(candidate):
-			slot = candidate
-			break
 	var previous: int = loadout.get(slot, -1)
 	var instance := take_pack_item(item)
 	if previous >= 0:
@@ -1346,8 +1360,14 @@ func resolve_attack(target: Vector2i, damage: int, style: int, interrupts := fal
 	damage += Bestiary.bonus(entry, style)
 	if enemy.kind == 3 or enemy.get("elite", false):
 		damage += int(perks[0])
+	if style == 0 and enemy.erase("marked"):
+		damage += 2
+	if enemy.get("behavior", -1) == 3 and style == 1:
+		damage = maxi(1, damage - 2)
 	if surprise:
 		damage += maxi(1, damage / 2)
+		if extra_loadout().has(6) or extra_loadout().has(7):
+			mana = mini(max_mana(), mana + 1)
 		message = "Внезапный удар · цель застигнута врасплох"
 	combat.append({"from": hero, "to": target, "damage": damage, "style": style, "hero_hit": false, "surprise": surprise, "interrupts": interrupts,
 		"target_id": enemy.get("uid", enemy.id), "target_kind": enemy.kind, "defeated": enemy.hp <= damage})
@@ -1383,7 +1403,11 @@ func resolve_attack(target: Vector2i, damage: int, style: int, interrupts := fal
 			level += 1
 			hp = mini(max_hp(), hp + 5)
 		message = ("Хранитель побеждён · чертёж найден" if pending_blueprint else "Мини-босс побеждён") if kind == 3 else "Враг побеждён"
-		if first_victory:
+		if enemy.has("species"):
+			var species_key := "species_%d" % enemy.species
+			bestiary[species_key] = bestiary.get(species_key, 0) + 1
+			message = "%s побеждён" % Depths.name_of(enemy.species)
+		elif first_victory:
 			message += " · новая запись в бестиарии"
 	turn(false)
 
@@ -1392,7 +1416,9 @@ func turn(reset_combat := true):
 		return
 	if reset_combat:
 		combat.clear()
-	if not Turns.resolve(self):
+	var survived := Turns.resolve(self)
+	concealed_step = false
+	if not survived:
 		return_base(false)
 		return
 	companion_timer = maxi(0, companion_timer - 1)
@@ -1423,6 +1449,8 @@ func drink_potion() -> void:
 	change_item_count(Balance.Item.POTION, -1)
 	hp = mini(max_hp(), hp + potion_healing())
 	mana = mini(max_mana(), mana + practice_bonus(Progression.Practice.ALCHEMY))
+	if extra_loadout().has(9):
+		ward_turns = maxi(ward_turns, 2)
 	train(Progression.Practice.ALCHEMY)
 	message = "Зелье выпито"
 	turn()
@@ -1461,7 +1489,7 @@ func use_stairs() -> void:
 		else:
 			enter_floor(floor_no - 1, true)
 	elif hero == stairs:
-		if route_kind == World.Route.ABYSS or floor_no < Balance.MAX_DEPTH:
+		if World.allows_depth(route_kind, floor_no + 1):
 			enter_floor(floor_no + 1, false)
 		else:
 			message = "Это последний ярус. Обратно — по лестнице вверх."
@@ -1656,7 +1684,7 @@ func building_upgrade_block(kind: int) -> String:
 		return "Успешные вылазки: %d/%d" % [successful_returns, cost[3]]
 	return material_block(cost[0], cost[1], cost[2])
 
-func upgrade_building(kind: int) -> bool:
+func upgrade_building(kind: int, specialization := 0) -> bool:
 	var reason := building_upgrade_block(kind)
 	if not reason.is_empty():
 		message = reason
@@ -1665,9 +1693,18 @@ func upgrade_building(kind: int) -> bool:
 	var cost: Array = Settlement.UPGRADE_COSTS[kind]
 	pay_materials(cost[0], cost[1], cost[2])
 	town_upgrades[kind] = true
-	message = Settlement.LEVEL_TWO_BONUSES[kind]
+	if Settlement.SPECIALIZATIONS.has(kind):
+		town_specializations[kind] = clampi(specialization, 0, 1)
+	message = building_bonus_text(kind)
 	save_game()
 	return true
+
+func building_bonus_text(kind: int, preview := 0) -> String:
+	if Settlement.SPECIALIZATIONS.has(kind):
+		var branch: int = town_specializations.get(kind, -1) if building_level(kind) == 2 else preview
+		if branch in [0, 1]:
+			return Settlement.SPECIALIZATIONS[kind][branch]
+	return Settlement.LEVEL_TWO_BONUSES[kind]
 
 func complete_building(plot: Vector2i, kind: int, completed_at: int) -> void:
 	plots[plot] = kind
@@ -1825,8 +1862,12 @@ func queue_artisan(kind: String, now := int(Time.get_unix_time_from_system())) -
 	ingots -= metal_parts
 	var start := next_work_start(now)
 	var duration: int = int(recipe.seconds)
-	if staff.has(2) or building_level(4) == 2:
-		duration = maxi(1, ceili(duration * 0.75))
+	var speed := 0.75 if staff.has(2) else 1.0
+	if building_level(4) == 2:
+		var branch: int = town_specializations.get(4, -1)
+		var recipe_branch := 0 if kind in ["potion", "scroll"] else 1
+		speed = minf(speed, 0.75 if branch < 0 else (0.65 if branch == recipe_branch else 1.0))
+	duration = maxi(1, ceili(duration * speed))
 	artisan_tasks.append({"kind": kind, "start": start, "end": start + duration})
 	message = "Заказ добавлен в очередь"
 	save_game()
@@ -1929,8 +1970,11 @@ func sale_price(item: int, copy := 0) -> int:
 func worker_limit() -> int:
 	return 1 + building_level(2)
 
-func forge_temper_cost(rank: int) -> int:
-	return 3 + rank * 2 - 2 * int(building_level(3) == 2)
+func forge_temper_cost(rank: int, item := -1) -> int:
+	var branch: int = town_specializations.get(3, -1)
+	var style := 0 if item in [Balance.Item.BLADE, Balance.Item.GREATSWORD] else 1
+	var discount := building_level(3) == 2 and (branch < 0 or branch == style)
+	return 3 + rank * 2 - 2 * int(discount)
 
 func hire_worker(role: int, now := int(Time.get_unix_time_from_system())) -> bool:
 	if not base or role not in [0, 1, 2] or not plots.values().has(2) or staff.has(role) or staff.size() >= worker_limit():

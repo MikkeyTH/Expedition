@@ -10,6 +10,8 @@ const CRYPT_ART = preload("res://art/crypt_48.png")
 const DungeonLighting = preload("res://systems/dungeon_lighting.gd")
 var dungeon_lighting := DungeonLighting.new()
 const BODY_ART = preload("res://art/shadows_bodies_48.png")
+const Depths = preload("res://systems/depths.gd")
+const DEEP_ENEMY_ART = preload("res://art/deep_enemies_48.png")
 const RESOURCE_ART = preload("res://art/resource_icons_48.png")
 const ITEM_ART = preload("res://art/shadows_items_48.png")
 const HELD_ART = preload("res://art/shadows_held_48.png")
@@ -87,6 +89,8 @@ var chosen_copy := 0
 var throw_copy := 0
 var upgrade_tab := false
 var quickbar_edit := false
+var compare_open := false
+const COMPARE := Rect2(319, 491, 145, 38)
 const Traits = preload("res://systems/item_traits.gd")
 var pack_filter := 0
 var pack_sort := false
@@ -101,7 +105,9 @@ const NO_PLOT := Vector2i(-1, -1)
 var selected := NO_PLOT
 var build_mode := false
 var build_choice := 0
-const BUILT_PANEL := Rect2(24, 68, 464, 189)
+const BUILT_PANEL := Rect2(24, 68, 464, 229)
+const BUILD_BRANCH := Rect2(39, 246, 435, 38)
+var building_branch := 0
 const BUILD_UPGRADE := Rect2(295, 193, 179, 44)
 const BUILD_PANEL := Rect2(24, 68, 464, 341)
 const BUILD_CONFIRM := Rect2(346, 351, 128, 46)
@@ -137,6 +143,7 @@ var shop_socket := 0
 var confirm_rebirth := false
 var bestiary_open := false
 var bestiary_entry := -1
+var bestiary_page := 0
 var attack_target = null
 var confirm_new_run := false
 const ClassTalents = preload("res://systems/class_talents.gd")
@@ -409,6 +416,10 @@ func command(key):
 		set_tutorial_step((0 if game.base else 5) if game.tutorial_step == 6 else 6)
 		refresh()
 		return
+	if key == KEY_ESCAPE and compare_open:
+		compare_open = false
+		refresh()
+		return
 	if key == KEY_ESCAPE and quickbar_edit:
 		quickbar_edit = false
 		refresh()
@@ -496,6 +507,7 @@ func command(key):
 	if key == KEY_I:
 		route.clear()
 		quickbar_edit = false
+		compare_open = false
 		inventory_open = not inventory_open
 		if inventory_open and game.tutorial_step == 2:
 			inventory_page = InventoryPage.PACK
@@ -748,7 +760,9 @@ func _unhandled_input(event):
 			if Rect2(295, 121, 179, 41).has_point(panel_point):
 				building_action()
 			elif BUILD_UPGRADE.has_point(panel_point):
-				game.upgrade_building(game.plots[selected])
+				game.upgrade_building(game.plots[selected], building_branch)
+			elif BUILD_BRANCH.has_point(panel_point) and game.building_level(game.plots[selected]) == 1 and Settlement.SPECIALIZATIONS.has(game.plots[selected]):
+				building_branch = 1 - building_branch
 			return
 		if not build_mode and MERCHANT_HIT.has_point(town_point):
 			command(KEY_F)
@@ -762,6 +776,7 @@ func _unhandled_input(event):
 			if building_bounds(at).has_point(town_point):
 				route.clear()
 				selected = at
+				building_branch = 0
 				return
 		selected = NO_PLOT
 		if build_mode:
@@ -911,6 +926,10 @@ func visible_pack_slots() -> Array[int]:
 	return slots
 
 func inventory_tap(at: Vector2):
+	if compare_open:
+		if INVENTORY_CLOSE.has_point(at) or Rect2(47, 147, 151, 43).has_point(at) or not INVENTORY_PANEL.has_point(at):
+			compare_open = false
+		return
 	if INVENTORY_CLOSE.has_point(at) or not INVENTORY_PANEL.has_point(at):
 		inventory_open = false
 		storage_tab = false
@@ -999,6 +1018,9 @@ func inventory_tap(at: Vector2):
 			if game.tutorial_step == 3:
 				set_tutorial_step(4)
 			return
+	if not gear_selected and chosen_item >= Balance.Item.BLADE and chosen_item in slots and COMPARE.has_point(at):
+		compare_open = true
+		return
 	if not gear_selected and chosen_item in slots and pack_action_bounds(3).has_point(at):
 		quickbar_edit = true
 		return
@@ -1082,6 +1104,9 @@ func draw_quick_slot(key: int, at: Vector2) -> void:
 
 func draw_inventory():
 	panel(INVENTORY_PANEL)
+	if compare_open:
+		draw_equipment_comparison()
+		return
 	if quickbar_edit:
 		draw_quickbar_editor()
 		return
@@ -1098,7 +1123,7 @@ func draw_inventory():
 			"Уровень · +1 " + stat, "Заточка · +1 " + stat, "Сменить свойство", "Зачаровать · +1 " + stat,
 			"Руна · урон +1 или +2", "Камень · защита +1 или +2", "Извлечь вставку",
 		]
-		var prices := ["4 зол. · 2 руды", "%d зол. · 1 руда" % game.forge_temper_cost(item.get("temper", 0)), "5 зол.", "1 свиток", "1 руна", "1 камень", "4 зол."]
+		var prices := ["4 зол. · 2 руды", "%d зол. · 1 руда" % game.forge_temper_cost(item.get("temper", 0), chosen_item), "5 зол.", "1 свиток", "1 руна", "1 камень", "4 зол."]
 		for action in range(captions.size()):
 			var bounds := shop_grid_row(action + 2)
 			panel(bounds)
@@ -1184,7 +1209,10 @@ func draw_inventory():
 		label_at(Vector2(49, 601), "Коснись предмета, чтобы увидеть действия", 15, 416)
 
 func draw_pack_details() -> void:
-	label_at(Vector2(47, 507), locale.text(Balance.ITEM_NAMES[chosen_item]) + " · " + locale.text(Balance.ITEM_RARITY[chosen_item]), 17, 414)
+	label_at(Vector2(47, 507), locale.text(Balance.ITEM_NAMES[chosen_item]) + " · " + locale.text(Balance.ITEM_RARITY[chosen_item]), 17, 266 if chosen_item >= Balance.Item.BLADE else 414)
+	if chosen_item >= Balance.Item.BLADE:
+		panel(COMPARE)
+		label_at(COMPARE.position + Vector2(11, 25), "Сравнить", 15, 123)
 	var details: String = "Восстанавливает до %d HP." % game.potion_healing() if chosen_item == Balance.Item.POTION else Balance.ITEM_DETAILS[chosen_item]
 	if not game.pack_trait(chosen_item, chosen_copy).is_empty():
 		details = describe_copy(chosen_item, chosen_copy)
@@ -1192,7 +1220,7 @@ func draw_pack_details() -> void:
 		var current := wardrobe_item(0)
 		var difference: int = Balance.ITEM_POWER[chosen_item] - int(Balance.ITEM_POWER.get(current, 0))
 		details = locale.text("Смена оружия: %+d урона") % difference
-	label_at(Vector2(47, 527), details, 14, 414)
+	label_at(Vector2(47, 527), details, 14, 265 if chosen_item >= Balance.Item.BLADE else 414)
 	for index in range(4):
 		if index == 2 and game.base and (chosen_item < 2 or not game.plots.values().has(3)):
 			continue
@@ -1200,6 +1228,37 @@ func draw_pack_details() -> void:
 		panel(bounds)
 		var caption: String = ["Надеть" if chosen_item >= Balance.Item.BLADE else "Применить", "Выбросить", "Улучшить" if game.base else "Кинуть", "В быстрый слот"][index]
 		label_at(bounds.position + Vector2(6, 25), caption, 13, 89)
+
+func draw_equipment_comparison() -> void:
+	var back := Rect2(47, 147, 151, 43)
+	panel(back)
+	label_at(back.position + Vector2(10, 28), "К рюкзаку", 16)
+	draw_inventory_close()
+	var slot: int = 2 if chosen_item == Balance.Item.MAIL else (0 if chosen_item < Equipment.FIRST_ITEM else game.accessory_destination(chosen_item) + 3)
+	var current := wardrobe_item(slot)
+	var hand := slot == 0
+	var old := Equipment.bonuses(current, game.worn_traits().get(slot, {}), hand)
+	var incoming := Equipment.bonuses(chosen_item, game.pack_trait(chosen_item, chosen_copy), hand)
+	var names := ["Надето", "В рюкзаке"]
+	var items := [current, chosen_item]
+	for index in range(2):
+		var x := 48 + 211 * index
+		panel(Rect2(x, 205, 203, 147))
+		label_at(Vector2(x + 10, 229), names[index], 16, 183)
+		wardrobe_icon(Vector2(x + 70, 235), items[index], 57)
+		draw_wrapped(Vector2(x + 10, 298), "Пустой слот" if items[index] == GearMark.EMPTY else wardrobe_name(items[index]), 16, 181)
+	var labels := ["Урон", "Защита", "Мана", "Здоровье", "Обзор"]
+	for index in labels.size():
+		var y := 379 + index * 24
+		var delta: int = incoming[index] - old[index]
+		label_at(Vector2(51, y), labels[index], 15, 156)
+		label_at(Vector2(214, y), "%d → %d   (%+d)" % [old[index], incoming[index], delta], 15, 226, Color("a8cd91") if delta > 0 else (Color("e9a18d") if delta < 0 else Color("e6d4b5")))
+	var current_effect: String = Equipment.SPECIAL_EFFECTS.get(current, "")
+	var new_effect: String = Equipment.SPECIAL_EFFECTS.get(chosen_item, "")
+	if not current_effect.is_empty():
+		draw_wrapped(Vector2(49, 508), locale.text("Надето") + " · " + locale.text(current_effect), 14, 412)
+	if not new_effect.is_empty():
+		draw_wrapped(Vector2(49, 550), locale.text("В рюкзаке") + " · " + locale.text(new_effect), 14, 412)
 
 func draw_inventory_close() -> void:
 	panel(INVENTORY_CLOSE)
@@ -1486,7 +1545,7 @@ func draw_gate() -> void:
 		panel(bounds)
 		if index == game.next_route:
 			draw_rect(bounds, Color("e8bd76"), false, 2)
-		var detail: String = ["3 яруса · стартовый маршрут", "3 яруса · северные руины", "3 яруса · грозовой хранитель" if game.frontier_cleared else "Закрыто: победите хранителя Севера", "Бесконечные ярусы"][index]
+		var detail: String = ["50 ярусов · 17 зон", "3 яруса · северные руины", "3 яруса · грозовой хранитель" if game.frontier_cleared else "Закрыто: победите хранителя Севера", "Бесконечные ярусы"][index]
 		label_at(bounds.position + Vector2(9, 17), World.ROUTES[index], 16, 397)
 		label_at(bounds.position + Vector2(9, 35), detail, 13, 397)
 	if not game.saved_dungeon.is_empty():
@@ -1994,11 +2053,25 @@ func shop_block(page: int, index: int) -> String:
 func open_bestiary() -> void:
 	bestiary_open = true
 	bestiary_entry = -1
+	bestiary_page = 0
 	attack_target = null
 	refresh()
 
 func bestiary_row(index: int) -> Rect2:
 	return Rect2(47, 207 + index * 44, 418, 40)
+
+func bestiary_key(index: int) -> String:
+	return Bestiary.KEYS[index] if index < Bestiary.KEYS.size() else "species_%d" % (index - Bestiary.KEYS.size() + 2)
+
+func bestiary_name(index: int) -> String:
+	return Bestiary.ENTRIES[index][0] if index < Bestiary.KEYS.size() else Depths.name_of(index - Bestiary.KEYS.size() + 2)
+
+func bestiary_sprite(point: Vector2, index: int, size: float) -> void:
+	if index < Bestiary.KEYS.size():
+		world_sprite(point, 6 + mini(index, 3), 1, Vector2.ONE * size)
+	else:
+		var species := index - Bestiary.KEYS.size() + 2
+		draw_texture_rect_region(DEEP_ENEMY_ART, Rect2(point, Vector2.ONE * size), Rect2((species % 8) * ART_TILE, (species / 8) * ART_TILE, ART_TILE, ART_TILE))
 
 func bestiary_tap(at: Vector2) -> void:
 	if Rect2(416, 151, 49, 48).has_point(at) or not Rect2(28, 146, 456, 409).has_point(at):
@@ -2007,9 +2080,14 @@ func bestiary_tap(at: Vector2) -> void:
 	elif bestiary_entry >= 0:
 		if Rect2(47, 498, 155, 44).has_point(at):
 			bestiary_entry = -1
+	elif Rect2(47, 514, 77, 34).has_point(at):
+		bestiary_page = maxi(0, bestiary_page - 1)
+	elif Rect2(388, 514, 77, 34).has_point(at):
+		bestiary_page = mini(5, bestiary_page + 1)
 	else:
-		for index in Bestiary.KEYS.size():
-			if bestiary_row(index).has_point(at) and game.bestiary.get(Bestiary.KEYS[index], 0) > 0:
+		for row in range(7):
+			var index := bestiary_page * 7 + row
+			if index < 39 and bestiary_row(row).has_point(at) and game.bestiary.get(bestiary_key(index), 0) > 0:
 				bestiary_entry = index
 				break
 
@@ -2017,23 +2095,38 @@ func draw_bestiary() -> void:
 	panel(Rect2(28, 146, 456, 409))
 	label_at(Vector2(48, 188), "Бестиарий", 24)
 	if bestiary_entry < 0:
-		for index in Bestiary.KEYS.size():
-			var bounds := bestiary_row(index)
-			var total: int = game.bestiary.get(Bestiary.KEYS[index], 0)
+		for row in range(7):
+			var index := bestiary_page * 7 + row
+			if index >= 39:
+				break
+			var bounds := bestiary_row(row)
+			var total: int = game.bestiary.get(bestiary_key(index), 0)
 			panel(bounds)
 			if total > 0:
-				world_sprite(bounds.position + Vector2(7, 3), 6 + mini(index, 3), 1, Vector2(34, 34))
-				label_at(bounds.position + Vector2(49, 26), Bestiary.ENTRIES[index][0], 17, 302)
+				bestiary_sprite(bounds.position + Vector2(7, 3), index, 34)
+				label_at(bounds.position + Vector2(49, 26), bestiary_name(index), 17, 302)
 				label_at(bounds.position + Vector2(360, 26), "×%d" % total, 16, 49)
 			else:
 				label_at(bounds.position + Vector2(14, 26), "Откроется после победы", 16, 380, Color("aab4bd"))
+		panel(Rect2(47, 514, 77, 34))
+		panel(Rect2(388, 514, 77, 34))
+		label_at(Vector2(69, 538), "‹", 23)
+		label_at(Vector2(409, 538), "›", 23)
+		label_at(Vector2(229, 538), "%d / 6" % (bestiary_page + 1), 16)
 	else:
-		var entry: Array = Bestiary.ENTRIES[bestiary_entry]
-		world_sprite(Vector2(48, 211), 6 + mini(bestiary_entry, 3), 1, Vector2(86, 86))
-		draw_wrapped(Vector2(147, 223), entry[0], 22, 310)
-		label_at(Vector2(147, 292), "Побед: %d" % game.bestiary[Bestiary.KEYS[bestiary_entry]], 16)
-		draw_wrapped(Vector2(48, 318), entry[1], 18, 410)
-		draw_wrapped(Vector2(48, 395), entry[2], 18, 410, Color("ead096"))
+		bestiary_sprite(Vector2(48, 211), bestiary_entry, 86)
+		draw_wrapped(Vector2(147, 223), bestiary_name(bestiary_entry), 22, 310)
+		label_at(Vector2(147, 292), "Побед: %d" % game.bestiary[bestiary_key(bestiary_entry)], 16)
+		if bestiary_entry < Bestiary.KEYS.size():
+			var entry: Array = Bestiary.ENTRIES[bestiary_entry]
+			draw_wrapped(Vector2(48, 318), entry[1], 18, 410)
+			draw_wrapped(Vector2(48, 395), entry[2], 18, 410, Color("ead096"))
+		else:
+			var species := bestiary_entry - Bestiary.KEYS.size() + 2
+			var zone: int = species / 2
+			draw_wrapped(Vector2(48, 318), "%s · этажи %d–%d" % [Depths.ZONES[zone], zone * 3 + 1, mini(zone * 3 + 3, 50)], 18, 410)
+			var tips := ["Подходит для внезапной атаки со спины.", "Дальнобойный заклинатель замечает вас через открытые проходы.", "Уходите с линии удара при замахе.", "Устойчив к стрелам и ножам. Попробуйте ближний бой.", "Забирает 1 ману при попадании.", "Спрячьтесь за углом, чтобы сбить преследование."]
+			draw_wrapped(Vector2(48, 393), tips[Depths.behavior(species)], 17, 410, Color("ead096"))
 		panel(Rect2(47, 498, 155, 44))
 		label_at(Vector2(60, 527), "К списку", 17)
 	panel(Rect2(416, 151, 49, 48))
@@ -2363,6 +2456,7 @@ func activate_hero(loaded: Model, index: int, save_previous := true) -> void:
 	storage_tab = false
 	upgrade_tab = false
 	quickbar_edit = false
+	compare_open = false
 	touches.clear()
 	pinching = false
 	pointer_down = false
@@ -2879,7 +2973,7 @@ func draw_building_panel():
 	var action: String = {3: "Выбрать предмет", 4: "Открыть ремесло"}.get(kind, BUILD_ACTION[kind])
 	panel(Rect2(295, 121, 179, 41))
 	label_at(Vector2(304, 148), action, 16, 160)
-	draw_wrapped(Vector2(39, 164), Settlement.LEVEL_TWO_BONUSES[kind], 15, 430)
+	draw_wrapped(Vector2(39, 164), game.building_bonus_text(kind, building_branch), 15, 430)
 	if game.building_level(kind) == 1:
 		var cost: Array = Settlement.UPGRADE_COSTS[kind]
 		var reason: String = game.building_upgrade_block(kind)
@@ -2887,6 +2981,9 @@ func draw_building_panel():
 		label_at(Vector2(39, 232), reason if not reason.is_empty() else "Доступно улучшение", 14, 247)
 		panel(BUILD_UPGRADE)
 		label_at(Vector2(305, 222), "До уровня II", 15, 155)
+		if Settlement.SPECIALIZATIONS.has(kind):
+			panel(BUILD_BRANCH)
+			label_at(Vector2(50, 273), "Сменить специализацию · %d/2" % (building_branch + 1), 15, 397)
 
 func torch(at: Vector2, phase: float):
 	var beat := sin(clock * 9.0 + phase)
@@ -2914,6 +3011,8 @@ func draw_enemy_facing(at: Vector2, facing: Vector2i, alerted: bool) -> void:
 func draw_dungeon():
 	draw_set_transform(Vector2(MAP_ORIGIN) * (1.0 - dungeon_scale), 0, Vector2.ONE * dungeon_scale)
 	draw_rect(Rect2(Vector2(MAP_ORIGIN), view_cells() * TILE), DungeonLighting.SHADE)
+	var has_zone_tint: bool = game.route_kind == World.Route.CAVERNS and game.floor_no > 3
+	var zone_tint := Color(Color(Depths.PALETTES[Depths.zone(game.floor_no)]), 0.17)
 	var first := Vector2i(camera_cell.floor()).max(Vector2i.ZERO)
 	var last := Vector2i((camera_cell + view_cells()).ceil()).min(Vector2i(Model.W, Model.H))
 	var biome: int = (game.floor_no - 1) % 3
@@ -2974,6 +3073,8 @@ func draw_dungeon():
 					draw_rect(Rect2(at + Vector2(15, 15), Vector2(3, 3)), Color("f6ca83"))
 			if pos == game.exit_pos or pos == game.stairs:
 				world_sprite(at, 0 if pos == game.exit_pos else 1, 6)
+			if has_zone_tint:
+				draw_rect(Rect2(at, Vector2.ONE * TILE), zone_tint)
 			if game.special_room.has_point(pos):
 				draw_rect(Rect2(at, Vector2(32, 32)), Color("386c7840") if game.floor_no == 2 else Color("c19c6026"))
 			if game.traps.has(pos):
@@ -2985,6 +3086,8 @@ func draw_dungeon():
 			if game.chests.has(pos):
 				var opened: bool = game.chests[pos].opened
 				world_sprite(at, 2, 6, Vector2(32, 32), Color("797772") if opened else Color.WHITE)
+				if not opened and game.chests[pos].get("sealed", false):
+					draw_rect(Rect2(at + Vector2(14, 13), Vector2(6, 7)), Color("e6c171"))
 				if opened:
 					draw_line(at + Vector2(6, 12), at + Vector2(25, 12), Color("161418"), 2.0)
 			match game.features.get(pos, ""):
@@ -3022,8 +3125,18 @@ func draw_dungeon():
 		var kind: int = game.enemies[pos].kind
 		var enemy_id = game.enemies[pos].get("uid", game.enemies[pos].id)
 		var facing := STEALTH.facing(game.enemies[pos], pos, game.hero)
-		pixel_sprite(sprite_at, kind, not sprite_at.is_equal_approx(at), combat_pose(pos, false, enemy_id), Color.WHITE, -1 if facing.x < 0 else 1)
+		var species: int = game.enemies[pos].get("species", -1)
+		if species >= 0:
+			var pose := combat_pose(pos, false, enemy_id)
+			var bob := -2 if pose == 3 or (sprite_at != at and int(clock * 12) % 2 == 0) else 0
+			var source := Rect2((species % 8) * ART_TILE, (species / 8) * ART_TILE, ART_TILE, ART_TILE)
+			var tint := Color("ffaaa1") if pose == 4 else Color.WHITE
+			draw_texture_rect_region(DEEP_ENEMY_ART, Rect2((sprite_at + Vector2(0, bob)).round(), Vector2(-32 if facing.x < 0 else 32, 32)), source, tint)
+		else:
+			pixel_sprite(sprite_at, kind, not sprite_at.is_equal_approx(at), combat_pose(pos, false, enemy_id), Color.WHITE, -1 if facing.x < 0 else 1)
 		draw_enemy_facing(sprite_at, facing, game.enemies[pos].get("alert", false))
+		if game.enemies[pos].get("marked", false):
+			draw_arc(sprite_at + Vector2(16, 17), 14, 0, TAU, 22, Color("a6cf88"), 1.5)
 		if game.enemies[pos].get("elite", false):
 			draw_circle(sprite_at + Vector2(26, 6), 3, Color("efbb70"))
 		if game.enemies[pos].get("windup", false):

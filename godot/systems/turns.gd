@@ -59,12 +59,12 @@ static func resolve(game) -> bool:
 				if game.hp <= 0:
 					return false
 			continue
-		if e.kind == 3 and not e.get("storm", false) and detected and dist <= 1.5:
+		if (e.kind == 3 or e.get("behavior", -1) == 2) and not e.get("storm", false) and detected and dist <= 1.5:
 			e.windup = true
-			game.message = "Хранитель замахивается · отойдите"
+			game.message = "Враг замахивается · отойдите"
 			continue
 		var caster: bool = e.kind == 1 or e.get("storm", false)
-		var ranged: bool = caster and dist <= Balance.CASTER_RANGE and detected
+		var ranged: bool = caster and dist <= Balance.CASTER_RANGE + int(e.get("behavior", -1) == 1) and detected
 		var retreat: Vector2i = p + (p - Vector2i(game.hero)).sign()
 		if ranged and dist <= 2 and game.legal(p, retreat) and not game.enemies.has(retreat) and game.doors.get(retreat, true):
 			game.enemies.erase(p)
@@ -76,6 +76,8 @@ static func resolve(game) -> bool:
 				game.weakened_turns = maxi(0, 3 - int(game.attributes[2]))
 			game.combat.append({"from": p, "to": game.hero, "damage": damage, "style": 2 if caster else 0, "hero_hit": true})
 			game.hp -= damage
+			if e.get("behavior", -1) == 4 and game.mana > 0:
+				game.mana -= 1
 		else:
 			var destination: Vector2i = e.get("last_seen", p)
 			var q := chase_step(p, destination, game.enemies, game.legal)

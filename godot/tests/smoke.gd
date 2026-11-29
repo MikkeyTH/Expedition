@@ -251,7 +251,98 @@ func check_settlement_redesign() -> void:
 	DirAccess.remove_absolute(game.save_path)
 	DirAccess.remove_absolute(game.save_path + ".bak")
 
+func check_deep_loot() -> void:
+	var game := Model.new()
+	game.save_path = "user://deep-loot-smoke.dat"
+	game.base = false
+	game.floor_no = 4
+	game.generate(72)
+	var chest: Vector2i = game.chests.keys()[0]
+	game.hero = chest + Vector2i.UP
+	var origin: Vector2i = game.hero
+	var guard: Vector2i = Vector2i.ZERO
+	for pos in game.enemies:
+		if game.enemies[pos].get("reliquary_guard", false):
+			guard = pos
+			break
+	verify(guard != Vector2i.ZERO and game.chests[chest].sealed, "Deep reliquary has no guard")
+	game.enemies = {guard: game.enemies[guard]}
+	game.enemies[guard].facing = Vector2i.DOWN
+	game.step(Vector2i.DOWN)
+	verify(not game.chests[chest].opened, "The sealed chest opened before the guard was defeated")
+	var guard_species: int = game.enemies[guard].species
+	game.resolve_attack(guard, 999, 2)
+	game.hero = origin
+	game.step(Vector2i.DOWN)
+	verify(game.chests[chest].opened and game.bestiary.get("species_%d" % guard_species, 0) == 1, "Defeat did not unlock loot and bestiary")
+	game.accessory_slots[9] = 12
+	game.hp = 10
+	game.potions = 1
+	game.drink_potion()
+	verify(game.ward_turns == 1 and game.hp > 10, "Echo stone did not trigger on potion")
+	game.base = true
+	game.plots = {Vector2i(3, 4): 3}
+	game.successful_returns = 5
+	game.wood = 999
+	game.stone = 999
+	game.gold = 999
+	verify(game.upgrade_building(3, 1) and game.forge_temper_cost(0, 3) == 1 and game.forge_temper_cost(0, 2) == 3, "Armorer specialization applied the wrong discount")
+	DirAccess.remove_absolute(game.save_path)
+	DirAccess.remove_absolute(game.save_path + ".bak")
+
+func check_fifty_floors() -> void:
+	var game := Model.new()
+	game.save_path = "user://fifty-floors-smoke.dat"
+	game.run_id = "depth-test"
+	var all_species := {}
+	for depth in range(1, 51):
+		game.floor_no = depth
+		for seed_value in range(10):
+			game.generate(seed_value)
+			var reachable := {game.exit_pos: true}
+			var queue: Array[Vector2i] = [game.exit_pos]
+			var index := 0
+			while index < queue.size():
+				var at := queue[index]
+				index += 1
+				for direction in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
+					var next: Vector2i = at + direction
+					if game.tiles.has(next) and not reachable.has(next):
+						reachable[next] = true
+						queue.append(next)
+			verify(reachable.has(game.stairs) and reachable.size() == game.tiles.size(), "Unreachable floor at %d, seed %d" % [depth, seed_value])
+			var roster := {}
+			for enemy in game.enemies.values():
+				if enemy.has("species"):
+					roster[enemy.species] = true
+					all_species[enemy.species] = true
+			if depth > 3:
+				var zone := (depth - 1) / 3
+				verify(roster.has(zone * 2) and roster.has(zone * 2 + 1) and roster.size() == 2, "A deep floor spawned another zone's roster")
+	verify(all_species.size() == 32, "Expected 32 deep enemy species")
+	game.start_run()
+	for depth in range(1, 50):
+		game.hero = game.stairs
+		game.use_stairs()
+		verify(game.floor_no == depth + 1, "Cavern descent ended before floor 50")
+	game.hero = game.stairs
+	game.use_stairs()
+	verify(game.floor_no == 50 and game.floors.size() == 49 and game.enemies.values().any(func(enemy): return enemy.kind == 3), "Final floor or archived floors were missing")
+	var restored := Model.new()
+	restored.save_path = game.save_path
+	restored.load_game()
+	verify(restored.floor_no == 50 and restored.floors.size() == 49, "Floor 50 did not survive reload")
+	restored.hero = restored.exit_pos
+	restored.use_stairs()
+	verify(restored.floor_no == 49 and restored.floors.has(50), "Deep ascent lost the visited floor")
+	DirAccess.remove_absolute(game.save_path)
+	DirAccess.remove_absolute(game.save_path + ".bak")
+	if failures == 0:
+		print("PASS Deep route: 500 floor seeds, 32 species, descent to 50, save, reload and ascent")
+
 func _initialize():
+	check_deep_loot()
+	check_fifty_floors()
 	check_settlement_redesign()
 	check_stealth_combat()
 	check_distinct_progression()

@@ -83,6 +83,8 @@ static func valid_floor(record: Dictionary, require_terrain: bool) -> bool:
 			return false
 		if enemy.has("last_seen") and (not enemy.last_seen is Vector2i or not record.get("tiles", {}).has(enemy.last_seen)):
 			return false
+		if enemy.has("species") and (not enemy.species is int or enemy.species < 0 or enemy.species >= 34):
+			return false
 		if enemy.kind not in [0, 1, 2, 3] or enemy.hp <= 0:
 			return false
 	for key in ["ground", "doors", "chests", "traps", "floors", "ground_traits", "tall_grass"]:

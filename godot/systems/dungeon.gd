@@ -2,6 +2,7 @@ extends RefCounted
 
 const Stealth = preload("res://systems/stealth.gd")
 const Traits = preload("res://systems/item_traits.gd")
+const Depths = preload("res://systems/depths.gd")
 const World = preload("res://systems/world.gd")
 const Balance = preload("res://systems/balance.gd")
 const W := 25
@@ -19,7 +20,12 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 	var neighbors := [[0, 1], [1, 2], [0, 3], [1, 4], [2, 5], [3, 4], [4, 5]]
 	var centers := [Vector2i(4, 4), Vector2i(12, 4), Vector2i(20, 4), Vector2i(4, 13), Vector2i(12, 13), Vector2i(20, 14)]
 	var tier := mini(3, floor_no)
+	var deep := route == World.Route.CAVERNS and floor_no > 3
+	var zone := Depths.zone(floor_no)
+	var reliquary := deep and floor_no % 3 == 1
 	var room_kind: String = ["Караульная", "Затопленная кладовая", "Зал хранителя"][tier - 1] if route == World.Route.CAVERNS else World.biome(route, floor_no)
+	if deep:
+		room_kind = "Запечатанная сокровищница" if reliquary else Depths.ZONES[zone]
 	var terrain_rng := rng
 	if route == World.Route.FRONTIER and floor_no == 1:
 		terrain_rng = RandomNumberGenerator.new()
@@ -31,7 +37,7 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 		neighbors.remove_at(terrain_rng.randi_range(0, neighbors.size() - 1))
 	for index in range(centers.size()):
 		centers[index] += Vector2i(terrain_rng.randi_range(-1, 1), terrain_rng.randi_range(-1, 1))
-	var special_index: int = [2, 3, 4][tier - 1]
+	var special_index: int = 1 + zone % 4 if deep else [2, 3, 4][tier - 1]
 	var special := Rect2i()
 	for index in range(centers.size()):
 		var center: Vector2i = centers[index]
@@ -71,6 +77,16 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 	var chest_pos := special.get_center() + Vector2i(1, -1)
 	var chests := {chest_pos: {"gold": Balance.CHEST_GOLD[tier - 1] + (8 if branch else 0), "item": roll_item(rng, chest_pool(tier, branch)), "opened": false}}
 	var traps := {}
+	if reliquary:
+		chests[chest_pos].sealed = true
+		chests[chest_pos].item = roll_item(rng, [4, 9, 11, 12])
+		var sentry: Vector2i = special.get_center() + Vector2i(-1, 1)
+		var guardian_species := zone * 2 + 1
+		add_enemy(enemies, sentry, Depths.role(guardian_species), floor_no, level, run_id)
+		enemies[sentry].species = guardian_species
+		enemies[sentry].behavior = Depths.behavior(guardian_species)
+		enemies[sentry].reliquary_guard = true
+		enemies[sentry].elite = true
 	for offset in [Vector2i(-2, 1), Vector2i(2, 1)]:
 		traps[special.get_center() + offset] = true
 	if World.boss_at(route, floor_no):
@@ -87,7 +103,11 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 		if pos.distance_to(exit_pos) < 5 or pos == stairs or enemies.has(pos) or chests.has(pos) or traps.has(pos) or features.has(pos):
 			continue
 		if enemies.size() < 5 + tier * 2 + (2 if branch else 0):
-			add_enemy(enemies, pos, enemies.size() % 3, floor_no, level, run_id)
+			var species := zone * 2 + enemies.size() % 2
+			add_enemy(enemies, pos, Depths.role(species) if deep else enemies.size() % 3, floor_no, level, run_id)
+			if deep:
+				enemies[pos].species = species
+				enemies[pos].behavior = Depths.behavior(species)
 			if enemies.size() == 3 and (branch or route > 0):
 				enemies[pos]["elite"] = true
 				enemies[pos].hp += 5
@@ -136,7 +156,7 @@ static func connect_cells(tiles: Dictionary, start: Vector2i, end: Vector2i, hor
 
 static func add_enemy(enemies: Dictionary, pos: Vector2i, kind: int, depth: int, level: int, run_id: String) -> void:
 	var ordinal := enemies.size()
-	var stats := Balance.enemy_stats(kind, level + mini(50, maxi(0, depth - 3)), mini(3, depth))
+	var stats := Balance.enemy_stats(kind, mini(level, 8 + depth / 2) + maxi(0, (depth - 3) / 2), mini(3, depth))
 	enemies[pos] = {"id": ordinal, "uid": enemy_uid(run_id, depth, ordinal), "kind": kind, "hp": stats.x, "damage": stats.y, "facing": Stealth.initial_facing(ordinal, pos)}
 
 static func door_axis(tiles: Dictionary, pos: Vector2i) -> int:

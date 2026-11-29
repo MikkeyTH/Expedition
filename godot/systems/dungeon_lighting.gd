@@ -1,6 +1,7 @@
 extends RefCounted
 
 const SHADE := Color("08090d")
+const Depths = preload("res://systems/depths.gd")
 const SAMPLES_PER_CELL := 6
 var signature := []
 var texture: ImageTexture
@@ -8,10 +9,11 @@ var texture: ImageTexture
 func update(game) -> void:
 	# This cache is independent of camera pan and zoom.
 	var radius: int = game.sight_radius()
-	var current := [game.run_id, game.floor_no, game.hero, radius, game.seen.hash(), game.doors.hash(), game.tiles.hash()]
+	var current := [game.run_id, game.route_kind, game.floor_no, game.hero, radius, game.seen.hash(), game.doors.hash(), game.tiles.hash()]
 	if texture != null and current == signature:
 		return
 	signature = current
+	var depth_shade := Depths.ambient(game.floor_no) if game.route_kind == 0 else 0.0
 	var width: int = game.W + 2
 	var height: int = game.H + 2
 	var lights := PackedFloat32Array()
@@ -23,7 +25,7 @@ func update(game) -> void:
 			var alpha := 0.98
 			if game.seen.has(cell):
 				if game.visible(cell):
-					alpha = lerpf(0.06, 0.57, smoothstep(1.0, float(radius) + 0.5, distance))
+					alpha = lerpf(0.06 + depth_shade, 0.57 + depth_shade * 0.35, smoothstep(1.0, float(radius) + 0.5, distance))
 				else:
 					alpha = 0.85
 			lights[y * width + x] = alpha

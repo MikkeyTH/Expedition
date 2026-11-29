@@ -511,3 +511,16 @@ HP %d/%d · ур. %d|HP %d/%d · Lv. %d
 Подтвердить удаление|Confirm deletion
 Герой удалён|Hero deleted
 Не удалось удалить героя|Could not delete hero
+50 ярусов · 17 зон|50 floors · 17 zones
+Запечатанная сокровищница|Sealed reliquary
+Сундук запечатан. Победите стража сокровищницы.|The chest is sealed. Defeat the reliquary guard.
+Сравнить|Compare
+Надето|Equipped
+В рюкзаке|In pack
+Пустой слот|Empty slot
+Плащ скрывает первый шаг из высокой травы.|The cloak conceals your first step out of tall grass.
+Внезапный удар восстанавливает 1 ману.|A surprise strike restores 1 mana.
+Лечебное зелье защищает от атаки в этот ход.|Healing potions shield you against attacks this turn.
+Вблизи: сбивает замах и поднимает щит.|Melee: interrupts windups and raises a shield.
+Из травы: +3 урона и метка для удара вблизи.|From grass: +3 damage and marks the target for melee.
+Сменить специализацию · %d/2|Change specialization · %d/2
