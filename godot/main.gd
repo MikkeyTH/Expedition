@@ -54,6 +54,9 @@ var town_hero := TOWN_START
 var town_seconds := 0.0
 var route: Array[Vector2i] = []
 const STEP_TIME := 0.24
+const MAP_HERO_SIZE := 37.0
+var step_started := -1.0
+var step_foot := 0
 const Bestiary = preload("res://systems/bestiary.gd")
 var next_step := 0.0
 
@@ -609,11 +612,13 @@ func slide():
 	if absf(horizontal) > 0.05:
 		hero_facing = 1 if horizontal > 0.0 else -1
 	next_step = clock + STEP_TIME
+	step_started = clock
+	step_foot = 1 - step_foot
 	play_sound("grass" if game.base or (game.route_kind == World.Route.FRONTIER and game.floor_no == 1) else "stone")
 	if movement:
 		movement.kill()
 	movement = create_tween()
-	movement.tween_method(show_hero, hero_display, Vector2(town_hero if game.base else game.hero), STEP_TIME)
+	movement.tween_method(show_hero, hero_display, destination_cell, STEP_TIME).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 
 func show_hero(pos: Vector2):
 	hero_display = pos
@@ -1618,7 +1623,7 @@ func enemy_at_pointer(cell: Vector2i, world_pixels: Vector2) -> Vector2i:
 		if not game.enemies.has(destination_cell) or not game.visible(destination_cell):
 			continue
 		var trace: Array = enemy_motion[destination_cell]
-		var drawn := Vector2(trace[0]).lerp(Vector2(destination_cell), enemy_motion_progress(trace)) * TILE
+		var drawn := Vector2(trace[0]).lerp(Vector2(destination_cell), smoothstep(0, 1, enemy_motion_progress(trace))) * TILE
 		if Rect2(drawn, Vector2.ONE * TILE).has_point(world_pixels):
 			return destination_cell
 	return cell
@@ -1774,11 +1779,17 @@ func hero_sprite(point: Vector2, index: int, pose: int, size: Vector2, tint := C
 func pixel_sprite(point: Vector2, kind: int, moving := false, pose := 0, tint := Color.WHITE, facing := 1):
 	soft_mask(Rect2(point + Vector2(0, 22), Vector2(32, 12)))
 	if pose == 0 and moving:
-		pose = 1 + int(clock * 11) % 2
+		if kind == 4:
+			var phase := clampf((clock - step_started) / STEP_TIME, 0, 1)
+			if phase >= 0.12 and phase <= 0.90:
+				pose = 1 + step_foot
+			point.y -= sin(phase * PI) * 2.3
+		else:
+			pose = 1 + int(clock * 11) % 2
 	if kind != 4:
 		draw_texture_rect_region(WORLD_ART, Rect2(point.round(), Vector2(32 * facing, 32)), Rect2((kind + 6) * ART_TILE, (1 + pose) * ART_TILE, ART_TILE, ART_TILE), tint)
 	else:
-		draw_equipped_hero(point - Vector2(11, 19), 54, pose, tint, hero_facing)
+		draw_equipped_hero(point + Vector2((TILE - MAP_HERO_SIZE) * 0.5, 30 - MAP_HERO_SIZE * 119.0 / 128.0), MAP_HERO_SIZE, pose, tint, hero_facing)
 
 func soft_mask(bounds: Rect2, glow := false):
 	draw_texture_rect(SOFT_LIGHT, bounds, false, Color("edb66b60") if glow else Color("07091380"))
@@ -2803,7 +2814,7 @@ func play_combat():
 			continue
 		var item: Dictionary = event.duplicate()
 		item.start = clock + delay
-		item.flight = 0.37 if event.style != 0 else 0.0
+		item.flight = [0.0, 0.29, 0.41][clampi(event.style, 0, 2)]
 		item.impact = item.start + (0.12 if event.style == 0 else item.flight)
 		if event.has("target_id"):
 			impacts[event.target_id] = item.impact
@@ -2860,19 +2871,13 @@ func draw_combat():
 		var target := Vector2(MAP_ORIGIN) + (tile_position(event.to) + Vector2(16, 15) - Vector2(MAP_ORIGIN)) * dungeon_scale
 		if elapsed < event.flight and (not game.base or death_replay()):
 			var origin := Vector2(MAP_ORIGIN) + (tile_position(event.from) + Vector2(16, 15) - Vector2(MAP_ORIGIN)) * dungeon_scale
-			var point := origin.lerp(target, elapsed / float(event.flight))
-			var trail := (target - origin).normalized() * 12
-			if not world_rect().has_point(point) or not world_rect().has_point(point - trail):
-				continue
-			color = Color("f3ce87") if event.style == 1 else Color("cda1ff")
-			draw_line(point - trail, point, color, 2 if event.style == 1 else 4)
-			if event.style == 1:
-				var side := trail.orthogonal().normalized() * 3
-				var wing := point - trail.normalized() * 6
-				draw_colored_polygon(PackedVector2Array([point, wing + side, wing - side]), Color("fff2d5"))
-			else:
-				draw_circle(point, 7, Color(color, 0.32))
-				draw_circle(point, 3, Color("fff2d5"))
+			var progress := elapsed / float(event.flight)
+			var point := origin.lerp(target, progress)
+			if world_rect().grow(-12).has_point(point):
+				var axis := (target - origin).normalized()
+				if axis.is_zero_approx():
+					axis = Vector2.RIGHT
+				draw_projectile(point, axis, progress, event.style, event.get("thrown", false))
 		if not world_rect().has_point(target):
 			continue
 		var hit: float = clock - event.impact
@@ -2882,6 +2887,30 @@ func draw_combat():
 			if event.damage > 0 and (not game.base or death_replay()):
 				draw_circle(target, 7 + hit * 20, Color(color, 0.27 * (1.0 - hit / 0.46)))
 				draw_string(font, target + Vector2(-12, -14 - hit * 44), "−%d" % event.damage, HORIZONTAL_ALIGNMENT_LEFT, -1, 20, color)
+
+func draw_projectile(point: Vector2, axis: Vector2, progress: float, style: int, thrown: bool) -> void:
+	var side := axis.orthogonal()
+	if thrown:
+		var spin := axis.rotated(progress * TAU * 1.5)
+		draw_line(point - spin * 5.0, point + spin * 5.0, Color("c6d1d9"), 3)
+		draw_line(point - spin * 6.0, point - spin * 2.0, Color("905b3e"), 3)
+	elif style == 1:
+		var tail := point - axis * 17.0
+		var shoulder := point - axis * 5.0
+		draw_line(tail, shoulder, Color("bf8850"), 2)
+		draw_line(tail - axis * 8, tail, Color("e2cba45f"), 1)
+		draw_colored_polygon(PackedVector2Array([point, shoulder + side * 3, shoulder - side * 3]), Color("e9edf2"))
+		draw_line(tail + side * 3, tail + axis * 5, Color("f2e1c2"), 2)
+		draw_line(tail - side * 3, tail + axis * 5, Color("d8bd98"), 2)
+	else:
+		for index in range(7, 0, -1):
+			var curl := sin(progress * TAU * 2.0 - index * 0.84)
+			var spark := point - axis * (index * 3.5) + side * curl * (2.0 + index * 0.6)
+			draw_circle(spark, 3.2 - index * 0.25, Color(0.68, 0.44, 1.0, 1.0 - index * 0.12))
+		draw_circle(point, 10, Color("9259f533"))
+		draw_circle(point, 6, Color("a979ff"))
+		draw_circle(point + side * 1.5, 3.5, Color("e9dcff"))
+		draw_circle(point + side * 2, 1.5, Color("ffffff"))
 
 func town_tile(at: Vector2, index: int, tint := Color.WHITE) -> void:
 	draw_texture_rect_region(TOWN_ART, Rect2(at, Vector2.ONE * TILE), Rect2((index % 8) * ART_TILE, floori(index / 8.0) * ART_TILE, ART_TILE, ART_TILE), tint)
@@ -3123,7 +3152,7 @@ func draw_dungeon():
 				material = 1
 			elif themed_floor == 13:
 				material = 3
-			draw_material(at, pos, material, Color("baa99d") if material == 1 else Color.WHITE)
+			draw_material(at, pos, material, Color("ded0bc") if material == 1 else Color.WHITE)
 			var vegetation := sin(x * 0.72 + y * 0.42) + sin(y * 0.86 - x * 0.48)
 			if game.tall_grass.has(pos):
 				draw_grass(at, pos, false)
@@ -3204,7 +3233,7 @@ func draw_dungeon():
 		var lit: bool = game.visible(pos)
 		if enemy_motion.has(pos):
 			var trace: Array = enemy_motion[pos]
-			var progress := enemy_motion_progress(trace)
+			var progress := smoothstep(0, 1, enemy_motion_progress(trace))
 			sprite_at = tile_position(trace[0]).lerp(at, progress)
 			lit = lit or (progress < 1.0 and game.visible(trace[0]))
 		if not lit:

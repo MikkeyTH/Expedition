@@ -13,7 +13,7 @@ func update(game) -> void:
 	if texture != null and current == signature:
 		return
 	signature = current
-	var depth_shade := Depths.ambient(game.floor_no) if game.route_kind == 0 else 0.0
+	var depth_shade := Depths.ambient(game.floor_no) * 0.32 if game.route_kind == 0 else 0.0
 	var width: int = game.W + 2
 	var height: int = game.H + 2
 	var lights := PackedFloat32Array()
@@ -25,9 +25,9 @@ func update(game) -> void:
 			var alpha := 0.98
 			if game.seen.has(cell):
 				if game.visible(cell):
-					alpha = lerpf(0.06 + depth_shade, 0.57 + depth_shade * 0.35, smoothstep(1.0, float(radius) + 0.5, distance))
+					alpha = lerpf(0.015 + depth_shade, 0.31 + depth_shade * 0.45, smoothstep(1.0, float(radius) + 0.5, distance))
 				else:
-					alpha = 0.85
+					alpha = 0.59
 			lights[y * width + x] = alpha
 	var fog := Image.create(width * SAMPLES_PER_CELL, height * SAMPLES_PER_CELL, false, Image.FORMAT_RGBA8)
 	var ink := SHADE

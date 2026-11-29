@@ -1371,7 +1371,7 @@ func item_action(item: int, action: String, target: Vector2i) -> bool:
 		attack(target, false, knife_damage)
 	else:
 		combat.clear()
-		combat.append({"from": hero, "to": target, "damage": 0, "style": 1, "hero_hit": false})
+		combat.append({"from": hero, "to": target, "damage": 0, "style": 1, "hero_hit": false, "thrown": true})
 		message = "Шум от броска привлёк врагов"
 		lure_enemies(target, 5.0)
 		turn(false)
@@ -1390,9 +1390,9 @@ func attack(target: Vector2i, ranged := false, thrown := 0) -> void:
 		if not relic.is_empty() and relic.equipped and ((style == 1 and relic.affix == 1) or (style == 2 and relic.affix == 2)):
 			damage += int(relic.roll)
 		damage = maxi(1, damage - int(weakened_turns > 0))
-	resolve_attack(target, damage, 1 if thrown else style)
+	resolve_attack(target, damage, 1 if thrown else style, false, thrown > 0)
 
-func resolve_attack(target: Vector2i, damage: int, style: int, interrupts := false) -> void:
+func resolve_attack(target: Vector2i, damage: int, style: int, interrupts := false, thrown := false) -> void:
 	combat.clear()
 	var enemy: Dictionary = enemies[target]
 	var surprise := style == 0 and Stealth.surprise(self, target, enemy)
@@ -1415,7 +1415,7 @@ func resolve_attack(target: Vector2i, damage: int, style: int, interrupts := fal
 		if extra_loadout().has(6) or extra_loadout().has(7):
 			mana = mini(max_mana(), mana + 1)
 		message = "Внезапный удар · цель застигнута врасплох"
-	combat.append({"from": hero, "to": target, "damage": damage, "style": style, "hero_hit": false, "surprise": surprise, "interrupts": interrupts,
+	combat.append({"from": hero, "to": target, "damage": damage, "style": style, "hero_hit": false, "thrown": thrown, "surprise": surprise, "interrupts": interrupts,
 		"target_id": enemy.get("uid", enemy.id), "target_kind": enemy.kind, "defeated": enemy.hp <= damage})
 	enemies[target].hp -= damage
 	if enemies[target].hp <= 0:
