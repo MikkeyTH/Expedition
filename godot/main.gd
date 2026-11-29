@@ -3233,7 +3233,9 @@ func save_preferences() -> void:
 	settings.save("user://settings.cfg")
 
 func copy_diagnostics() -> void:
-	DisplayServer.clipboard_set(previous_crash_report)
+	var exits := preload("res://systems/android_exit_report.gd").collect()
+	var report := preload("res://systems/session_trace.gd").combined_report(previous_crash_report, exits)
+	DisplayServer.clipboard_set(report)
 	diagnostic_copied = true
 
 func settings_tap(at: Vector2) -> void:

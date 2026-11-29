@@ -2003,6 +2003,15 @@ func check_scene():
 	trace.enabled = true
 	trace.begin_session()
 	verify("этаж 1 | Сбор из сундука | Ход завершён" in trace.report(), "Restart did not recover the chest checkpoint")
+	var trace_system = preload("res://systems/session_trace.gd")
+	var exit_system = preload("res://systems/android_exit_report.gd")
+	var native_exit: String = exit_system.format_exit(1700000000000, 5, 11, 32768)
+	var combined: String = trace_system.combined_report(trace.report(), [native_exit])
+	verify("Нативный сбой [5]" in combined and "RSS 32 МиБ" in combined and "Сбор из сундука" in combined, "Report omitted Android's exit reason or gameplay context")
+	for index in 15:
+		trace.checkpoint(1, "Тест %d" % index)
+	trace.begin_session()
+	verify(trace.report().split("\n").size() == 12 and "Тест 14" in trace.report(), "Diagnostic trail was not bounded or did not retain the latest event")
 	var persisted := SaveStore.read_snapshot(scene.game.save_path)
 	verify(persisted.get("pending") == gold_before + 3 and persisted.get("chests", {}).get(scene.game.hero, {}).get("opened", false), "Autosave lost the chest claim")
 	scene.main_menu = true
