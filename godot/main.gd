@@ -10,6 +10,7 @@ const CRYPT_ART = preload("res://art/crypt_48.png")
 const DungeonLighting = preload("res://systems/dungeon_lighting.gd")
 var dungeon_lighting := DungeonLighting.new()
 const BODY_ART = preload("res://art/shadows_bodies_48.png")
+const RESOURCE_ART = preload("res://art/resource_icons_48.png")
 const ITEM_ART = preload("res://art/shadows_items_48.png")
 const HELD_ART = preload("res://art/shadows_held_48.png")
 const HERO_ART = preload("res://art/shadows_heroes_48.png")
@@ -1033,6 +1034,13 @@ func pack_bounds(index: int) -> Rect2:
 	var columns := 9 if game.pack_slots().size() > Balance.PACK_CAPACITY else 8
 	var width := 418.0 / columns
 	return Rect2(46 + (index % columns) * width, 399 + floori(float(index) / columns) * 44, width - 4, 40)
+
+func resource_sprite(point: Vector2, kind: int, size: Vector2) -> void:
+	if kind == 0:
+		item_sprite(point, 15, size)
+	else:
+		var source := Rect2((kind - 1) * ART_TILE, 0, ART_TILE, ART_TILE)
+		draw_texture_rect_region(RESOURCE_ART, Rect2(point.round(), size), source)
 
 func item_sprite(point: Vector2, item: int, size := Vector2(32, 32), tint := Color.WHITE, mirror := false) -> void:
 	var source := Rect2((item % 8) * ART_TILE, floori(item / 8.0) * ART_TILE, ART_TILE, ART_TILE)
@@ -2756,7 +2764,7 @@ func draw_town():
 		soft_mask(Rect2(bounds.position + Vector2(0, 60), Vector2(90, 25)))
 		draw_building_sprite(kind, bounds)
 		if kind < 2:
-			tile(bounds.position + Vector2(31, 47), 1 if kind == 0 else 9, 132, Vector2(24, 24))
+			resource_sprite(bounds.position + Vector2(27, 43), kind + 1, Vector2(30, 30))
 		if game.building_level(kind) == 2:
 			draw_rect(Rect2(bounds.position + Vector2(57, 9), Vector2(22, 17)), Color("373125"))
 			label_at(bounds.position + Vector2(61, 22), "II", 14)
@@ -2989,7 +2997,7 @@ func draw_dungeon():
 				"spent": draw_rect(Rect2(at + Vector2(12, 17), Vector2(8, 4)), Color("57505b"))
 			if game.loot.has(pos):
 				var drop = game.loot[pos]
-				item_sprite(at + Vector2(4, 5), [15, 16, 17][0 if drop is int else drop.kind], Vector2(24, 24))
+				resource_sprite(at + Vector2(4, 4), 0 if drop is int else drop.kind, Vector2(24, 24))
 			if game.ground.has(pos) and not game.ground[pos].is_empty():
 				var item: int = game.ground[pos].keys()[0]
 				item_sprite(at + Vector2(4, 5), item, Vector2(24, 24))
