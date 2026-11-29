@@ -444,3 +444,6 @@ HP %d/%d · ур. %d|HP %d/%d · Lv. %d
 Радиус: %d клеток · мана: %d|Range: %d tiles · mana: %d
 Оберег: −2 урона · ходов: %d · мана: %d|Ward: −2 damage · turns: %d · mana: %d
 Под ударом|Under Fire
+Высокая трава скрывает вас на расстоянии|Tall grass conceals you at a distance
+Внезапный удар · цель застигнута врасплох|Surprise strike · target caught off guard
+Вы вышли из укрытия|You left cover

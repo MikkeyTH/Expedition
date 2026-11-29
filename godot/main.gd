@@ -4,6 +4,8 @@ const Controls = preload("res://systems/controls.gd")
 const Balance = preload("res://systems/balance.gd")
 const Model = preload("res://expedition_model.gd")
 const TOWN_ART = preload("res://art/town_48.png")
+const STEALTH = preload("res://systems/stealth.gd")
+const GRASS_ART = preload("res://art/tall_grass_48.png")
 const CRYPT_ART = preload("res://art/crypt_48.png")
 const DungeonLighting = preload("res://systems/dungeon_lighting.gd")
 var dungeon_lighting := DungeonLighting.new()
@@ -1400,12 +1402,12 @@ func world_sprite(point: Vector2, index: int, row: int, size := Vector2(32, 32),
 func hero_sprite(point: Vector2, index: int, pose: int, size: Vector2, tint := Color.WHITE):
 	draw_texture_rect_region(HERO_ART, Rect2(point.round(), size), Rect2(index * ART_TILE, pose * ART_TILE, ART_TILE, ART_TILE), tint)
 
-func pixel_sprite(point: Vector2, kind: int, moving := false, pose := 0, tint := Color.WHITE):
+func pixel_sprite(point: Vector2, kind: int, moving := false, pose := 0, tint := Color.WHITE, facing := 1):
 	soft_mask(Rect2(point + Vector2(0, 22), Vector2(32, 12)))
 	if pose == 0 and moving:
 		pose = 1 + int(clock * 11) % 2
 	if kind != 4:
-		world_sprite(point, kind + 6, 1 + pose, Vector2(32, 32), tint)
+		draw_texture_rect_region(WORLD_ART, Rect2(point.round(), Vector2(32 * facing, 32)), Rect2((kind + 6) * ART_TILE, (1 + pose) * ART_TILE, ART_TILE, ART_TILE), tint)
 	else:
 		draw_equipped_hero(point, 32, pose, tint, hero_facing)
 
@@ -1516,7 +1518,7 @@ func draw_hud():
 	var tutorial_active := not (main_menu or choosing or inventory_open or ability_open or subclass_open or bestiary_open or build_mode or selected != NO_PLOT)
 	if tutorial_active and pending_ability < 0 and game.last_save_error == OK and game.last_backup_error == OK and not game.save_write_locked:
 		var tip := tutorial_tip()
-		if not tip.is_empty():
+		if not tip.is_empty() and not (game.tall_grass.has(game.hero) or game.message.begins_with("Внезапный удар")):
 			notice = tip
 	if is_portrait():
 		draw_multiline_string(font, Vector2(12, viewport.y - 100), locale.text(notice), HORIZONTAL_ALIGNMENT_LEFT, viewport.x - 24, 17, 2, Color("f4e6c3"), TextServer.BREAK_MANDATORY | TextServer.BREAK_WORD_BOUND | TextServer.BREAK_ADAPTIVE)
@@ -2281,7 +2283,7 @@ func draw_combat():
 		var elapsed: float = clock - event.start
 		if elapsed < 0:
 			continue
-		var color := Color("f27b75") if event.hero_hit else Color("f5cf93")
+		var color := Color("f27b75") if event.hero_hit else (Color("ffe17d") if event.get("surprise", false) else Color("f5cf93"))
 		var target := Vector2(MAP_ORIGIN) + (tile_position(event.to) + Vector2(16, 15) - Vector2(MAP_ORIGIN)) * dungeon_scale
 		if elapsed < event.flight and (not game.base or death_replay()):
 			var origin := Vector2(MAP_ORIGIN) + (tile_position(event.from) + Vector2(16, 15) - Vector2(MAP_ORIGIN)) * dungeon_scale
@@ -2483,6 +2485,19 @@ func crypt_sprite(at: Vector2, column: int, row: int, mirror := false) -> void:
 	var size := Vector2(-TILE, TILE) if mirror else Vector2.ONE * TILE
 	draw_texture_rect_region(CRYPT_ART, Rect2(at.round(), size), Rect2(column * ART_TILE, row * ART_TILE, ART_TILE, ART_TILE))
 
+func draw_grass(at: Vector2, cell: Vector2i, foreground: bool) -> void:
+	var source := Rect2(posmod(cell.x - cell.y, 3) * ART_TILE, int(foreground) * ART_TILE, ART_TILE, ART_TILE)
+	draw_texture_rect_region(GRASS_ART, Rect2(at.round(), Vector2.ONE * TILE), source)
+
+func draw_enemy_facing(at: Vector2, facing: Vector2i, alerted: bool) -> void:
+	var center := at + Vector2(16, 16)
+	var direction := Vector2(facing).normalized()
+	var point := center + direction * 14.0
+	var flank := direction.orthogonal() * 3.0
+	var tail := point - direction * 5.0
+	var color := Color("ed8068") if alerted else Color("b4c6a0")
+	draw_colored_polygon(PackedVector2Array([point, tail + flank, tail - flank]), color)
+
 func draw_dungeon():
 	draw_set_transform(Vector2(MAP_ORIGIN) * (1.0 - dungeon_scale), 0, Vector2.ONE * dungeon_scale)
 	draw_rect(Rect2(Vector2(MAP_ORIGIN), view_cells() * TILE), DungeonLighting.SHADE)
@@ -2525,7 +2540,10 @@ func draw_dungeon():
 			else:
 				crypt_sprite(at, posmod(terrain_hash, 4), biome)
 			var vegetation := sin(x * 0.72 + y * 0.42) + sin(y * 0.86 - x * 0.48)
-			if vegetation > 0.73 and pos not in [game.exit_pos, game.stairs] and not game.doors.has(pos):
+			if game.tall_grass.has(pos):
+				draw_grass(at, pos, false)
+				draw_grass(at, pos, true)
+			elif vegetation > 0.73 and pos not in [game.exit_pos, game.stairs] and not game.doors.has(pos):
 				crypt_sprite(at, 6 if vegetation > 1.2 else 7, biome)
 			elif posmod(terrain_hash, 19) == 5:
 				world_sprite(at, 5, 6)
@@ -2590,7 +2608,9 @@ func draw_dungeon():
 			continue
 		var kind: int = game.enemies[pos].kind
 		var enemy_id = game.enemies[pos].get("uid", game.enemies[pos].id)
-		pixel_sprite(sprite_at, kind, not sprite_at.is_equal_approx(at), combat_pose(pos, false, enemy_id))
+		var facing := STEALTH.facing(game.enemies[pos], pos, game.hero)
+		pixel_sprite(sprite_at, kind, not sprite_at.is_equal_approx(at), combat_pose(pos, false, enemy_id), Color.WHITE, -1 if facing.x < 0 else 1)
+		draw_enemy_facing(sprite_at, facing, game.enemies[pos].get("alert", false))
 		if game.enemies[pos].get("elite", false):
 			draw_circle(sprite_at + Vector2(26, 6), 3, Color("efbb70"))
 		if game.enemies[pos].get("windup", false):
@@ -2612,6 +2632,13 @@ func draw_dungeon():
 		var buddy := (hero_at + Vector2(-4, 14 + sin(clock * 8.0) * 3)).round()
 		world_sprite(buddy - Vector2(4, 5), 9 + game.companion, 3, Vector2(18, 18))
 	pixel_sprite(hero_at, 4, movement != null and movement.is_running(), hero_pose, tint)
+	if not game.base:
+		var cover_cell := Vector2i(hero_render.round())
+		if game.tall_grass.has(cover_cell):
+			draw_grass(tile_position(cover_cell), cover_cell, true)
+			draw_circle(hero_at + Vector2(16, 1), 6, Color("172025"))
+			draw_line(hero_at + Vector2(12, 3), hero_at + Vector2(19, -2), Color("b4cc84"), 2.0)
+			draw_line(hero_at + Vector2(16, 0), hero_at + Vector2(15, -3), Color("b4cc84"), 1.0)
 	if not game.base and game.tutorial_step == 5 and not (main_menu or inventory_open or ability_open or subclass_open or bestiary_open):
 		for direction in DIRECTIONS:
 			var nearby: Vector2i = game.hero + direction

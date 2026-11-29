@@ -109,10 +109,12 @@ var recruited: Array = []
 var companion_active := true
 var rebirths := 0
 var features := {}
+var tall_grass := {}
 var branch := false
 var companion_xp := {}
 var companion_modes := {}
 var companion_timer := 0
+const Stealth = preload("res://systems/stealth.gd")
 const Bestiary = preload("res://systems/bestiary.gd")
 var bestiary := {}
 
@@ -150,7 +152,7 @@ func save_game() -> Error:
 		"inserts": inserts, "forge_mastery": forge_mastery, "auto_tidy": auto_tidy,
 		"route_kind": route_kind, "next_route": next_route, "highest_floor": highest_floor, "frontier_cleared": frontier_cleared, "pending_frontier_clear": pending_frontier_clear,
 		"egg": egg, "pending_egg": pending_egg, "companion": companion, "recruited": recruited, "companion_active": companion_active, "rebirths": rebirths,
-		"features": features, "branch": branch, "companion_xp": companion_xp, "companion_modes": companion_modes,
+		"features": features, "tall_grass": tall_grass, "branch": branch, "companion_xp": companion_xp, "companion_modes": companion_modes,
 		"companion_timer": companion_timer, "bestiary": bestiary, "attributes": attributes, "mastery": mastery,
 		"spells": spells, "mana": mana, "power_cooldown": power_cooldown, "ward_turns": ward_turns,
 		"weakened_turns": weakened_turns, "saved_dungeon": saved_dungeon, "hero_class": hero_class, "tutorial_step": tutorial_step, "specialization": specialization_id, "timber_at": timber_at,
@@ -614,6 +616,11 @@ func generate(seed_value = null):
 	update_seen()
 
 func read_floor_features(record: Dictionary) -> void:
+	tall_grass = record.get("tall_grass", {})
+	for cell in record.get("enemies", {}):
+		var enemy: Dictionary = record.enemies[cell]
+		if not enemy.has("facing"):
+			enemy.facing = Stealth.initial_facing(enemy.id, cell)
 	features = record.get("features", {}) if record.get("features") is Dictionary else {}
 	branch = record.get("branch", false) == true
 	ground_traits = record.get("ground_traits", {})
@@ -625,7 +632,7 @@ func read_floor_features(record: Dictionary) -> void:
 func floor_snapshot() -> Dictionary:
 	return {
 		"tiles": tiles, "seen": seen, "loot": loot, "ground": ground, "doors": doors, "enemies": enemies,
-		"chests": chests, "traps": traps, "special_room": special_room, "room_kind": room_kind, "ground_traits": ground_traits, "features": features, "branch": branch,
+		"chests": chests, "traps": traps, "special_room": special_room, "room_kind": room_kind, "ground_traits": ground_traits, "features": features, "tall_grass": tall_grass, "branch": branch,
 	}
 
 func new_run_id() -> String:
@@ -640,12 +647,13 @@ func validate_doors():
 			doors.erase(pos)
 
 func visible(pos: Vector2i) -> bool:
-	if hero.distance_to(pos) > sight_radius():
-		return false
-	var count := maxi(absi(pos.x - hero.x), absi(pos.y - hero.y))
-	var previous: Vector2i = hero
+	return hero.distance_to(pos) <= sight_radius() and clear_sight(hero, pos)
+
+func clear_sight(origin: Vector2i, pos: Vector2i) -> bool:
+	var count := maxi(absi(pos.x - origin.x), absi(pos.y - origin.y))
+	var previous := origin
 	for i in range(1, count + 1):
-		var at := Vector2i(Vector2(hero).lerp(Vector2(pos), float(i) / count).round())
+		var at := Vector2i(Vector2(origin).lerp(Vector2(pos), float(i) / count).round())
 		if at.x != previous.x and at.y != previous.y and not sight_open(Vector2i(at.x, previous.y)) and not sight_open(Vector2i(previous.x, at.y)):
 			return false
 		if i < count and not sight_open(at):
@@ -810,7 +818,12 @@ func step(d:Vector2i):
 		return
 	else:
 		var entering_room := not room_kind.is_empty() and not special_room.has_point(hero) and special_room.has_point(p)
+		var was_in_cover := tall_grass.has(hero)
 		hero = p
+		if tall_grass.has(p) and not was_in_cover:
+			message = "Высокая трава скрывает вас на расстоянии"
+		elif was_in_cover and not tall_grass.has(p) and message == "Высокая трава скрывает вас на расстоянии":
+			message = "Вы вышли из укрытия"
 		match features.get(p, ""):
 			"altar": message = "Алтарь · коснитесь клетки ещё раз"
 			"portal": message = "Портал · коснитесь клетки ещё раз"
@@ -1225,11 +1238,20 @@ func attack(target: Vector2i, ranged := false, thrown := 0) -> void:
 func resolve_attack(target: Vector2i, damage: int, style: int) -> void:
 	combat.clear()
 	var enemy: Dictionary = enemies[target]
+	var surprise := style == 0 and Stealth.surprise(self, target, enemy)
+	var was_alert: bool = enemy.get("alert", false)
+	enemy.alert = true
+	enemy.last_seen = hero
+	if not was_alert:
+		enemy.facing = (hero - target).sign()
 	var entry := Bestiary.key_for(enemy.kind, route_kind)
 	damage += Bestiary.bonus(entry, style)
 	if enemy.kind == 3 or enemy.get("elite", false):
 		damage += int(perks[0])
-	combat.append({"from": hero, "to": target, "damage": damage, "style": style, "hero_hit": false,
+	if surprise:
+		damage += maxi(1, damage / 2)
+		message = "Внезапный удар · цель застигнута врасплох"
+	combat.append({"from": hero, "to": target, "damage": damage, "style": style, "hero_hit": false, "surprise": surprise,
 		"target_id": enemy.get("uid", enemy.id), "target_kind": enemy.kind, "defeated": enemy.hp <= damage})
 	enemies[target].hp -= damage
 	if enemies[target].hp <= 0:

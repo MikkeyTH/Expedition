@@ -69,14 +69,20 @@ static func valid_floor(record: Dictionary, require_terrain: bool) -> bool:
 		for field in ["id", "kind", "hp", "damage"]:
 			if not enemy.get(field) is int:
 				return false
+		if enemy.has("facing") and (not enemy.facing is Vector2i or enemy.facing == Vector2i.ZERO or enemy.facing.abs().x > 1 or enemy.facing.abs().y > 1):
+			return false
+		if enemy.has("last_seen") and (not enemy.last_seen is Vector2i or not record.get("tiles", {}).has(enemy.last_seen)):
+			return false
 		if enemy.kind not in [0, 1, 2, 3] or enemy.hp <= 0:
 			return false
-	for key in ["ground", "doors", "chests", "traps", "floors", "ground_traits"]:
+	for key in ["ground", "doors", "chests", "traps", "floors", "ground_traits", "tall_grass"]:
 		if record.has(key) and not record[key] is Dictionary:
 			return false
-	for table in ["doors", "traps"]:
+	for table in ["doors", "traps", "tall_grass"]:
 		for pos in record.get(table, {}):
 			if not pos is Vector2i or not record[table][pos] is bool:
+				return false
+			if table == "tall_grass" and not record.get("tiles", {}).has(pos):
 				return false
 	for pos in record.get("ground", {}):
 		var stack = record.ground[pos]

@@ -15,6 +15,7 @@ func verify(condition: bool, description: String):
 func check_dungeon_lighting() -> void:
 	var model := Model.new()
 	model.hero = Vector2i(4, 4)
+	model.tall_grass.clear()
 	model.tiles = {model.hero: true, Vector2i(5, 4): true}
 	model.seen = model.tiles.duplicate()
 	var lighting := preload("res://systems/dungeon_lighting.gd").new()
@@ -32,6 +33,7 @@ func check_defeat_event() -> void:
 	game.base = false
 	game.hero = Vector2i(4, 4)
 	var target := Vector2i(5, 4)
+	game.tall_grass.clear()
 	game.tiles = {game.hero: true, target: true}
 	game.enemies[target] = {"id": 44, "uid": "ghost-target", "kind": 0, "hp": 1, "damage": 1}
 	game.resolve_attack(target, 3, 0)
@@ -129,6 +131,7 @@ func check_distinct_progression() -> void:
 	game.base = false
 	game.hero = Vector2i(5, 5)
 	var enemy_pos := Vector2i(6, 5)
+	game.tall_grass.clear()
 	game.tiles = {game.hero: true, enemy_pos: true}
 	game.enemies = {enemy_pos: {"id": 1, "kind": 0, "hp": 100, "damage": 8}}
 	game.perks[0] = 3
@@ -156,7 +159,46 @@ func check_distinct_progression() -> void:
 	DirAccess.remove_absolute(game.save_path)
 	DirAccess.remove_absolute(game.save_path + ".bak")
 
+func check_stealth_combat() -> void:
+	var game := Model.new()
+	game.save_path = "user://stealth-smoke.dat"
+	game.base = false
+	game.hero = Vector2i(5, 4)
+	var guard := Vector2i(6, 4)
+	for x in range(3, 11):
+		game.tiles[Vector2i(x, 4)] = true
+	game.enemies = {guard: {"id": 9, "kind": 2, "hp": 30, "damage": 2, "facing": Vector2i.RIGHT}}
+	var health: int = game.hp
+	game.turn()
+	verify(game.hp == health and not game.enemies[guard].get("alert", false), "A guard noticed a hero on its rear flank")
+	game.resolve_attack(guard, 6, 0)
+	verify(game.combat.size() == 1 and game.combat[0].surprise and game.combat[0].damage == 9, "Surprise did not add damage or consumed the wrong response")
+	verify(game.enemies[guard].alert and game.enemies[guard].facing == Vector2i.LEFT, "Guard did not turn after being surprised")
+	game.resolve_attack(guard, 6, 0)
+	verify(game.combat.size() == 2 and not game.combat[0].surprise and game.hp < health, "An alert enemy allowed a repeat surprise")
+	game.enemies = {guard: {"id": 9, "kind": 2, "hp": 30, "damage": 2, "facing": Vector2i.RIGHT}}
+	game.hero = Vector2i(9, 4)
+	game.tall_grass = {game.hero: true}
+	game.turn()
+	verify(game.enemies.has(guard) and not game.enemies[guard].get("alert", false), "A guard saw distant hero in tall grass")
+	game.step(Vector2i.LEFT)
+	var pursuit := Vector2i(7, 4)
+	verify(game.enemies.has(pursuit) and game.enemies[pursuit].get("last_seen") == Vector2i(8, 4), "Leaving cover in front of guard did not start pursuit")
+	game.step(Vector2i.RIGHT)
+	var searched := Vector2i(8, 4)
+	verify(game.enemies.has(searched) and game.enemies[searched].get("last_seen") == searched, "Guard tracked hidden hero instead of searching last seen cell")
+	var restored := Model.new()
+	restored.save_path = game.save_path
+	restored.load_game()
+	verify(restored.tall_grass == game.tall_grass and restored.enemies == game.enemies, "Cover, facing or pursuit was lost after restart")
+	var before: int = restored.hp
+	restored.turn()
+	verify(restored.hp < before, "An enemy at arm's length did not reveal cover")
+	DirAccess.remove_absolute(game.save_path)
+	DirAccess.remove_absolute(game.save_path + ".bak")
+
 func _initialize():
+	check_stealth_combat()
 	check_distinct_progression()
 	check_expedition_recovery()
 	check_legacy_weapon_slot()
@@ -199,6 +241,7 @@ func _initialize():
 			verify(reachable.has(model.stairs) and reachable.size() == model.tiles.size(), "Unreachable tiles: %d" % seed_value)
 			verify(model.chests.size() == 1 and model.traps.size() == 2 and not model.room_kind.is_empty(), "Missing special room features")
 			verify(model.chests.keys().all(func(pos): return reachable.has(pos) and model.special_room.has_point(pos)), "Special chest is unreachable")
+			verify(model.tall_grass.size() >= 8 and model.tall_grass.keys().all(func(pos): return reachable.has(pos) and pos not in [model.exit_pos, model.stairs]), "Tall grass generated off the playable floor")
 			chest_items[model.chests.values()[0].item] = true
 			for stack in model.ground.values():
 				for item in stack:
@@ -215,6 +258,7 @@ func _initialize():
 	verify(chest_items.size() >= 10 and ground_items.size() == Balance.ITEM_NAMES.size(), "Dungeon loot pools did not cover the expected range")
 	model.floor_no = 1
 	model.hero = Vector2i(1, 1)
+	model.tall_grass.clear()
 	model.tiles = {model.hero: true, Vector2i(2, 2): true}
 	verify(not model.legal(model.hero, Vector2i(2, 2)), "Blocked diagonal opened")
 	verify(not model.visible(Vector2i(2, 2)), "Sight passed a blocked diagonal")
@@ -285,6 +329,7 @@ func _initialize():
 	var late := Vector2i(3, 2)
 	model.base = false
 	model.hp = model.max_hp()
+	model.tall_grass.clear()
 	model.tiles = {}
 	model.doors = {}
 	for x in range(2, 9):
@@ -296,6 +341,7 @@ func _initialize():
 	model.hero = Vector2i(8, 2)
 	model.turn()
 	verify(model.enemies.has(Vector2i(5, 2)) and model.enemies.has(early) and not model.enemies.has(late), "Enemy order changed or an enemy moved twice")
+	model.tall_grass.clear()
 	model.tiles = {}
 	for x in range(2, 14):
 		model.tiles[Vector2i(x, 2)] = true
@@ -698,6 +744,7 @@ func check_progression() -> void:
 	game.level = 3
 	verify(game.raise_attribute(0) and game.raise_attribute(4) and not game.raise_attribute(1), "Attribute point allocation failed")
 	game.start_run()
+	game.tall_grass.clear()
 	game.tiles = {}
 	game.doors = {}
 	game.chests = {}
@@ -815,6 +862,7 @@ func check_dungeon_features() -> void:
 	verify(reloaded.use_return_scroll() and reloaded.gold == reward, "Evacuation failed to bank chest reward")
 	reloaded.start_run(true)
 	verify(reloaded.chests[chest].opened and not reloaded.traps[trap], "Evacuation reset dungeon features")
+	reloaded.tall_grass.clear()
 	reloaded.tiles = {}
 	reloaded.hero = Vector2i(4, 4)
 	for x in range(4, 13):
@@ -1023,6 +1071,7 @@ func check_scene():
 		scene._process(0.15)
 	verify(not scene.game.base and scene.game.hero == scene.game.exit_pos, "Town gate tap did not start a run")
 	scene.game.enemies.clear()
+	scene.game.tall_grass.clear()
 	scene.game.tiles = {}
 	scene.game.seen = {}
 	scene.game.doors = {Vector2i(3, 2): false}
@@ -1185,6 +1234,7 @@ func check_scene():
 	tap.position = scene.overlay_offset() + scene.slot_bounds(0).get_center()
 	scene._unhandled_input(tap)
 	verify(scene.game.save_path == original_path and scene.game.hero_class == 1 and scene.game.level == 2 and not scene.game.base and scene.game.run_id == saved_id, "Switching profiles lost the original expedition")
+	scene.game.tall_grass.clear()
 	scene.game.tiles = {Vector2i(5, 5): true, Vector2i(6, 5): true, Vector2i(7, 5): true}
 	scene.game.hero = Vector2i(5, 5)
 	scene.game.seen = scene.game.tiles.duplicate()

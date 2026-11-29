@@ -1,5 +1,6 @@
 extends RefCounted
 
+const Stealth = preload("res://systems/stealth.gd")
 const Balance = preload("res://systems/balance.gd")
 const CHASE_DIRS := [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT, Vector2i(1, 1), Vector2i(1, -1), Vector2i(-1, 1), Vector2i(-1, -1)]
 
@@ -36,9 +37,16 @@ static func resolve(game) -> bool:
 			continue
 		var e: Dictionary = game.enemies[p]
 		var dist: float = game.hero.distance_to(p)
-		var detected: bool = game.visible(p)
+		# Only the target of a surprise hit spends this response turning around.
+		if not game.combat.is_empty() and game.combat[0].get("surprise", false) and game.combat[0].target_id == ids[p]:
+			continue
+		var detected := Stealth.detects(game, p, e)
 		if detected:
 			e.alert = true
+			e.last_seen = game.hero
+			e.facing = (game.hero - p).sign()
+		elif not e.get("alert", false):
+			continue
 		if e.get("windup", false):
 			e.windup = false
 			if dist <= 2.3 and detected:
@@ -59,21 +67,26 @@ static func resolve(game) -> bool:
 		if ranged and dist <= 2 and game.legal(p, retreat) and not game.enemies.has(retreat) and game.doors.get(retreat, true):
 			game.enemies.erase(p)
 			game.enemies[retreat] = e
-		elif ranged or (not caster and dist <= 1.5 and game.legal(p, game.hero)):
+		elif ranged or (detected and not caster and dist <= 1.5 and game.legal(p, game.hero)):
 			var damage := Balance.incoming_damage(e.damage, game.worn[1], game.hero_class, game.perks[2], game.relic_guard() + game.accessory_defense() + int(game.companion_active and game.companion == 1) + (2 if game.ward_turns > 0 else 0))
 			game.train(5)
 			if caster:
 				game.weakened_turns = maxi(0, 3 - int(game.attributes[2]))
 			game.combat.append({"from": p, "to": game.hero, "damage": damage, "style": 2 if caster else 0, "hero_hit": true})
 			game.hp -= damage
-		elif e.get("alert", false):
-			var q := chase_step(p, game.hero, game.enemies, game.legal)
+		else:
+			var destination: Vector2i = e.get("last_seen", p)
+			var q := chase_step(p, destination, game.enemies, game.legal)
 			if q != p and q != game.hero:
+				e.facing = (q - p).sign()
 				if game.doors.has(q) and not game.doors[q]:
 					game.doors[q] = true
 				else:
 					game.enemies.erase(p)
 					game.enemies[q] = e
+			elif not detected:
+				e.alert = false
+				e.erase("last_seen")
 		if game.hp <= 0:
 			return false
 	return true

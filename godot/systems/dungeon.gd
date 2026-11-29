@@ -1,5 +1,6 @@
 extends RefCounted
 
+const Stealth = preload("res://systems/stealth.gd")
 const Traits = preload("res://systems/item_traits.gd")
 const World = preload("res://systems/world.gd")
 const Balance = preload("res://systems/balance.gd")
@@ -104,7 +105,15 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 			continue
 		if door_axis(tiles, pos) != 0 and doors.keys().all(func(other): return Vector2i(other).distance_to(pos) >= 4):
 			doors[pos] = false
+	var grass := {}
+	var patches := [centers[0] + Vector2i(1, 1), centers[1], centers[3], centers[5] + Vector2i(-1, 1)]
+	for center: Vector2i in patches:
+		for offset in [Vector2i.ZERO, Vector2i.UP, Vector2i.LEFT, Vector2i(1, 1), Vector2i(1, 0), Vector2i(0, 1)]:
+			var cell: Vector2i = center + offset
+			if tiles.has(cell) and cell not in [exit_pos, stairs] and not chests.has(cell) and not traps.has(cell) and not features.has(cell) and not doors.has(cell):
+				grass[cell] = true
 	return {
+		"tall_grass": grass,
 		"tiles": tiles, "enemies": enemies, "loot": loot, "ground": ground, "ground_traits": ground_traits, "doors": doors,
 		"chests": chests, "traps": traps, "special_room": special, "room_kind": room_kind, "features": features, "branch": branch,
 	}
@@ -128,7 +137,7 @@ static func connect_cells(tiles: Dictionary, start: Vector2i, end: Vector2i, hor
 static func add_enemy(enemies: Dictionary, pos: Vector2i, kind: int, depth: int, level: int, run_id: String) -> void:
 	var ordinal := enemies.size()
 	var stats := Balance.enemy_stats(kind, level + mini(50, maxi(0, depth - 3)), mini(3, depth))
-	enemies[pos] = {"id": ordinal, "uid": enemy_uid(run_id, depth, ordinal), "kind": kind, "hp": stats.x, "damage": stats.y}
+	enemies[pos] = {"id": ordinal, "uid": enemy_uid(run_id, depth, ordinal), "kind": kind, "hp": stats.x, "damage": stats.y, "facing": Stealth.initial_facing(ordinal, pos)}
 
 static func door_axis(tiles: Dictionary, pos: Vector2i) -> int:
 	if not tiles.has(pos):
