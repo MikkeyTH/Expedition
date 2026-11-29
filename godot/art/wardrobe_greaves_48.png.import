@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://dr65xqi0b3b1w"
-path="res://.godot/imported/wardrobe_layers_48.png-46628c61a135f1dfb64243bb5a82e64d.ctex"
+uid="uid://ctrp6fvaq0r62"
+path="res://.godot/imported/wardrobe_greaves_48.png-8a5e46bd205a2ab3ad8e28c68cf11909.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://art/wardrobe_layers_48.png"
-dest_files=["res://.godot/imported/wardrobe_layers_48.png-46628c61a135f1dfb64243bb5a82e64d.ctex"]
+source_file="res://art/wardrobe_greaves_48.png"
+dest_files=["res://.godot/imported/wardrobe_greaves_48.png-8a5e46bd205a2ab3ad8e28c68cf11909.ctex"]
 
 [params]
 

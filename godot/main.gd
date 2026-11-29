@@ -16,7 +16,8 @@ const ITEM_ART = preload("res://art/retro_items_48.png")
 const COURIER_AND_RANGED = preload("res://art/courier_and_ranged.png")
 const HELD_ART = preload("res://art/retro_held_48.png")
 const MATERIAL_ART = preload("res://art/ashen_materials_96.png")
-const WARDROBE_LAYERS = preload("res://art/wardrobe_layers_48.png")
+const WARDROBE_LAYER_NAMES := ["mail", "helmet", "gloves", "greaves", "boots", "cloak", "pendant", "ring_left", "ring_right", "talisman"]
+var wardrobe_layers: Dictionary = {}
 const RETRO_HEROES = preload("res://art/retro_heroes_48.png")
 const RETRO_CAST = preload("res://art/retro_cast_48.png")
 const RETRO_ENEMIES = preload("res://art/retro_enemies_48.png")
@@ -1591,15 +1592,22 @@ func draw_equipped_hero(point: Vector2, size: float, frame: int, tint := Color.W
 		var item := wardrobe_item(slots[index])
 		if item == GearMark.EMPTY:
 			continue
-		var layer_rect := source
-		layer_rect.position.x += layers[index] * RETRO_HEROES.get_width()
+		var texture := wardrobe_layer_texture(layers[index])
+		if texture == null:
+			continue
 		var layer_color: Color = colors[index]
 		if item in [17, 21, 23, 35, 36]:
 			layer_color = Color("9db285")
 		elif item in [18, 25, 30]:
 			layer_color = Color("d3a374")
-		draw_texture_rect_region(WARDROBE_LAYERS, Rect2(point, Vector2(size * facing, size)), layer_rect, layer_color * tint)
+		draw_texture_rect_region(texture, Rect2(point, Vector2(size * facing, size)), source, layer_color * tint)
 	held_gear(point, wardrobe_item(0), size, tint, frame, facing)
+
+func wardrobe_layer_texture(layer: int) -> Texture2D:
+	if not wardrobe_layers.has(layer):
+		var path := "res://art/wardrobe_%s_48.png" % WARDROBE_LAYER_NAMES[layer]
+		wardrobe_layers[layer] = load(path) as Texture2D if ResourceLoader.exists(path, "Texture2D") else null
+	return wardrobe_layers[layer]
 
 func wardrobe_tap(at: Vector2) -> void:
 	var item := wardrobe_item(gear_focus)
