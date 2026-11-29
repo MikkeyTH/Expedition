@@ -1416,7 +1416,7 @@ func resolve_attack(target: Vector2i, damage: int, style: int, interrupts := fal
 			mana = mini(max_mana(), mana + 1)
 		message = "Внезапный удар · цель застигнута врасплох"
 	combat.append({"from": hero, "to": target, "damage": damage, "style": style, "hero_hit": false, "thrown": thrown, "surprise": surprise, "interrupts": interrupts,
-		"target_id": enemy.get("uid", enemy.id), "target_kind": enemy.kind, "defeated": enemy.hp <= damage})
+		"target_id": enemy.get("uid", enemy.id), "target_kind": enemy.kind, "target_species": enemy.get("species", -1), "target_facing": enemy.get("facing", Vector2i.RIGHT).x, "defeated": enemy.hp <= damage})
 	enemies[target].hp -= damage
 	if enemies[target].hp <= 0:
 		var kind: int = enemies[target].kind

@@ -2193,12 +2193,15 @@ func bestiary_key(index: int) -> String:
 func bestiary_name(index: int) -> String:
 	return Bestiary.ENTRIES[index][0] if index < Bestiary.KEYS.size() else Depths.name_of(index - Bestiary.KEYS.size() + 2)
 
+func enemy_sprite(bounds: Rect2, kind: int, species := -1, tint := Color.WHITE, facing := 1) -> void:
+	var index := species if species >= 0 else 34 + clampi(kind, 0, 3)
+	var source := Rect2((index % 8) * ART_TILE, (index / 8) * ART_TILE, ART_TILE, ART_TILE)
+	bounds.size.x *= facing
+	draw_texture_rect_region(DEEP_ENEMY_ART, bounds, source, tint)
+
 func bestiary_sprite(point: Vector2, index: int, size: float) -> void:
-	if index < Bestiary.KEYS.size():
-		world_sprite(point, 6 + mini(index, 3), 1, Vector2.ONE * size)
-	else:
-		var species := index - Bestiary.KEYS.size() + 2
-		draw_texture_rect_region(DEEP_ENEMY_ART, Rect2(point, Vector2.ONE * size), Rect2((species % 8) * ART_TILE, (species / 8) * ART_TILE, ART_TILE, ART_TILE))
+	var species := -1 if index < Bestiary.KEYS.size() else index - Bestiary.KEYS.size() + 2
+	enemy_sprite(Rect2(point, Vector2.ONE * size), index, species)
 
 func bestiary_tap(at: Vector2) -> void:
 	if Rect2(416, 151, 49, 48).has_point(at) or not Rect2(28, 146, 456, 409).has_point(at):
@@ -2897,12 +2900,18 @@ func draw_enemy_deaths() -> void:
 		var since_hit: float = clock - event.impact
 		var dissolve := smoothstep(0.08, 0.34, since_hit)
 		var at := tile_position(event.to)
+		var species: int = event.get("target_species", -1)
+		var spores := species in [2, 3]
 		var size := Vector2(32.0 + dissolve * 4, 32.0 - dissolve * 22)
-		world_sprite(at + Vector2(-2 * dissolve, 31 - size.y), int(event.target_kind) + 6, 5 if since_hit >= 0 else 1, size, Color(1.0, 0.78, 0.73, 1.0 - dissolve))
+		var facing := -1 if event.get("target_facing", 1) < 0 else 1
+		enemy_sprite(Rect2(at + Vector2(-2 * dissolve, 32 - size.y), size), event.target_kind, species, Color(1, 1, 1, 1.0 - dissolve), facing)
 		if since_hit >= 0.0 and dissolve < 1.0:
-			for index in range(6):
-				var mote := Vector2.from_angle(float(index) * TAU / 6.0) * (5 + 15 * dissolve)
-				draw_rect(Rect2(at + Vector2(16, 22) + mote, Vector2(2, 2)), Color(0.86, 0.49, 0.32, 1.0 - dissolve))
+			var count := 15 if spores else 6
+			var dust := Color("cfca80") if spores else Color("da885b")
+			for index in range(count):
+				var mote := Vector2.from_angle(float(index) * TAU / count) * (4 + (12 + index % 4) * dissolve)
+				var lift := Vector2.UP * dissolve * (10 if spores else 0)
+				draw_rect(Rect2(at + Vector2(16, 22) + mote + lift, Vector2.ONE * (1 + index % 2)), Color(dust, 1.0 - dissolve))
 
 func death_replay() -> bool:
 	return game.base and game.message.begins_with("Гибель") and clock < effects_until
@@ -3304,14 +3313,12 @@ func draw_dungeon():
 		var enemy_id = game.enemies[pos].get("uid", game.enemies[pos].id)
 		var facing := STEALTH.facing(game.enemies[pos], pos, game.hero)
 		var species: int = game.enemies[pos].get("species", -1)
-		if species >= 0:
-			var pose := combat_pose(pos, false, enemy_id)
-			var bob := -2 if pose == 3 or (sprite_at != at and int(clock * 12) % 2 == 0) else 0
-			var source := Rect2((species % 8) * ART_TILE, (species / 8) * ART_TILE, ART_TILE, ART_TILE)
-			var tint := Color("ffaaa1") if pose == 4 else Color.WHITE
-			draw_texture_rect_region(DEEP_ENEMY_ART, Rect2((sprite_at + Vector2(0, bob)).round(), Vector2(-32 if facing.x < 0 else 32, 32)), source, tint)
-		else:
-			pixel_sprite(sprite_at, kind, not sprite_at.is_equal_approx(at), combat_pose(pos, false, enemy_id), Color.WHITE, -1 if facing.x < 0 else 1)
+		var pose := combat_pose(pos, false, enemy_id)
+		var stride := sin(clock * 25.0) if not sprite_at.is_equal_approx(at) else 0.0
+		var bob := -2.0 if pose == 3 else -absf(stride) * 2.0
+		var tint := Color("ffaaa1") if pose == 4 else Color.WHITE
+		soft_mask(Rect2(sprite_at + Vector2(0, 24), Vector2(32, 10)))
+		enemy_sprite(Rect2((sprite_at + Vector2(0, bob)).round(), Vector2.ONE * TILE), kind, species, tint, -1 if facing.x < 0 else 1)
 		draw_enemy_facing(sprite_at, facing, game.enemies[pos].get("alert", false))
 		if game.enemies[pos].get("marked", false):
 			var mark := sprite_at + Vector2(26, 26)

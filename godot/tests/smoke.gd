@@ -117,9 +117,9 @@ func check_defeat_event() -> void:
 	var target := Vector2i(5, 4)
 	game.tall_grass.clear()
 	game.tiles = {game.hero: true, target: true}
-	game.enemies[target] = {"id": 44, "uid": "ghost-target", "kind": 0, "hp": 1, "damage": 1}
+	game.enemies[target] = {"id": 44, "uid": "ghost-target", "kind": 0, "species": 2, "hp": 1, "damage": 1}
 	game.resolve_attack(target, 3, 0)
-	verify(not game.enemies.has(target) and game.combat.size() == 1 and game.combat[0].defeated and game.combat[0].target_id == "ghost-target" and game.combat[0].target_kind == 0, "Fatal hit lost its visual snapshot")
+	verify(not game.enemies.has(target) and game.combat.size() == 1 and game.combat[0].defeated and game.combat[0].target_id == "ghost-target" and game.combat[0].target_kind == 0 and game.combat[0].target_species == 2, "Fatal hit lost its visual snapshot")
 	DirAccess.remove_absolute(game.save_path)
 	DirAccess.remove_absolute(game.save_path + ".bak")
 
