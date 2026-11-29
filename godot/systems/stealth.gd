@@ -17,7 +17,7 @@ static func detects(game, cell: Vector2i, enemy: Dictionary) -> bool:
 	var alert: bool = enemy.get("alert", false) and not enemy.get("heard_noise", false)
 	if distance > (PURSUIT_RANGE if alert else VIEW_RANGE):
 		return false
-	if (game.tall_grass.has(game.hero) or game.concealed_step) and distance > COVER_DISTANCE:
+	if game.hero_status.get("invisible", 0) > 0 or ((game.tall_grass.has(game.hero) or game.concealed_step) and distance > COVER_DISTANCE):
 		return false
 	if not alert and Vector2(facing(enemy, cell, game.hero)).dot(Vector2(game.hero - cell)) <= 0:
 		return false

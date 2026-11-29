@@ -45,6 +45,10 @@ var traps := {}
 var special_room := Rect2i()
 var room_kind := ""
 var doors := {}
+var inspect_chests := false
+var potion_clouds := {}
+var hero_status := {}
+var chill_skip := false
 var equipment: Array = [false, false]
 var worn: Array = [false, false]
 var gear := [0, 0]
@@ -166,7 +170,7 @@ func save_game() -> Error:
 	var state := {
 		"version": SaveStore.VERSION, "campaign": campaign_mode, "campaign_entry": campaign_entry, "run_experience": run_experience, "run_contract": run_contract, "contract_progress": contract_progress, "courier_following": courier_following, "courier_cell": courier_cell, "courier_home": courier_home, "run_id": run_id, "level": level, "xp": xp, "gold": gold, "weapon": weapon,
 		"base": base, "floor_no": floor_no, "pending": pending, "scroll": scroll,
-		"hp": hp, "hero": hero, "tiles": tiles, "seen": seen, "enemies": enemies,
+		"hp": hp, "hero": hero, "hero_status": hero_status, "potion_clouds": potion_clouds, "chill_skip": chill_skip, "tiles": tiles, "seen": seen, "enemies": enemies,
 		"loot": loot, "rng_state": rng.state,
 		"wood": wood, "stone": stone, "pending_wood": pending_wood,
 		"pending_stone": pending_stone, "workshop": workshop,
@@ -330,6 +334,8 @@ func restore(state: Dictionary) -> bool:
 				return false
 	run_id = str(state.get("run_id", ""))
 	read_floor_features(state)
+	hero_status = state.get("hero_status", {})
+	chill_skip = bool(state.get("chill_skip", false))
 	doors = state.get("doors", {})
 	equipment = state.get("equipment", [false, false])
 	worn = state.get("worn", equipment.duplicate())
@@ -742,6 +748,7 @@ func generate(seed_value = null):
 	update_seen()
 
 func read_floor_features(record: Dictionary) -> void:
+	potion_clouds = record.get("potion_clouds", {})
 	tall_grass = record.get("tall_grass", {})
 	for cell in record.get("enemies", {}):
 		var enemy: Dictionary = record.enemies[cell]
@@ -772,7 +779,7 @@ func ensure_zone_portal() -> void:
 func floor_snapshot() -> Dictionary:
 	return {
 		"tiles": tiles, "seen": seen, "loot": loot, "ground": ground, "doors": doors, "enemies": enemies,
-		"chests": chests, "traps": traps, "special_room": special_room, "room_kind": room_kind, "ground_traits": ground_traits, "features": features, "tall_grass": tall_grass, "branch": branch,
+		"chests": chests, "traps": traps, "special_room": special_room, "room_kind": room_kind, "ground_traits": ground_traits, "features": features, "tall_grass": tall_grass, "branch": branch, "potion_clouds": potion_clouds,
 	}
 
 func new_run_id() -> String:
@@ -854,6 +861,8 @@ func start_run(resume := false):
 	mana = max_mana()
 	power_cooldown = 0
 	ward_turns = 0
+	hero_status.clear()
+	chill_skip = false
 	weakened_turns = 0
 	if resume and not saved_dungeon.is_empty():
 		restore_contract(saved_dungeon)
@@ -976,6 +985,8 @@ func return_base(success: bool, completed := false):
 	hp = max_hp()
 	mana = max_mana()
 	ward_turns = 0
+	hero_status.clear()
+	chill_skip = false
 	weakened_turns = 0
 	power_cooldown = 0
 	pending_egg = false
@@ -1101,7 +1112,10 @@ func step(d:Vector2i):
 				ground_traits.erase(p)
 			else:
 				message = "Рюкзак заполнен · часть добычи на полу"
-		obtained.append_array(open_floor_chest(p))
+		if not inspect_chests:
+			obtained.append_array(open_floor_chest(p))
+		elif chests.has(p) and not chests[p].opened:
+			message = "Сундук · коснитесь ещё раз, чтобы осмотреть"
 		if not obtained.is_empty():
 			message = "Подобрано: " + ", ".join(obtained)
 	turn()
@@ -1545,7 +1559,7 @@ func can_throw_at(target: Vector2i) -> bool:
 func item_action(item: int, action: String, target: Vector2i) -> bool:
 	if item_count(item) <= 0:
 		return false
-	if Equipment.POTIONS.has(item) and (action == "throw" or (item != 0 and action == "use")):
+	if Equipment.POTIONS.has(item) and action in ["use", "throw"]:
 		return use_alchemical_potion(item, action == "throw", target)
 	if action == "use":
 		if item >= Equipment.FIRST_ITEM and not Balance.ITEM_POWER.has(item):
@@ -1590,51 +1604,90 @@ func item_action(item: int, action: String, target: Vector2i) -> bool:
 	return true
 
 func use_alchemical_potion(item: int, thrown: bool, target: Vector2i) -> bool:
-	if base:
-		return false
-	if thrown and not can_throw_at(target):
-		message = "Выберите видимую клетку в пределах 5 шагов"
+	if base or (thrown and not can_throw_at(target)):
 		return false
 	var potion: Array = Equipment.POTIONS[item]
-	if not thrown and item == 41 and mana == max_mana():
-		message = "Мана уже полная"
+	if not thrown and item == Balance.Item.POTION and hp < max_hp():
+		drink_potion()
+		return true
+	if not thrown and ((potion[1] == "heal" and hp >= max_hp()) or (potion[1] == "mana" and mana >= max_mana())):
 		return false
 	take_pack_item(item)
 	combat.clear()
-	if not thrown:
+	if thrown:
+		combat.append({"from": hero, "to": target, "damage": 0, "style": 1, "hero_hit": false,
+			"thrown": true, "potion": item, "proc": potion[3]})
+		if potion[1] in ["frost", "fire"]:
+			potion_clouds[target] = {"item": item, "turns": int(potion[2]) + 1}
+	else:
 		potion_visual_tick += 1
-		hp = mini(max_hp(), hp + int(potion[1]))
-		mana = mini(max_mana(), mana + int(potion[2]))
-		ward_turns = maxi(ward_turns, int(potion[3]))
-		if potion[4]:
-			weakened_turns = 0
-		message = "Выпито: " + Balance.ITEM_NAMES[item]
-		turn(false)
-		return true
-	if item == Balance.Item.POTION and hero.distance_squared_to(target) <= 2 and clear_sight(target, hero):
-		hp = mini(max_hp(), hp + maxi(1, potion_healing() / 2))
-	var affected := 0
-	combat.append({"from": hero, "to": target, "damage": 0, "style": 1, "hero_hit": false,
-		"thrown": true, "potion": item, "proc": potion[7]})
-	for cell in enemies.keys():
-		if cell.distance_squared_to(target) > 2 or not clear_sight(target, cell):
-			continue
-		var enemy: Dictionary = enemies[cell]
-		enemy.erase("shot_target")
-		enemy.erase("windup")
-		if potion[5] > 0:
-			enemy.frozen_turns = maxi(enemy.get("frozen_turns", 0), 1 if enemy.kind == 3 else int(potion[5]))
-		if potion[6] > 0:
-			# The splash weakens targets. Finishing blows use the regular attack path for rewards.
-			enemy.hp = maxi(1, enemy.hp - int(potion[6]))
-		affected += 1
-	message = "Лечебное зелье разбилось" if item == Balance.Item.POTION else "Зелье разбилось · задетых врагов: %d" % affected
+		target = hero
+	if not thrown or potion[1] not in ["frost", "fire"]:
+		apply_potion_to_cell(potion, target, potion_healing() if item == 0 else int(potion[2]))
+	message = str(potion[3])
 	turn(false)
 	return true
+
+func apply_potion_to_cell(potion: Array, cell: Vector2i, power: int) -> void:
+	var effect: String = potion[1]
+	var player: bool = cell == hero
+	if not player and not enemies.has(cell):
+		return
+	var actor: Dictionary = hero_status if player else enemies[cell]
+	match effect:
+		"heal":
+			if player:
+				hp = mini(max_hp(), hp + power)
+			else:
+				actor.hp = mini(actor.get("max_hp", actor.hp), int(actor.hp) + power)
+		"mana":
+			if player: mana = mini(max_mana(), mana + power)
+			else: actor.focus = maxi(actor.get("focus", 0), power)
+		"experience":
+			if player: record_experience(power)
+			else: actor.experience = int(actor.get("experience", 0)) + power
+		"ward":
+			if player: ward_turns = maxi(ward_turns, power)
+			else: actor.ward = maxi(actor.get("ward", 0), power)
+		"cleanse":
+			cleanse_status(actor)
+			if player: weakened_turns = 0
+		_:
+			actor[effect] = maxi(int(actor.get(effect, 0)), power)
+
+func cleanse_status(actor: Dictionary) -> void:
+	for effect in ["poison", "fire", "frost", "frozen_turns"]:
+		actor.erase(effect)
+
+func apply_clouds_at(cell: Vector2i) -> void:
+	for center in potion_clouds:
+		if center.distance_squared_to(cell) <= 2 and clear_sight(center, cell):
+			var potion: Array = Equipment.POTIONS[potion_clouds[center].item]
+			apply_potion_to_cell(potion, cell, 2)
+	if features.get(cell) == "clean_water":
+		if cell == hero:
+			if ["poison", "fire", "frost"].any(func(effect): return hero_status.get(effect, 0) > 0) or weakened_turns > 0:
+				message = "Вода смыла яд, огонь и замедление"
+			cleanse_status(hero_status)
+			weakened_turns = 0
+		elif enemies.has(cell):
+			cleanse_status(enemies[cell])
+
+func status_damage(actor: Dictionary) -> int:
+	var damage := 2 * int(actor.get("poison", 0) > 0) + 3 * int(actor.get("fire", 0) > 0)
+	for effect in ["poison", "fire", "frost", "invisible", "ward"]:
+		if actor.get(effect, 0) > 0:
+			actor[effect] -= 1
+	return damage
 
 func attack(target: Vector2i, ranged := false, thrown := 0) -> void:
 	if not enemies.has(target) or (thrown == 0 and (not can_shoot(target) if ranged else not legal(hero, target))):
 		return
+	if hero_status.get("frost", 0) > 0 and chill_skip:
+		message = "Мороз · этот удар пропущен"
+		turn()
+		return
+	hero_status.erase("invisible")
 	var style := shot_style() if ranged else 0
 	if thrown == 0:
 		train(style)
@@ -1663,6 +1716,8 @@ func resolve_attack(target: Vector2i, damage: int, style: int, interrupts := fal
 		damage += int(perks[0])
 	if style == 0 and enemy.erase("marked"):
 		damage += 2
+	if enemy.get("ward", 0) > 0:
+		damage = maxi(1, damage - 2)
 	if enemy.get("behavior", -1) == 3 and style == 1:
 		damage = maxi(1, damage - 2)
 	if surprise:
@@ -1686,47 +1741,53 @@ func resolve_attack(target: Vector2i, damage: int, style: int, interrupts := fal
 				combat[0].proc = "Оглушение"
 	enemies[target].hp -= damage
 	if enemies[target].hp <= 0:
-		var kind: int = enemies[target].kind
-		if kind == 3 and route_kind == World.Route.FRONTIER and 1 not in recruited and egg == 0:
-			pending_egg = true
-		if kind == 3 and route_kind == World.Route.FRONTIER:
-			pending_frontier_clear = true
-		if kind == 3 and not relic_blueprint:
-			pending_blueprint = true
-		var first_victory := not bestiary.has(entry)
-		bestiary[entry] = int(bestiary.get(entry, 0)) + 1
-		if companion_active and companion > 0:
-			companion_xp[companion] = int(companion_xp.get(companion, 0)) + (3 if kind == 3 else 1)
-		var is_elite: bool = enemy.get("elite", false)
-		if is_elite or (campaign_mode and kind == 3):
-			if is_elite:
-				pending += 4
-			var reward := 5 + rng.randi_range(0, 7)
-			if campaign_mode:
-				var pool := Equipment.BOSS_LOOT if kind == 3 else (Equipment.EARLY_LOOT if floor_no < 6 else Equipment.DEEP_LOOT)
-				reward = pool[rng.randi_range(0, pool.size() - 1)]
-			var stack: Dictionary = ground.get(target, {})
-			stack[reward] = stack.get(reward, 0) + 1
-			ground[target] = stack
-			if not ground_traits.has(target):
-				ground_traits[target] = {}
-			append_trait(ground_traits[target], reward, Traits.create(rng))
-		enemies.erase(target)
-		advance_contract(Contracts.Kind.HUNT)
-		if style == 2:
-			mana = mini(max_mana(), mana + specialization_bonus("magic_kill_mana"))
-		pending += (15 if kind == 3 else 3 * mini(12, floor_no)) + 2 * int(perks[6])
-		record_experience(15 if kind == 3 and campaign_mode else (8 if kind == 3 else 2))
-		message = ("Хранитель побеждён · чертёж найден" if pending_blueprint else "Мини-босс побеждён") if kind == 3 else "Враг побеждён"
-		if enemy.has("boss_name"):
-			message = "%s повержен · телепорт открыт" % enemy.boss_name
-		elif enemy.has("species"):
-			var species_key := "species_%d" % enemy.species
-			bestiary[species_key] = bestiary.get(species_key, 0) + 1
-			message = "%s побеждён" % Depths.name_of(enemy.species)
-		elif first_victory:
-			message += " · новая запись в бестиарии"
+		defeat_enemy(target, style)
 	turn(false)
+
+func defeat_enemy(target: Vector2i, style := -1) -> void:
+	var enemy: Dictionary = enemies[target]
+	var entry := Bestiary.key_for(enemy.kind, route_kind)
+	var kind: int = enemies[target].kind
+	if kind == 3 and route_kind == World.Route.FRONTIER and 1 not in recruited and egg == 0:
+		pending_egg = true
+	if kind == 3 and route_kind == World.Route.FRONTIER:
+		pending_frontier_clear = true
+	if kind == 3 and not relic_blueprint:
+		pending_blueprint = true
+	var first_victory := not bestiary.has(entry)
+	bestiary[entry] = int(bestiary.get(entry, 0)) + 1
+	if companion_active and companion > 0:
+		companion_xp[companion] = int(companion_xp.get(companion, 0)) + (3 if kind == 3 else 1)
+	var is_elite: bool = enemy.get("elite", false)
+	if is_elite or (campaign_mode and kind == 3):
+		if is_elite:
+			pending += 4
+		var reward := 5 + rng.randi_range(0, 7)
+		if campaign_mode:
+			var pool := Equipment.BOSS_LOOT if kind == 3 else (Equipment.EARLY_LOOT if floor_no < 6 else Equipment.DEEP_LOOT)
+			reward = pool[rng.randi_range(0, pool.size() - 1)]
+		var stack: Dictionary = ground.get(target, {})
+		stack[reward] = stack.get(reward, 0) + 1
+		ground[target] = stack
+		if not ground_traits.has(target):
+			ground_traits[target] = {}
+		if not Equipment.is_supply(reward):
+			append_trait(ground_traits[target], reward, Traits.create(rng))
+	enemies.erase(target)
+	advance_contract(Contracts.Kind.HUNT)
+	if style == 2:
+		mana = mini(max_mana(), mana + specialization_bonus("magic_kill_mana"))
+	pending += (15 if kind == 3 else 3 * mini(12, floor_no)) + 2 * int(perks[6])
+	record_experience(15 if kind == 3 and campaign_mode else (8 if kind == 3 else 2))
+	message = ("Хранитель побеждён · чертёж найден" if pending_blueprint else "Мини-босс побеждён") if kind == 3 else "Враг побеждён"
+	if enemy.has("boss_name"):
+		message = "%s повержен · телепорт открыт" % enemy.boss_name
+	elif enemy.has("species"):
+		var species_key := "species_%d" % enemy.species
+		bestiary[species_key] = bestiary.get(species_key, 0) + 1
+		message = "%s побеждён" % Depths.name_of(enemy.species)
+	elif first_victory:
+		message += " · новая запись в бестиарии"
 
 func record_experience(amount: int) -> void:
 	if campaign_mode:
@@ -1746,7 +1807,14 @@ func turn(reset_combat := true):
 		return
 	if reset_combat:
 		combat.clear()
-	var survived := Turns.resolve(self)
+	apply_clouds_at(hero)
+	chill_skip = not chill_skip if hero_status.get("frost", 0) > 0 else false
+	hp -= status_damage(hero_status)
+	var survived: bool = hp > 0 and Turns.resolve(self)
+	for center in potion_clouds.keys():
+		potion_clouds[center].turns -= 1
+		if potion_clouds[center].turns <= 0:
+			potion_clouds.erase(center)
 	for cell in doors:
 		if doors[cell] and hero.distance_squared_to(cell) > 2 and not enemies.keys().any(func(pos): return Vector2i(pos).distance_squared_to(cell) <= 2):
 			doors[cell] = false

@@ -13,6 +13,7 @@ const Contracts = preload("res://systems/contracts.gd")
 const Encounters = preload("res://systems/encounters.gd")
 const Depths = preload("res://systems/depths.gd")
 const ITEM_ART = preload("res://art/retro_items_48.png")
+const COURIER_AND_RANGED = preload("res://art/courier_and_ranged.png")
 const HELD_ART = preload("res://art/retro_held_48.png")
 const MATERIAL_ART = preload("res://art/ashen_materials_96.png")
 const RETRO_HEROES = preload("res://art/retro_heroes_48.png")
@@ -61,6 +62,7 @@ const HOME_SERVICES := {Vector2i(4, 6): "Кузница", Vector2i(10, 6): "Ре
 
 func configure_campaign(model) -> void:
 	model.campaign_mode = campaign_enabled
+	model.inspect_chests = true
 	model.prepare_campaign_home()
 
 var town_hero := TOWN_START
@@ -85,6 +87,7 @@ var pinch_span := 0.0
 var pinch_scale := 1.5
 var pinching := false
 var route_paused := false
+var chest_open := false
 var destination := Vector2i(-1, -1)
 enum InventoryPage { PACK, DEVELOPMENT }
 enum GearMark { EMPTY = -1, BOW = -2, STAFF = -3, SEAL = -4 }
@@ -201,6 +204,7 @@ var attribute_tab := false
 var redraw_elapsed := 0.0
 var audio_muted := false
 var sfx: AudioStreamPlayer
+var music: AudioStreamPlayer
 var sounds := {}
 var audio_level := 2
 const Localizer = preload("res://systems/localizer.gd")
@@ -239,8 +243,8 @@ var save_notice := ""
 var perk_focus := 0
 var practice_focus := 0
 const QUICK_KEYS := [KEY_1, KEY_2, KEY_3]
-const HUD_KEYS := [KEY_ENTER, KEY_M, KEY_H, KEY_SPACE, KEY_I, KEY_P, KEY_B, KEY_ESCAPE, KEY_F, KEY_T, KEY_J] + QUICK_KEYS
-const HUD_NAMES := ["Новая вылазка", "Продолжить данж", "Выпить зелье", "Защита на ход", "Рюкзак", "Продолжить маршрут", "Планировка", "Главное меню", "Способности", "Подсказки", "Бестиарий", "К верхней лестнице", "Быстрый слот 1", "Быстрый слот 2", "Быстрый слот 3"]
+const HUD_KEYS := [KEY_ENTER, KEY_M, KEY_H, KEY_SPACE, KEY_I, KEY_P, KEY_B, KEY_ESCAPE, KEY_F, KEY_T, KEY_J, KEY_PERIOD] + QUICK_KEYS
+const HUD_NAMES := ["Новая вылазка", "Продолжить данж", "Выпить зелье", "Защита на ход", "Рюкзак", "Продолжить маршрут", "Планировка", "Главное меню", "Способности", "Повтор атаки", "Бестиарий", "Пропустить ход", "Быстрый слот 1", "Быстрый слот 2", "Быстрый слот 3"]
 
 func _ready():
 	configure_campaign(game)
@@ -254,6 +258,9 @@ func _ready():
 	sfx = AudioStreamPlayer.new()
 	sfx.max_polyphony = 3
 	add_child(sfx)
+	music = AudioStreamPlayer.new()
+	music.stream = GameSound.dungeon_music()
+	add_child(music)
 	for voice in GameSound.VOICES:
 		sounds[voice] = GameSound.build(voice)
 	apply_sound_level()
@@ -295,7 +302,8 @@ func refresh():
 	buttons[KEY_I].visible = not choosing
 	buttons[KEY_M].visible = game.base and not choosing and not game.saved_dungeon.is_empty()
 	buttons[KEY_ENTER].visible = false
-	buttons[KEY_P].visible = not game.base and route_paused
+	buttons[KEY_P].visible = not game.base and (route_paused or camera_panned)
+	buttons[KEY_PERIOD].visible = not game.base
 	buttons[KEY_F].visible = true
 	buttons[KEY_T].visible = not game.base
 	buttons[KEY_J].visible = game.hero_class >= 0
@@ -303,7 +311,7 @@ func refresh():
 		buttons[key].visible = not game.base
 	buttons[KEY_H].visible = false
 	for key in buttons:
-		if main_menu or choosing or inventory_open or ability_open or subclass_open or bestiary_open or encounter_open >= 0:
+		if main_menu or choosing or inventory_open or ability_open or subclass_open or bestiary_open or encounter_open >= 0 or chest_open:
 			buttons[key].visible = false
 	queue_redraw()
 
@@ -392,6 +400,7 @@ func place_hud():
 	var positions := {
 		KEY_SPACE: Vector2(10, bottom),
 		KEY_P: Vector2(10 + spacing, bottom),
+		KEY_PERIOD: Vector2(10, bottom - 116),
 		KEY_ENTER: Vector2(10, bottom),
 		KEY_M: Vector2(84, bottom),
 		KEY_B: Vector2(158, bottom),
@@ -408,7 +417,7 @@ func place_hud():
 		buttons[key].position = positions[key]
 		if key in [KEY_ESCAPE, KEY_J]:
 			buttons[key].position += Vector2(-safe_insets.z, safe_insets.y)
-		elif key in [KEY_SPACE, KEY_P, KEY_ENTER, KEY_M, KEY_B]:
+		elif key in [KEY_SPACE, KEY_P, KEY_PERIOD, KEY_ENTER, KEY_M, KEY_B]:
 			buttons[key].position.x += safe_insets.x
 		elif key != KEY_T or not game.base:
 			buttons[key].position.x -= safe_insets.z
@@ -476,6 +485,11 @@ func use_quick_item(slot: int) -> void:
 	refresh()
 
 func command(key):
+	if chest_open:
+		if key == KEY_ESCAPE:
+			chest_open = false
+			refresh()
+		return
 	if encounter_open >= 0:
 		if key == KEY_ESCAPE:
 			encounter_open = -1
@@ -572,9 +586,12 @@ func command(key):
 		route.clear()
 		game.message = "Выберите свободную клетку для постройки" if build_mode else "Режим планировки выключен"
 		return
-	if key == KEY_P and route_paused and not game.base:
-		route = find_path(destination)
-		route_paused = route.is_empty()
+	if key == KEY_P and not game.base:
+		camera_panned = false
+		follow_camera()
+		if route_paused:
+			route = find_path(destination)
+			route_paused = false
 		refresh()
 		return
 	if key == KEY_I:
@@ -616,11 +633,21 @@ func command(key):
 		encounter_open = game.encounter_at_hero()
 		refresh()
 		return
+	if not game.base and key == KEY_ENTER and game.chests.has(game.hero) and not game.chests[game.hero].opened:
+		chest_open = true
+		route.clear()
+		refresh()
+		return
 	var before: Vector2i = game.hero
 	var previous_floor: int = game.floor_no
 	var was_base: bool = game.base
 	var previous_hp: int = game.hp
-	Controls.dispatch(game, key)
+	if key == KEY_PERIOD and not game.base:
+		route_paused = not route.is_empty()
+		game.message = "Ход пропущен"
+		game.turn()
+	else:
+		Controls.dispatch(game, key)
 	play_combat()
 	if not game.base and game.hp != previous_hp:
 		show_impact(game.hero, Color("ed826f") if game.hp < previous_hp else Color("9fd7ab"))
@@ -654,6 +681,12 @@ func apply_sound_level() -> void:
 	sfx.volume_db = [-20.0, -10.0, -4.0][audio_level - 1]
 	if audio_muted:
 		sfx.stop()
+	if music:
+		music.volume_db = sfx.volume_db - 12.0
+		if audio_muted:
+			music.stop()
+		elif not music.playing:
+			music.play()
 
 func play_sound(name: String) -> void:
 	if not audio_muted and sounds.has(name):
@@ -677,8 +710,7 @@ func slide(from_cell: Vector2i):
 		movement.kill()
 	movement = create_tween()
 	var segment := movement.tween_method(show_hero, hero_display, destination_cell, step_duration)
-	if route.is_empty() or route_paused:
-		segment.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	segment.set_trans(Tween.TRANS_LINEAR)
 
 func show_hero(pos: Vector2):
 	hero_display = pos
@@ -694,7 +726,7 @@ func _input(event):
 	if event is InputEventScreenTouch and not event.pressed:
 		touches.erase(event.index)
 		return
-	if inventory_open or ability_open or main_menu or choosing or subclass_open or bestiary_open or encounter_open >= 0:
+	if inventory_open or ability_open or main_menu or choosing or subclass_open or bestiary_open or encounter_open >= 0 or chest_open:
 		return
 	if event is InputEventScreenTouch:
 		if event.pressed and world_rect().has_point(event.position) and not (game.base and town_plot_panel().has_point(event.position - town_offset())):
@@ -783,12 +815,25 @@ func _unhandled_input(event):
 	pointer_down = false
 	if dragging:
 		dragging = false
+		refresh()
 		return
 	if inventory_open:
 		inventory_tap(inventory_transform().affine_inverse() * event.position)
 		refresh()
 		return
 	var overlay_point: Vector2 = event.position - overlay_offset()
+	if chest_open:
+		if Rect2(56, 391, 244, 47).has_point(overlay_point):
+			var loot: Array[String] = game.open_floor_chest(game.hero)
+			if not loot.is_empty():
+				chest_open = false
+				game.message = "Подобрано: " + ", ".join(loot)
+				game.turn()
+				play_combat()
+		elif Rect2(318, 391, 136, 47).has_point(overlay_point) or not Rect2(40, 248, 432, 206).has_point(overlay_point):
+			chest_open = false
+		refresh()
+		return
 	if encounter_open >= 0:
 		encounter_tap(overlay_point)
 		return
@@ -908,7 +953,7 @@ func _unhandled_input(event):
 		target = Vector2i((point / (TILE * dungeon_scale) + camera_cell).floor())
 		if pending_ability < 0 and (throw_item < 0 or throw_item == Balance.Item.KNIFE or Equipment.POTIONS.has(throw_item)):
 			target = enemy_at_pointer(target, point / dungeon_scale + camera_cell * TILE)
-		if pending_ability < 0 and throw_item < 0 and game.enemies.has(target) and game.visible(target):
+		if pending_ability < 0 and throw_item < 0 and game.enemies.has(target) and game.visible(target) and game.enemies[target].get("invisible", 0) <= 0:
 			attack_target = game.enemies[target].get("uid", game.enemies[target].id)
 			last_attack_target = attack_target
 			route.clear()
@@ -1409,7 +1454,7 @@ func draw_pack_details() -> void:
 		label_at(COMPARE.position + Vector2(11, 25), "Сравнить", 15, 123)
 	var details: String = "Восстанавливает до %d HP." % game.potion_healing() if chosen_item == Balance.Item.POTION else (Equipment.item_detail(chosen_item) if Equipment.NEW_ITEMS.has(chosen_item) else Balance.ITEM_DETAILS[chosen_item])
 	if Equipment.POTIONS.has(chosen_item):
-		details = ("Лечит до %d HP · Бросить рядом: половина" % game.potion_healing()) if chosen_item == Balance.Item.POTION else Equipment.potion_detail(chosen_item)
+		details = ("Восстанавливает до %d HP цели" % game.potion_healing()) if chosen_item == Balance.Item.POTION else Equipment.potion_detail(chosen_item)
 	if not Equipment.NEW_ITEMS.has(chosen_item):
 		if not game.pack_trait(chosen_item, chosen_copy).is_empty():
 			details = describe_copy(chosen_item, chosen_copy)
@@ -1503,21 +1548,15 @@ func wardrobe_icon(point: Vector2, item: int, size: float) -> void:
 		item_sprite(point, icons.get(item, item), Vector2.ONE * size)
 
 func draw_ranged_weapon(at: Vector2, size: Vector2, item: int, tint: Color, facing: int) -> void:
+	if item >= 54:
+		draw_texture_rect_region(COURIER_AND_RANGED, Rect2(at, Vector2(size.x * facing, size.y)), Rect2((item - 46) * ART_TILE, 0, ART_TILE, ART_TILE), tint)
+		return
 	var center := at + size * 0.5
 	var u := size.x / 24
 	var bright := Color("ebc87e") if item % 2 == 1 else Color("bd8154")
-	var wood := Color("805237") * tint
-	if item in [56, 57]:
-		draw_line(center + Vector2(-5 * facing, 11) * u, center + Vector2(4 * facing, -9) * u, wood, 3 * u)
-		draw_circle(center + Vector2(5 * facing, -9) * u, 4 * u, Color("9bdcfa") * tint if item == 57 else Color("a390f7") * tint)
-	elif item in [54, 55]:
-		draw_line(center + Vector2(-10 * facing, 8) * u, center + Vector2(9 * facing, -7) * u, wood, 4 * u)
-		draw_arc(center, 9 * u, -1.55 if facing > 0 else 1.59, 0.35 if facing > 0 else 3.49, 8, bright * tint, 2.5 * u)
-		draw_line(center + Vector2(-8, -6) * u, center + Vector2(8, 6) * u, Color("d9e5e7") * tint, u)
-	else:
-		var string_x := -4 * facing
-		draw_arc(center, 10 * u, -1.95 if facing > 0 else 1.19, 1.95 if facing > 0 else 5.09, 9, bright * tint, 3 * u)
-		draw_line(center + Vector2(string_x, -9) * u, center + Vector2(string_x, 9) * u, Color("d9e5e7") * tint, u)
+	var string_x := -4 * facing
+	draw_arc(center, 10 * u, -1.95 if facing > 0 else 1.19, 1.95 if facing > 0 else 5.09, 9, bright * tint, 3 * u)
+	draw_line(center + Vector2(string_x, -9) * u, center + Vector2(string_x, 9) * u, Color("d9e5e7") * tint, u)
 
 func held_gear(point: Vector2, item: int, size: float, tint: Color, frame: int, facing: int) -> void:
 	var columns := {Balance.Item.BLADE: 0, Balance.Item.GREATSWORD: 1, GearMark.BOW: 2, GearMark.STAFF: 3, 13: 4, 14: 5, 15: 6, 16: 7}
@@ -1542,14 +1581,25 @@ func draw_equipped_hero(point: Vector2, size: float, frame: int, tint := Color.W
 	var kind := maxi(0, game.hero_class)
 	var source := Rect2(kind * ART_TILE, frame * ART_TILE, ART_TILE, ART_TILE)
 	draw_texture_rect_region(RETRO_HEROES, Rect2(point, Vector2(size * facing, size)), source, tint)
+	var motion := -0.014 if frame in [3, 7, 10, 14] else 0.0
 	if wardrobe_item(2) == Balance.Item.MAIL:
-		var shoulder := point + Vector2(0.42 if facing > 0 else 0.53, 0.43) * size
-		draw_rect(Rect2(shoulder.round(), Vector2(0.09, 0.11) * size), Color("66727c") * tint)
-		draw_rect(Rect2(shoulder.round(), Vector2(0.09, 0.035) * size), Color("c8d3d7") * tint)
+		draw_gear_layer(point, size, facing, motion, [Vector2(.35,.45), Vector2(.61,.44), Vector2(.65,.54), Vector2(.58,.65), Vector2(.40,.65), Vector2(.33,.54)], Color("657787") * tint)
+		for row in 3:
+			draw_gear_layer(point, size, facing, motion, [Vector2(.39,.49 + row * .043), Vector2(.59,.49 + row * .043), Vector2(.59,.51 + row * .043), Vector2(.39,.51 + row * .043)], Color("9cabac") * tint)
 	var head := wardrobe_item(3)
 	if head != GearMark.EMPTY:
-		item_sprite(point + Vector2(0.37, 0.05) * size, head, Vector2.ONE * size * 0.28, tint, facing < 0)
+		var metal := Color("87614a") if head == 18 else Color("556f6d")
+		draw_gear_layer(point, size, facing, motion, [Vector2(.31,.30), Vector2(.34,.16), Vector2(.43,.11), Vector2(.56,.12), Vector2(.62,.19), Vector2(.64,.29), Vector2(.57,.32), Vector2(.56,.25), Vector2(.40,.25), Vector2(.37,.33)], metal * tint)
+		draw_gear_layer(point, size, facing, motion, [Vector2(.36,.18), Vector2(.44,.13), Vector2(.54,.14), Vector2(.57,.18), Vector2(.42,.18)], Color("b4bcab") * tint)
+	if game.extra_loadout().has(5):
+		draw_gear_layer(point, size, facing, motion, [Vector2(.45,.44), Vector2(.53,.45), Vector2(.56,.49), Vector2(.51,.53), Vector2(.47,.51)], Color("d4ab66") * tint)
 	held_gear(point, wardrobe_item(0), size, tint, frame, facing)
+
+func draw_gear_layer(point: Vector2, size: float, facing: int, motion: float, shape: Array, color: Color) -> void:
+	var fitted := PackedVector2Array()
+	for part: Vector2 in shape:
+		fitted.append(point + Vector2(part.x if facing > 0 else 1.0 - part.x, part.y + motion) * size)
+	draw_colored_polygon(fitted, color)
 
 func wardrobe_tap(at: Vector2) -> void:
 	var item := wardrobe_item(gear_focus)
@@ -1862,7 +1912,7 @@ func repeat_attack() -> void:
 	var nearest := Vector2i.ZERO
 	var best := INF
 	for cell in game.enemies:
-		if not game.visible(cell):
+		if not game.visible(cell) or game.enemies[cell].get("invisible", 0) > 0:
 			continue
 		var enemy: Dictionary = game.enemies[cell]
 		if enemy.get("uid", enemy.id) == last_attack_target:
@@ -1947,11 +1997,11 @@ func _process(delta):
 		town_seconds -= 1.0
 		if game.settle_town() or (game.base and not game.town_job.is_empty()):
 			queue_redraw()
-	if attack_target != null and not game.base and not (inventory_open or main_menu or choosing or ability_open or subclass_open or bestiary_open or encounter_open >= 0):
+	if attack_target != null and not game.base and not (inventory_open or main_menu or choosing or ability_open or subclass_open or bestiary_open or encounter_open >= 0 or chest_open):
 		if clock >= maxf(next_step, effects_until):
 			advance_attack()
 		return
-	if route.is_empty() or route_paused or inventory_open or main_menu or choosing or ability_open or subclass_open or bestiary_open or encounter_open >= 0:
+	if route.is_empty() or route_paused or inventory_open or main_menu or choosing or ability_open or subclass_open or bestiary_open or encounter_open >= 0 or chest_open:
 		return
 	if clock < next_step or (not game.base and clock < effects_until):
 		return
@@ -2104,7 +2154,7 @@ func _draw():
 	draw_rect(Rect2(0, 0, viewport.x, bounds.position.y), HUD_INK)
 	draw_rect(Rect2(0, bounds.end.y, viewport.x, viewport.y - bounds.end.y), HUD_INK)
 	draw_hud()
-	if inventory_open or choosing or main_menu or ability_open or subclass_open or bestiary_open or encounter_open >= 0:
+	if inventory_open or choosing or main_menu or ability_open or subclass_open or bestiary_open or encounter_open >= 0 or chest_open:
 		if main_menu or choosing:
 			var art_size := DUSK_ART.get_size()
 			var cover := maxf(viewport.x / art_size.x, viewport.y / art_size.y)
@@ -2114,7 +2164,26 @@ func _draw():
 		else:
 			draw_rect(get_viewport_rect(), Color("101824df"))
 		draw_set_transform(overlay_offset())
-		if encounter_open >= 0:
+		if chest_open:
+			var chest: Dictionary = game.chests.get(game.hero, {})
+			panel(Rect2(40, 248, 432, 206))
+			label_at(Vector2(57, 279), "Сундук", 22, 388)
+			if not chest.is_empty():
+				var locked: bool = chest.get("keyed", false) and not game.has_floor_key("chest")
+				var sealed: bool = chest.get("sealed", false) and game.enemies.values().any(func(enemy): return enemy.get("reliquary_guard", false))
+				if locked or sealed:
+					label_at(Vector2(57, 334), "Нужен ключ" if locked else "Сначала победите стража", 18, 388)
+				else:
+					item_sprite(Vector2(57, 296), chest.item)
+					label_at(Vector2(99, 320), Balance.ITEM_NAMES[chest.item], 17, 347)
+					label_at(Vector2(99, 348), "Золото ×%d" % chest.gold, 16, 347)
+				if game.message.begins_with("Рюкзак"):
+					label_at(Vector2(57, 376), game.message, 14, 388)
+			panel(Rect2(56, 391, 244, 47))
+			label_at(Vector2(69, 421), "Забрать всё", 17, 210)
+			panel(Rect2(318, 391, 136, 47))
+			label_at(Vector2(330, 421), "Закрыть", 17, 112)
+		elif encounter_open >= 0:
 			draw_encounter()
 		elif bestiary_open:
 			draw_bestiary()
@@ -2248,11 +2317,20 @@ func draw_hud():
 			draw_colored_polygon(PackedVector2Array([shield + Vector2(-8, -7), shield + Vector2(8, -7), shield + Vector2(6, 5), shield + Vector2(0, 10), shield + Vector2(-6, 5)]), Color("3b3938"))
 		elif key in QUICK_KEYS:
 			draw_quick_slot(key, at)
+		elif key == KEY_PERIOD or key == KEY_P:
+			var center := at + Vector2(buttons[key].size.x / 2.0, 30)
+			if key == KEY_PERIOD:
+				draw_arc(center, 12, 0, TAU, 20, Color("d1b78a"), 2)
+				draw_line(center, center + Vector2(0, -7), Color("d1b78a"), 2)
+				draw_line(center, center + Vector2(6, 3), Color("d1b78a"), 2)
+			else:
+				draw_colored_polygon(PackedVector2Array([center + Vector2(-7, -10), center + Vector2(10, 0), center + Vector2(-7, 10)]), Color("b7d7b2"))
 		elif key == KEY_F:
-			var center := at + Vector2(34, 33)
-			draw_line(center + Vector2(-10, 12), center + Vector2(10, -10), Color("cfb286"), 4)
-			draw_colored_polygon(PackedVector2Array([center + Vector2(6, -14), center + Vector2(14, -14), center + Vector2(14, -6), center + Vector2(6, -6)]), Color("92c2ca"))
-			draw_rect(Rect2(center + Vector2(-12, -10), Vector2(4, 4)), Color("b7d4cf"))
+			var center: Vector2 = at + buttons[key].size / 2.0
+			draw_circle(center, 17, Color("253b49"))
+			var rune := PackedVector2Array([center + Vector2(0, -15), center + Vector2(11, 0), center + Vector2(0, 15), center + Vector2(-11, 0), center + Vector2(0, -15)])
+			draw_polyline(rune, Color("8dd4d5"), 2)
+			draw_polyline(PackedVector2Array([center + Vector2(4, -8), center + Vector2(-4, 1), center + Vector2(3, 1), center + Vector2(-3, 9)]), Color("f5d995"), 2.5)
 		else:
 			world_sprite(at + buttons[key].size * 0.18, 8 + HUD_KEYS.find(key), 6, buttons[key].size * 0.64)
 	if tutorial_active and game.tutorial_step == 2 and game.base:
@@ -2417,11 +2495,17 @@ func encounter_sprite(at: Vector2, index: int, size: float) -> void:
 	var acting := cycle >= 2.8 and cycle < 3.8
 	var animated_at := at + Vector2(sin(clock * 2.1 + index) * size * 0.018, sin(clock * 3.5 + index * 1.3) * size * 0.022)
 	var pose := walk_frame(gesture, index % 2) if acting else 0
-	draw_retro_cast(Rect2(animated_at, Vector2.ONE * size), [40, 31, 32][index], pose)
+	if index == 1:
+		draw_courier(animated_at, size, 1, pose)
+	else:
+		draw_retro_cast(Rect2(animated_at, Vector2.ONE * size), [40, 31, 32][index], pose)
 	if index == 2:
 		var lantern := animated_at + Vector2(size * 0.72, size * (0.59 - sin(gesture * PI) * 0.13))
 		draw_circle(lantern, size * 0.14, Color(0.99, 0.63, 0.24, 0.12 + 0.04 * sin(clock * 7.0)))
 		draw_rect(Rect2(lantern - Vector2(1, 2), Vector2(3, 4)), Color("ffd79a"))
+
+func draw_courier(at: Vector2, size: float, facing: float, pose: int) -> void:
+	draw_texture_rect_region(COURIER_AND_RANGED, Rect2(at, Vector2(size * facing, size)), Rect2(posmod(pose, 8) * ART_TILE, 0, ART_TILE, ART_TILE))
 
 func encounter_option_bounds(index: int) -> Rect2:
 	return Rect2(47, 332 + index * 57, 415, 49)
@@ -3327,24 +3411,25 @@ func draw_enemy_deaths() -> void:
 		if not event.get("defeated", false) or not game.visible(event.to):
 			continue
 		var since_hit: float = clock - event.impact
-		var dissolve := smoothstep(0.08, 0.34, since_hit)
+		var dissolve := smoothstep(0.10, 0.46, since_hit)
 		var at := tile_position(event.to)
 		var species: int = event.get("target_species", -1)
 		var spores := species in [2, 3]
 		var fall := smoothstep(0.0, 0.12, since_hit)
-		var size := Vector2(32.0 + dissolve * 4, 32.0)
+		var size := Vector2(32.0 + dissolve * 4, 32.0 - fall * 4.0)
 		var facing := -1 if event.get("target_facing", 1) < 0 else 1
-		var bounds := Rect2(at + Vector2(-2 * dissolve, 32 - size.y), size)
+		var recoil := sin(fall * PI) * 6.0 * facing
+		var bounds := Rect2(at + Vector2(recoil - 2 * dissolve, 32 - size.y), size)
 		if fall < 1.0:
 			enemy_sprite(bounds, event.target_kind, species, Color(1, 1 - fall * 0.18, 1 - fall * 0.24, 1.0 - fall), facing)
 		if fall > 0.0:
 			enemy_sprite(bounds, event.target_kind, species, Color(1, 1, 1, fall * (1.0 - dissolve)), facing, 21)
 		if since_hit >= 0.0 and dissolve < 1.0:
-			var count := 15 if spores else 6
+			var count := 20 if spores else 13
 			var dust := Color("cfca80") if spores else Color("da885b")
 			for index in range(count):
 				var mote := Vector2.from_angle(float(index) * TAU / count) * (4 + (12 + index % 4) * dissolve)
-				var lift := Vector2.UP * dissolve * (10 if spores else 0)
+				var lift := Vector2.UP * sin(dissolve * PI) * (14 if spores else 9)
 				draw_rect(Rect2(at + Vector2(16, 22) + mote + lift, Vector2.ONE * (1 + index % 2)), Color(dust, 1.0 - dissolve))
 
 func death_replay() -> bool:
@@ -3692,6 +3777,13 @@ func draw_lock_marker(center: Vector2) -> void:
 	draw_rect(Rect2(center - Vector2(4, 3), Vector2(8, 7)), Color("e8c279"), false, 1)
 	draw_rect(Rect2(center - Vector2(1, 0), Vector2(2, 2)), Color("ecc877"))
 
+func draw_ellipse_water(at: Vector2, seed_value: int) -> void:
+	draw_colored_polygon(PackedVector2Array([at + Vector2(3, 19), at + Vector2(8, 11), at + Vector2(22, 9), at + Vector2(29, 17), at + Vector2(25, 25), at + Vector2(9, 26)]), Color("3a858b"))
+	for ripple in 3:
+		var start := at + Vector2(8 + ripple * 3, 14 + ripple * 3)
+		var wave := 0.45 + sin(clock * 3.6 + seed_value * 0.2 + ripple) * 0.26
+		draw_line(start, start + Vector2(8, 0), Color(0.60, 0.91, 0.94, wave), 1.2)
+
 func draw_dungeon():
 	draw_set_transform(map_origin() * (1.0 - dungeon_scale), 0, Vector2.ONE * dungeon_scale)
 	draw_rect(Rect2(map_origin(), view_cells() * TILE), DungeonLighting.SHADE)
@@ -3789,17 +3881,23 @@ func draw_dungeon():
 				draw_rect(plate, Color("ce926a") if game.traps[pos] else Color("696468"), false, 1)
 				for point in [Vector2(11, 12), Vector2(20, 12), Vector2(11, 18), Vector2(20, 18)]:
 					draw_rect(Rect2(at + point, Vector2(2, 2)), Color("938686"))
+			if game.features.get(pos) == "clean_water":
+				draw_ellipse_water(at, terrain_hash)
+			for cloud_center in game.potion_clouds:
+				if cloud_center.distance_squared_to(pos) <= 2 and game.clear_sight(cloud_center, pos):
+					var cloud_color := Color(Equipment.POTIONS[game.potion_clouds[cloud_center].item][0])
+					for mote in 6:
+						var drift := Vector2(7 + posmod(terrain_hash + mote * 13, 19), 7 + posmod(terrain_hash + mote * 7, 18))
+						drift += Vector2(sin(clock * 2 + mote), cos(clock * 2 + mote)) * 4
+						draw_circle(at + drift, 3.5 + mote % 3, Color(cloud_color, 0.39))
 			if game.locked_door(pos):
 				draw_lock_marker(at + Vector2(16, 16))
-			if game.chests.has(pos):
-				var opened: bool = game.chests[pos].opened
-				world_sprite(at, 2, 6, Vector2(32, 32), Color("797772") if opened else Color.WHITE)
-				if not opened and game.chests[pos].get("keyed", false):
+			if game.chests.has(pos) and not game.chests[pos].opened:
+				world_sprite(at, 2, 6)
+				if game.chests[pos].get("keyed", false):
 					draw_lock_marker(at + Vector2(16, 17))
-				elif not opened and game.chests[pos].get("sealed", false):
+				elif game.chests[pos].get("sealed", false):
 					draw_rect(Rect2(at + Vector2(14, 13), Vector2(6, 7)), Color("e6c171"))
-				if opened:
-					draw_line(at + Vector2(6, 12), at + Vector2(25, 12), Color("161418"), 2.0)
 			match game.features.get(pos, ""):
 				"vault_key", "chest_key":
 					var key_color := Color("e8c279") if game.features[pos] == "vault_key" else Color("becbda")
@@ -3856,7 +3954,7 @@ func draw_dungeon():
 			var progress := enemy_motion_progress(trace)
 			sprite_at = tile_position(trace[0]).lerp(at, progress)
 			lit = lit or (progress < 1.0 and game.visible(trace[0]))
-		if not lit:
+		if not lit or game.enemies[pos].get("invisible", 0) > 0:
 			continue
 		var kind: int = game.enemies[pos].kind
 		var enemy_id = game.enemies[pos].get("uid", game.enemies[pos].id)
@@ -3898,9 +3996,10 @@ func draw_dungeon():
 			draw_polyline(PackedVector2Array([marker + Vector2(-4, -3), marker, marker + Vector2(4, -3)]), Color("e8cc89"), 2.0)
 		if game.enemies[pos].has("boss_name"):
 			label_at(sprite_at + Vector2(-20, -15), game.enemies[pos].boss_name, 11, 100)
-		if kind == 3 or game.enemies[pos].get("elite", false):
-			var enemy: Dictionary = game.enemies[pos]
-			hud_meter(Rect2(sprite_at + Vector2(-3, -10), Vector2(38, 5)), enemy.hp, enemy.get("max_hp", enemy.hp), Color("dd7566"))
+		var enemy: Dictionary = game.enemies[pos]
+		var boss_bar: bool = kind == 3 or enemy.get("elite", false)
+		var bar := Rect2(sprite_at + (Vector2(-3, -10) if boss_bar else Vector2(3, -5)), Vector2(38, 5) if boss_bar else Vector2(26, 4))
+		hud_meter(bar, enemy.hp, enemy.get("max_hp", enemy.hp), Color("dd7566") if boss_bar else Color("b85961"))
 	var hero_render := Vector2(game.hero) if death_replay() else hero_display
 	var hero_at := map_origin() + (hero_render - Vector2(camera_cell)) * TILE
 	if impact_color == Color("ffd69c") and clock - impact_time < 0.12:
@@ -3915,6 +4014,8 @@ func draw_dungeon():
 		draw_retro_cast(Rect2(buddy - Vector2(4, 5), Vector2(18, 18)), 32 + game.companion, int(clock * 18) % WALK_FRAMES + 1)
 	var cover_cell := Vector2i(hero_render.round())
 	var in_cover: bool = not game.base and game.tall_grass.has(cover_cell)
+	if game.hero_status.get("invisible", 0) > 0:
+		tint.a *= 0.32
 	if in_cover and game.hero_class == 1:
 		tint *= Color("434767e6")
 	elif in_cover:
@@ -3926,7 +4027,7 @@ func draw_dungeon():
 		var ren_at := map_origin() + (ren - camera_cell) * TILE
 		var facing := -1.0 if game.courier_cell.x < game.courier_previous.x else 1.0
 		if ren.distance_to(hero_render) > 0.05:
-			draw_retro_cast(Rect2(ren_at + Vector2(3, 2), Vector2(27 * facing, 27)), 31, walk_frame(phase, 1 - step_foot) if trailing else 0)
+			draw_courier(ren_at + Vector2(1, -2 + sin(clock * 4) * 0.4), 33, facing, walk_frame(phase, 1 - step_foot) if trailing else 2)
 	pixel_sprite(hero_at, 4, movement != null and movement.is_running(), hero_pose, tint)
 	if not game.base:
 		draw_class_feedback(hero_at, hero_pose)

@@ -222,6 +222,18 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 			var cell: Vector2i = center + offset
 			if tiles.has(cell) and cell not in [exit_pos, stairs] and not chests.has(cell) and not traps.has(cell) and not features.has(cell) and not doors.has(cell):
 				grass[cell] = true
+	if campaign:
+		var pools := 0
+		for center in centers:
+			for offset in [Vector2i(2, 1), Vector2i(1, 2), Vector2i(-2, 1)]:
+				var cell: Vector2i = center + offset
+				if not tiles.has(cell) or cell in [exit_pos, stairs] or doors.has(cell) or chests.has(cell) or traps.has(cell) or features.has(cell) or ground.has(cell) or loot.has(cell) or grass.has(cell):
+					continue
+				features[cell] = "clean_water"
+				pools += 1
+				break
+			if pools >= 3:
+				break
 	for enemy in enemies.values():
 		enemy.max_hp = enemy.hp
 	return {
