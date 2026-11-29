@@ -494,3 +494,5 @@ HP %d/%d · ур. %d|HP %d/%d · Lv. %d
 Удар по соседней цели. После победы восстанавливает приём.|Hit a nearby target. A kill resets the cooldown.
 Лечит на 4 и возвращает 1 ману.|Heals 4 HP and restores 1 mana.
 Щит на 3 хода. Разбивает замахи видимых врагов.|Ward for 3 turns. Interrupts visible enemy windups.
+Приём I|Technique I
+Оберег +|Ward +

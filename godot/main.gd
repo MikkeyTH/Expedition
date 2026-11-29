@@ -1394,13 +1394,14 @@ func draw_development() -> void:
 			panel(bounds)
 			if perk_focus == index:
 				draw_rect(bounds, Color("d4b784"), false, 2)
-			label_at(bounds.position + Vector2(6, 24), "%s %d" % [locale.text(talent_name(index)), game.perks[index]], 14, 119)
+			var caption: String = {3: "Приём I", 5: "Оберег +", 8: "Приём II"}.get(index, talent_name(index))
+			label_at(bounds.position + Vector2(6, 24), "%s %d" % [locale.text(caption), game.perks[index]], 14, 119)
 		if perk_focus in [3, 8] and game.hero_class >= 0:
 			var card := Rect2(49, 404, 414, 150)
 			panel(card)
 			item_sprite(Vector2(59, 414), [3, 13, 14, 2, 0, 12][game.hero_class], Vector2(45, 45))
 			label_at(Vector2(111, 430), ClassTalents.NAMES[game.hero_class], 18, 333)
-			draw_wrapped(Vector2(111, 442), talent_detail(perk_focus), 15, 332)
+			draw_wrapped(Vector2(111, 454), talent_detail(perk_focus), 15, 332)
 			label_at(Vector2(63, 524), "Ранг I" if perk_focus == 3 else "Ранг II · уровень 4", 15, 203)
 		else:
 			label_at(Vector2(49, 425), talent_name(perk_focus), 18)
