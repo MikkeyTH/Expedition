@@ -1020,8 +1020,15 @@ func storage_page_count(side: int) -> int:
 		total += storage_count(side, item)
 	return maxi(1, ceili(float(total) / STORAGE_PAGE_SIZE))
 
+func storage_grid(side: int) -> Rect2:
+	if is_portrait():
+		return Rect2(48, 245 if side == 1 else 391, 408, 98)
+	return Rect2(48 + side * 212, 245, 204, 196)
+
 func storage_cell(side: int, index: int) -> Rect2:
-	return Rect2(48 + side * 212 + (index % 4) * 51, 245 + (index / 4) * 49, 47, 45)
+	var columns := 8 if is_portrait() else 4
+	var grid := storage_grid(side)
+	return Rect2(grid.position + Vector2((index % columns) * 51, (index / columns) * 49), Vector2(47, 45))
 
 func storage_entry(side: int, index: int) -> Vector3i:
 	var offset: int = storage_pages[side] * STORAGE_PAGE_SIZE + index
@@ -1034,7 +1041,7 @@ func storage_entry(side: int, index: int) -> Vector3i:
 
 func storage_grid_side(at: Vector2) -> int:
 	for side in range(2):
-		if Rect2(47 + side * 212, 243, 205, 197).has_point(at):
+		if storage_grid(side).has_point(at):
 			return side
 	return -1
 
@@ -1047,7 +1054,10 @@ func storage_at(at: Vector2) -> Vector3i:
 	return Vector3i(-1, -1, -1)
 
 func storage_page_button(side: int, forward: bool) -> Rect2:
-	return Rect2(48 + side * 212 + (158 if forward else 0), 449, 40, 36)
+	var grid := storage_grid(side)
+	if is_portrait():
+		return Rect2(grid.end.x - (40 if forward else 138), grid.position.y - 42, 40, 36)
+	return Rect2(grid.position.x + (158 if forward else 0), 449, 40, 36)
 
 func open_storage() -> void:
 	storage_tab = true
@@ -1264,8 +1274,8 @@ func draw_storage() -> void:
 	label_at(Vector2(56, 176), "Назад", 19)
 	draw_inventory_close()
 	for side in range(2):
-		var x := 48 + side * 212
-		label_at(Vector2(x, 230), "Рюкзак %d/%d" % [game.pack_slots().size(), Balance.PACK_CAPACITY] if side == 0 else "Склад", 19, 198)
+		var grid := storage_grid(side)
+		label_at(grid.position - Vector2(0, 15), "Рюкзак %d/%d" % [game.pack_slots().size(), Balance.PACK_CAPACITY] if side == 0 else "Склад", 19, 198)
 		for index in STORAGE_PAGE_SIZE:
 			var bounds := storage_cell(side, index)
 			var entry := storage_entry(side, index)
@@ -1278,7 +1288,8 @@ func draw_storage() -> void:
 			var arrow := storage_page_button(side, forward)
 			panel(arrow)
 			label_at(arrow.position + Vector2(13, 25), "›" if forward else "‹", 20)
-		label_at(Vector2(x + 70, 474), "%d / %d" % [storage_pages[side] + 1, storage_page_count(side)], 16, 83)
+		var page_label := storage_page_button(side, false).position + Vector2(49, 25)
+		label_at(page_label, "%d / %d" % [storage_pages[side] + 1, storage_page_count(side)], 16, 83)
 	var entry := storage_selection
 	if entry.x >= 0:
 		label_at(Vector2(49, 510), Balance.ITEM_NAMES[entry.y], 18, 414)

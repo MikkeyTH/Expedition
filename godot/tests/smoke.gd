@@ -1756,21 +1756,31 @@ func check_scene():
 	scene.game.banked_supplies = [1, 0]
 	scene.inventory_open = true
 	scene.open_storage()
-	var drag := InputEventMouseButton.new()
-	drag.button_index = MOUSE_BUTTON_LEFT
-	drag.pressed = true
-	drag.position = scene.inventory_transform() * scene.storage_cell(0, 0).get_center()
-	scene._unhandled_input(drag)
-	var mouse := InputEventMouseMotion.new()
-	mouse.position = scene.inventory_transform() * scene.storage_cell(1, 0).get_center()
-	scene._unhandled_input(mouse)
-	drag.pressed = false
-	drag.position = mouse.position
-	scene._unhandled_input(drag)
-	verify(scene.game.storage.get(0, 0) == 1 and scene.game.item_count(0) == 0, "Warehouse drag did not deposit the item")
-	scene.inventory_tap(scene.storage_cell(1, 0).get_center())
-	scene.inventory_tap(scene.STORAGE_ACTION.get_center())
-	verify(scene.game.storage.get(0, 0) == 0 and scene.game.item_count(0) == 1, "Warehouse button did not withdraw the item")
+	var original_size := root.size
+	for portrait in [true, false]:
+		root.size = Vector2i(560, 1008) if portrait else Vector2i(1008, 560)
+		scene.update_screen()
+		await process_frame
+		verify(scene.is_portrait() == portrait, "Storage layout test used the wrong orientation")
+		var pack_cell: Rect2 = scene.storage_cell(0, 0)
+		var chest_cell: Rect2 = scene.storage_cell(1, 0)
+		verify(pack_cell.position.y > chest_cell.position.y if portrait else pack_cell.position.x < chest_cell.position.x, "Storage was not above the backpack in portrait or beside it in landscape")
+		var drag := InputEventMouseButton.new()
+		drag.button_index = MOUSE_BUTTON_LEFT
+		drag.pressed = true
+		drag.position = scene.inventory_transform() * scene.storage_cell(0, 0).get_center()
+		scene._unhandled_input(drag)
+		var mouse := InputEventMouseMotion.new()
+		mouse.position = scene.inventory_transform() * scene.storage_cell(1, 0).get_center()
+		scene._unhandled_input(mouse)
+		drag.pressed = false
+		drag.position = mouse.position
+		scene._unhandled_input(drag)
+		verify(scene.game.storage.get(0, 0) == 1 and scene.game.item_count(0) == 0, "Warehouse drag did not deposit the item")
+		scene.inventory_tap(scene.storage_cell(1, 0).get_center())
+		scene.inventory_tap(scene.STORAGE_ACTION.get_center())
+		verify(scene.game.storage.get(0, 0) == 0 and scene.game.item_count(0) == 1, "Warehouse button did not withdraw the item")
+	root.size = original_size
 	DirAccess.remove_absolute(original_path)
 	DirAccess.remove_absolute(original_path + ".bak")
 	for slot in range(1, 3):
