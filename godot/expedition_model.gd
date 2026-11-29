@@ -992,12 +992,32 @@ func legal(from: Vector2i, to: Vector2i) -> bool:
 	var vertical := Vector2i(from.x, to.y)
 	return (tiles.has(horizontal) and doors.get(horizontal, true)) or (tiles.has(vertical) and doors.get(vertical, true))
 
+func locked_door(cell: Vector2i) -> bool:
+	return features.get(cell) == "vault_lock"
+
+func has_floor_key(kind: String) -> bool:
+	return features.values().has(kind + "_key_taken")
+
+func consume_floor_key(kind: String) -> void:
+	features.erase(features.find_key(kind + "_key_taken"))
+
+func enemy_can_step(from: Vector2i, to: Vector2i) -> bool:
+	return not locked_door(to) and legal(from, to)
+
 func step(d:Vector2i):
 	var p=hero+d
 	if not legal(hero, p): return
 	if doors.has(p) and not doors[p]:
+		if locked_door(p):
+			if not has_floor_key("vault"):
+				message = "Заперто · найдите ключ от тайника на этом этаже"
+				return
+			consume_floor_key("vault")
+			features.erase(p)
+			message = "Тайник открыт"
+		else:
+			message = "Дверь открыта"
 		doors[p] = true
-		message = "Дверь открыта"
 		turn()
 		return
 	if enemies.has(p):
@@ -1022,6 +1042,10 @@ func step(d:Vector2i):
 			"fork": message = "Спуск в крипту · коснитесь клетки ещё раз"
 		if entering_room:
 			message = room_kind
+		var key: String = features.get(p, "")
+		if key in ["vault_key", "chest_key"]:
+			features[p] = key + "_taken"
+			message = "Найден ключ от тайника" if key == "vault_key" else "Найден ключ от сундука"
 		if traps.get(p, false):
 			traps[p] = false
 			var damage: int = maxi(1, Balance.TRAP_DAMAGE[mini(3, floor_no) - 1] - 3 * int(perks[7]))
@@ -1061,28 +1085,37 @@ func step(d:Vector2i):
 				ground_traits.erase(p)
 			else:
 				message = "Рюкзак заполнен · часть добычи на полу"
-		if chests.has(p) and not chests[p].opened:
-			var chest: Dictionary = chests[p]
-			var item: int = chest.item
-			if chest.get("sealed", false) and enemies.values().any(func(enemy): return enemy.get("reliquary_guard", false)):
-				message = "Сундук запечатан. Победите стража сокровищницы."
-			elif can_take_item(item):
-				chest.opened = true
-				if campaign_mode:
-					record_experience(3)
-				advance_contract(Contracts.Kind.SUPPLIES)
-				pending += int(chest.gold)
-				var chest_trait := Traits.create(rng) if item >= Balance.Item.BLADE else {}
-				if not chest_trait.is_empty() and attributes[6] > 0 and rng.randi_range(1, 100) <= mini(30, 5 * attributes[6]):
-					chest_trait.rank += 1
-				give_pack_item(item, chest_trait)
-				obtained.append("Золото ×%d" % chest.gold)
-				obtained.append("%s ×1" % Balance.ITEM_NAMES[item])
-			else:
-				message = "Рюкзак заполнен · сундук остался закрыт"
+		obtained.append_array(open_floor_chest(p))
 		if not obtained.is_empty():
 			message = "Подобрано: " + ", ".join(obtained)
 	turn()
+func open_floor_chest(cell: Vector2i) -> Array[String]:
+	if not chests.has(cell) or chests[cell].opened:
+		return []
+	var chest: Dictionary = chests[cell]
+	var item: int = chest.item
+	if chest.get("sealed", false) and enemies.values().any(func(enemy): return enemy.get("reliquary_guard", false)):
+		message = "Сундук запечатан. Победите стража сокровищницы."
+		return []
+	if chest.get("keyed", false) and not has_floor_key("chest"):
+		message = "Сундук заперт · найдите ключ на этом этаже"
+		return []
+	if not can_take_item(item):
+		message = "Рюкзак заполнен · сундук остался закрыт"
+		return []
+	if chest.get("keyed", false):
+		consume_floor_key("chest")
+	chest.opened = true
+	if campaign_mode:
+		record_experience(3)
+	advance_contract(Contracts.Kind.SUPPLIES)
+	pending += int(chest.gold)
+	var chest_trait := Traits.create(rng) if item >= Balance.Item.BLADE else {}
+	if not chest_trait.is_empty() and attributes[6] > 0 and rng.randi_range(1, 100) <= mini(30, 5 * attributes[6]):
+		chest_trait.rank += 1
+	give_pack_item(item, chest_trait)
+	return ["Золото ×%d" % chest.gold, "%s ×1" % Balance.ITEM_NAMES[item]]
+
 func shot_style() -> int:
 	return hero_class if ranged_style == 0 else ranged_style
 
@@ -1687,6 +1720,12 @@ func resolve_encounter(index: int, option: int) -> bool:
 
 func use_stairs() -> void:
 	if base:
+		return
+	if chests.has(hero) and not chests[hero].opened:
+		var obtained := open_floor_chest(hero)
+		if not obtained.is_empty():
+			message = "Подобрано: " + ", ".join(obtained)
+			turn()
 		return
 	match features.get(hero, ""):
 		"boss_portal":

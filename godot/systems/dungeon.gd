@@ -195,6 +195,26 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 			continue
 		if door_axis(tiles, pos) != 0 and doors.keys().all(func(other): return Vector2i(other).distance_to(pos) >= 4):
 			doors[pos] = false
+	if campaign:
+		var reserved := [enemies, loot, ground, traps, doors, chests, features]
+		if floor_no % 3 != 0:
+			var vault := find_vault(cells, tiles, reserved, exit_pos, stairs)
+			if not vault.is_empty():
+				var key := key_location(cells, reserved, exit_pos, stairs, vault.door)
+				if key != exit_pos:
+					for tile in vault.room:
+						tiles[tile] = true
+					doors[vault.door] = false
+					tiles[vault.door] = true
+					features[vault.door] = "vault_lock"
+					features[key] = "vault_key"
+					var loot_pool := Equipment.EARLY_LOOT if floor_no < 6 else Equipment.DEEP_LOOT
+					chests[vault.center] = {"gold": 8 + tier * 4, "item": roll_item(rng, loot_pool), "opened": false}
+		if floor_no % 3 == 0 or floor_no % 5 == 2:
+			var key := key_location(cells, reserved, exit_pos, stairs, chest_pos)
+			if key != exit_pos:
+				chests[chest_pos].keyed = true
+				features[key] = "chest_key"
 	var grass := {}
 	var patches := [centers[0] + Vector2i(1, 1), centers[1], centers[3], centers[5] + Vector2i(-1, 1)]
 	for center: Vector2i in patches:
@@ -209,6 +229,39 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 		"tiles": tiles, "enemies": enemies, "loot": loot, "ground": ground, "ground_traits": ground_traits, "doors": doors,
 		"chests": chests, "traps": traps, "special_room": special, "room_kind": room_kind, "features": features, "branch": branch,
 	}
+
+const CARDINAL := [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]
+
+static func find_vault(cells: Array, tiles: Dictionary, reserved: Array, entrance: Vector2i, stairs: Vector2i) -> Dictionary:
+	for anchor: Vector2i in cells:
+		if anchor.distance_to(entrance) < 6 or anchor.distance_to(stairs) < 4 or reserved.any(func(layer): return layer.has(anchor)):
+			continue
+		for direction: Vector2i in CARDINAL:
+			var across := Vector2i(-direction.y, direction.x)
+			var door := anchor + direction
+			var room: Array[Vector2i] = []
+			var blocked := tiles.has(door) or tiles.has(door + across) or tiles.has(door - across)
+			for depth in range(2, 5):
+				for width in range(-1, 2):
+					var cell := anchor + direction * depth + across * width
+					room.append(cell)
+					if not Rect2i(1, 1, W - 2, H - 2).has_point(cell) or tiles.has(cell) or CARDINAL.any(func(side): return tiles.has(cell + side)):
+						blocked = true
+			if not blocked:
+				return {"door": door, "center": anchor + direction * 3, "room": room}
+	return {}
+
+static func key_location(cells: Array, reserved: Array, entrance: Vector2i, stairs: Vector2i, lock: Vector2i) -> Vector2i:
+	var best := entrance
+	var distance := 5.5
+	for cell: Vector2i in cells:
+		if cell.distance_to(entrance) < 4 or cell == stairs or reserved.any(func(layer): return layer.has(cell)):
+			continue
+		var separation := cell.distance_to(lock)
+		if separation > distance:
+			distance = separation
+			best = cell
+	return best
 
 static func nearest_room(centers: Array, tile: Vector2i) -> Vector2i:
 	var closest: Vector2i = centers.front()

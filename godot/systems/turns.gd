@@ -82,7 +82,7 @@ static func resolve(game) -> bool:
 		var caster: bool = e.kind == 1 or e.get("storm", false)
 		var ranged: bool = caster and dist <= Balance.CASTER_RANGE + int(e.get("behavior", -1) == 1) and detected
 		var retreat: Vector2i = p + (p - Vector2i(game.hero)).sign()
-		if ranged and dist <= 2 and game.legal(p, retreat) and not game.enemies.has(retreat) and game.doors.get(retreat, true):
+		if ranged and dist <= 2 and game.enemy_can_step(p, retreat) and not game.enemies.has(retreat) and game.doors.get(retreat, true):
 			game.enemies.erase(p)
 			game.enemies[retreat] = e
 		elif ranged and e.get("aimed_shot", false):
@@ -99,7 +99,7 @@ static func resolve(game) -> bool:
 				game.mana -= 1
 		else:
 			var destination: Vector2i = e.get("last_seen", p)
-			var q := chase_step(p, destination, game.enemies, game.legal)
+			var q := chase_step(p, destination, game.enemies, game.enemy_can_step)
 			if q != p and q != game.hero:
 				e.facing = (q - p).sign()
 				if game.doors.has(q) and not game.doors[q]:
@@ -128,7 +128,7 @@ static func patrol(game, pos: Vector2i, enemy: Dictionary) -> void:
 		options = [side, heading, -side, -heading]
 	for offset in options:
 		var destination: Vector2i = pos + offset
-		if destination == game.hero or game.enemies.has(destination) or not game.legal(pos, destination):
+		if destination == game.hero or game.enemies.has(destination) or not game.enemy_can_step(pos, destination):
 			continue
 		enemy.facing = offset
 		if not game.doors.get(destination, true):

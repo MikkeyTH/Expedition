@@ -502,6 +502,47 @@ func reachable_tiles(tiles: Dictionary, start: Vector2i) -> Dictionary:
 				frontier.append(neighbor)
 	return reached
 
+func check_floor_locks() -> void:
+	var game := Model.new()
+	game.campaign_mode = true
+	game.save_path = "user://floor-locks-smoke.dat"
+	game.start_run()
+	game.enemies.clear()
+	game.hero = Vector2i(3, 3)
+	var door := Vector2i(4, 3)
+	var key := Vector2i(3, 4)
+	var chest := Vector2i(5, 3)
+	game.tiles = {game.hero: true, door: true, key: true, chest: true}
+	game.doors = {door: false}
+	game.features = {door: "vault_lock", key: "vault_key"}
+	game.tall_grass.clear()
+	game.ground_traits.clear()
+	game.traps.clear()
+	game.ground.clear()
+	game.loot.clear()
+	game.chests = {chest: {"item": 0, "gold": 5, "opened": false, "keyed": true}}
+	verify(not game.enemy_can_step(game.hero, door), "Enemy can bypass a locked vault door")
+	game.step(Vector2i.RIGHT)
+	verify(not game.doors[door], "Locked vault opened without a key")
+	game.step(Vector2i.DOWN)
+	verify(game.has_floor_key("vault"), "Vault key was not collected")
+	var loaded := Model.new()
+	loaded.campaign_mode = true
+	loaded.save_path = game.save_path
+	loaded.load_game()
+	verify(loaded.has_floor_key("vault"), "Vault key did not survive reload")
+	loaded.step(Vector2i.UP)
+	loaded.step(Vector2i.RIGHT)
+	verify(loaded.doors[door] and not loaded.locked_door(door) and not loaded.has_floor_key("vault"), "Vault did not unlock and consume key")
+	loaded.hero = chest
+	loaded.use_stairs()
+	verify(not loaded.chests[chest].opened, "Chest opened without its own key")
+	loaded.features[key] = "chest_key_taken"
+	loaded.use_stairs()
+	verify(loaded.chests[chest].opened and not loaded.has_floor_key("chest") and loaded.pending == 5, "Keyed chest did not consume its key and award loot")
+	DirAccess.remove_absolute(game.save_path)
+	DirAccess.remove_absolute(game.save_path + ".bak")
+
 func check_new_items() -> void:
 	var game := Model.new()
 	game.save_path = "user://new-equipment-smoke.dat"
@@ -559,6 +600,8 @@ func check_campaign() -> void:
 	var found_bosses := {}
 	var layouts := {}
 	var previous_layout := ""
+	var vault_floors := 0
+	var keyed_chest_floors := 0
 	for floor_number in range(1, 151):
 		game.floor_no = floor_number
 		game.generate(floor_number)
@@ -566,6 +609,21 @@ func check_campaign() -> void:
 		previous_layout = game.room_kind
 		layouts[game.room_kind] = true
 		var reached := reachable_tiles(game.tiles, game.exit_pos)
+		var unlocked_tiles: Dictionary = game.tiles.duplicate()
+		for pos in game.features:
+			if game.features[pos] == "vault_lock":
+				unlocked_tiles.erase(pos)
+		var unlocked := reachable_tiles(unlocked_tiles, game.exit_pos)
+		if game.features.values().has("vault_lock"):
+			vault_floors += 1
+			verify(reached.size() - unlocked.size() == 10, "Vault has a second entrance")
+		if game.features.values().has("chest_key"):
+			keyed_chest_floors += 1
+			verify(game.chests.values().any(func(chest): return chest.get("keyed", false)), "Chest key has no matching chest")
+		verify(unlocked.has(game.stairs), "Vault lock blocked the main route")
+		for pos in game.features:
+			if game.features[pos] in ["vault_key", "chest_key", "boss_portal"]:
+				verify(unlocked.has(pos), "Mandatory route or key was behind a locked vault")
 		verify(reached.size() == game.tiles.size() and reached.has(game.stairs), "Campaign floor contains disconnected terrain")
 		for pos in game.features:
 			if game.features[pos] == "boss_portal":
@@ -578,6 +636,7 @@ func check_campaign() -> void:
 			verify(game.features.values().count("boss_portal") == 1, "Boss floor missing its portal")
 	verify(found_bosses.size() == 15, "Campaign bosses reused names")
 	verify(layouts.size() == 5, "Campaign did not exercise all five layouts")
+	verify(vault_floors > 75 and keyed_chest_floors > 40, "Locks were absent from most scheduled floors")
 	for floor_number in [10, 50, 100, 150]:
 		game.floor_no = floor_number
 		game.highest_floor = floor_number
@@ -607,6 +666,7 @@ func check_campaign() -> void:
 	DirAccess.remove_absolute(game.save_path + ".bak")
 
 func _initialize():
+	check_floor_locks()
 	check_new_items()
 	var render = preload("res://main.gd")
 	var cardinal: float = render.duration_for_step(Vector2.RIGHT)

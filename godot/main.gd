@@ -993,7 +993,7 @@ func find_path(target: Vector2i) -> Array[Vector2i]:
 			if game.base:
 				if not town_floor(next) or (direction.x != 0 and direction.y != 0 and not town_floor(Vector2i(next.x, at.y)) and not town_floor(Vector2i(at.x, next.y))):
 					continue
-			elif not game.legal(at, next) or (game.seen.has(target) and not game.seen.has(next)) or (game.enemies.has(next) and next != target):
+			elif not game.legal(at, next) or (game.seen.has(target) and not game.seen.has(next)) or (game.enemies.has(next) and next != target) or (game.locked_door(next) and next != target and not game.has_floor_key("vault")):
 				continue
 			var cost: int = costs[at] + (14 if direction.x and direction.y else 10)
 			if cost >= costs.get(next, 2147483647):
@@ -1914,6 +1914,8 @@ func _process(delta):
 		slide(before)
 		if game.tutorial_step == 5:
 			set_tutorial_step(6)
+	elif game.locked_door(next) and not game.has_floor_key("vault"):
+		route.clear()
 	elif not opening_door or not game.doors.get(next, false):
 		route = find_path(destination)
 		if route.is_empty():
@@ -2111,6 +2113,9 @@ func draw_hud():
 		status = locale.text("%dз · %dд · %dк" if is_portrait() else "Добыча · %d зол.  %d дер.  %d кам.") % [game.pending, game.pending_wood, game.pending_stone]
 	if game.campaign_mode and not game.base:
 		status = "Опыт вылазки: %d" % game.run_experience
+		var keys := int(game.has_floor_key("vault")) + int(game.has_floor_key("chest"))
+		if keys > 0:
+			status = "Ключи %d · Опыт %d" % [keys, game.run_experience]
 	label_at(Vector2(location_x, 53), status, 15, location_width)
 	if not game.base and game.run_contract >= 0:
 		var order := game.run_contract
@@ -3468,6 +3473,12 @@ func draw_class_feedback(at: Vector2, pose: int) -> void:
 					var spark := at + Vector2(16, 18) + Vector2.from_angle(clock * 2.1 + float(i) * TAU / 4.0) * 14.0
 					draw_rect(Rect2(spark.round(), Vector2(2, 2)), Color("bce993"))
 
+func draw_lock_marker(center: Vector2) -> void:
+	draw_arc(center - Vector2(0, 3), 3, PI, TAU, 8, Color("e8c279"), 1.5)
+	draw_rect(Rect2(center - Vector2(4, 3), Vector2(8, 7)), Color("704b32"))
+	draw_rect(Rect2(center - Vector2(4, 3), Vector2(8, 7)), Color("e8c279"), false, 1)
+	draw_rect(Rect2(center - Vector2(1, 0), Vector2(2, 2)), Color("ecc877"))
+
 func draw_dungeon():
 	draw_set_transform(map_origin() * (1.0 - dungeon_scale), 0, Vector2.ONE * dungeon_scale)
 	draw_rect(Rect2(map_origin(), view_cells() * TILE), DungeonLighting.SHADE)
@@ -3565,14 +3576,23 @@ func draw_dungeon():
 				draw_rect(plate, Color("ce926a") if game.traps[pos] else Color("696468"), false, 1)
 				for point in [Vector2(11, 12), Vector2(20, 12), Vector2(11, 18), Vector2(20, 18)]:
 					draw_rect(Rect2(at + point, Vector2(2, 2)), Color("938686"))
+			if game.locked_door(pos):
+				draw_lock_marker(at + Vector2(16, 16))
 			if game.chests.has(pos):
 				var opened: bool = game.chests[pos].opened
 				world_sprite(at, 2, 6, Vector2(32, 32), Color("797772") if opened else Color.WHITE)
-				if not opened and game.chests[pos].get("sealed", false):
+				if not opened and game.chests[pos].get("keyed", false):
+					draw_lock_marker(at + Vector2(16, 17))
+				elif not opened and game.chests[pos].get("sealed", false):
 					draw_rect(Rect2(at + Vector2(14, 13), Vector2(6, 7)), Color("e6c171"))
 				if opened:
 					draw_line(at + Vector2(6, 12), at + Vector2(25, 12), Color("161418"), 2.0)
 			match game.features.get(pos, ""):
+				"vault_key", "chest_key":
+					var key_color := Color("e8c279") if game.features[pos] == "vault_key" else Color("becbda")
+					draw_arc(at + Vector2(10, 13), 4, 0, TAU, 10, key_color, 2)
+					draw_line(at + Vector2(13, 16), at + Vector2(24, 23), key_color, 2)
+					draw_line(at + Vector2(21, 21), at + Vector2(23, 18), key_color, 2)
 				"fork": world_sprite(at, 1, 6, Vector2(32, 32), Color("e7b478"))
 				"altar":
 					draw_rect(Rect2(at + Vector2(8, 13), Vector2(16, 12)), Color("826d91"))
