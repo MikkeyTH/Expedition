@@ -1,7 +1,7 @@
 extends RefCounted
 
 const AFFIXES := ["Сила", "Защита", "Мудрость"]
-const ACTIONS := ["Уровень", "Заточка", "Перековка", "Зачарование", "Вставить руну", "Вставить камень", "Извлечь"]
+const ACTIONS := ["Уровень", "Заточка", "Перековка", "Зачарование", "Руна · вампиризм", "Камень · уклонение", "Извлечь"]
 
 static func create(rng: RandomNumberGenerator, uid := "") -> Dictionary:
 	return {"uid": Crypto.new().generate_random_bytes(12).hex_encode() if uid.is_empty() else uid, "affix": rng.randi_range(0, 2), "rank": rng.randi_range(1, 2), "level": 1, "temper": 0, "reforges": 2, "enchanted": false, "gem": []}

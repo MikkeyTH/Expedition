@@ -1128,7 +1128,7 @@ func open_floor_chest(cell: Vector2i) -> Array[String]:
 		record_experience(3)
 	advance_contract(Contracts.Kind.SUPPLIES)
 	pending += int(chest.gold)
-	var chest_trait := Traits.create(rng) if item >= Balance.Item.BLADE else {}
+	var chest_trait := Traits.create(rng) if not Equipment.is_supply(item) else {}
 	if not chest_trait.is_empty() and attributes[6] > 0 and rng.randi_range(1, 100) <= mini(30, 5 * attributes[6]):
 		chest_trait.rank += 1
 	give_pack_item(item, chest_trait)
@@ -1193,7 +1193,7 @@ func pack_entries() -> Array:
 		for copy in item_count(item):
 			var profile := pack_trait(item, copy).duplicate()
 			profile.erase("uid")
-			var key := str(copy) if item >= 2 and not campaign_mode else JSON.stringify(profile, "", true)
+			var key := str(copy) if not Equipment.is_supply(item) and not campaign_mode else JSON.stringify(profile, "", true)
 			var previous: Array = groups.get(key, [])
 			if previous.is_empty() or previous[2] >= Balance.STACK_LIMIT:
 				previous = [item, copy, 0]
@@ -1212,7 +1212,7 @@ func can_take_item(item: int, incoming: Dictionary = {}) -> bool:
 	var entries := pack_entries()
 	if entries.size() < Balance.PACK_CAPACITY:
 		return true
-	if item >= 2 and not campaign_mode:
+	if not Equipment.is_supply(item) and not campaign_mode:
 		return false
 	var profile := incoming.duplicate()
 	profile.erase("uid")
@@ -1271,6 +1271,12 @@ func extra_loadout() -> Dictionary:
 
 func roll_equipment_effect(effect: String) -> bool:
 	var chance := 0
+	for profile in worn_traits().values():
+		var gem: Array = profile.get("gem", [])
+		if gem.size() != 2:
+			continue
+		if (effect == "leech" and gem[0] == 0) or (effect == "dodge" and gem[0] == 1):
+			chance += 4 + int(gem[1]) * 4
 	var equipped := extra_loadout().values()
 	equipped.append((banked_hands if base else hands)[0])
 	for item in equipped:
@@ -1445,7 +1451,7 @@ func toggle_item_protection(item: int) -> void:
 		save_game()
 
 func protected_item(item: int) -> bool:
-	return protected_types.get(item, item >= Balance.Item.GREATSWORD)
+	return protected_types.get(item, item >= Balance.Item.GREATSWORD and not Equipment.is_supply(item))
 
 func base_equipment_bonus(stat: int, include_weapon := true) -> int:
 	var result := 0
@@ -1537,6 +1543,8 @@ func can_throw_at(target: Vector2i) -> bool:
 func item_action(item: int, action: String, target: Vector2i) -> bool:
 	if item_count(item) <= 0:
 		return false
+	if Equipment.POTIONS.has(item) and action in ["use", "throw"]:
+		return use_alchemical_potion(item, action == "throw", target)
 	if action == "use":
 		if item >= Equipment.FIRST_ITEM and not Balance.ITEM_POWER.has(item):
 			return equip_accessory(item)
@@ -1577,6 +1585,42 @@ func item_action(item: int, action: String, target: Vector2i) -> bool:
 		message = "Шум от броска привлёк врагов"
 		lure_enemies(target, 5.0)
 		turn(false)
+	return true
+
+func use_alchemical_potion(item: int, thrown: bool, target: Vector2i) -> bool:
+	if base:
+		return false
+	if thrown and not can_throw_at(target):
+		message = "Выберите видимую клетку в пределах 5 шагов"
+		return false
+	if not thrown and item == 41 and mana == max_mana():
+		message = "Мана уже полная"
+		return false
+	take_pack_item(item)
+	combat.clear()
+	if not thrown:
+		potion_visual_tick += 1
+		match item:
+			41: mana = mini(max_mana(), mana + 6)
+			42: ward_turns = maxi(ward_turns, 5)
+			43: ward_turns = maxi(ward_turns, 3)
+		message = "Выпито: " + Balance.ITEM_NAMES[item]
+		turn(false)
+		return true
+	var affected := 0
+	for cell in enemies:
+		if cell.distance_squared_to(target) > 2 or not clear_sight(target, cell):
+			continue
+		var enemy: Dictionary = enemies[cell]
+		enemy.erase("shot_target")
+		enemy.erase("windup")
+		if item != 41:
+			enemy.frozen_turns = maxi(enemy.get("frozen_turns", 0), 2 if item == 43 and enemy.kind != 3 else 1)
+		affected += 1
+	combat.append({"from": hero, "to": target, "damage": 0, "style": 1, "hero_hit": false,
+		"thrown": true, "potion": item, "proc": ["Искра", "Оглушение", "Заморозка"][item - 41]})
+	message = "Зелье разбилось · задетых врагов: %d" % affected
+	turn(false)
 	return true
 
 func attack(target: Vector2i, ranged := false, thrown := 0) -> void:

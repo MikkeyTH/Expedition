@@ -188,7 +188,7 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 					pool.append_array(Equipment.DEEP_LOOT)
 			var item := roll_item(rng, pool)
 			ground[pos] = {item: rng.randi_range(1, 3) if item == Balance.Item.KNIFE else 1}
-			if item >= 2:
+			if not Equipment.is_supply(item):
 				ground_traits[pos] = {item: [Traits.create(rng, "%s:%d:%d:%d" % [run_id, floor_no, pos.x, pos.y])]}
 	for pos in tiles:
 		if pos.distance_to(exit_pos) < 4 or pos.distance_to(stairs) < 2 or enemies.has(pos) or loot.has(pos) or ground.has(pos) or chests.has(pos) or traps.has(pos) or features.has(pos):

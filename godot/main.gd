@@ -918,7 +918,7 @@ func _unhandled_input(event):
 			return
 	if not game.base:
 		target = Vector2i((point / (TILE * dungeon_scale) + camera_cell).floor())
-		if pending_ability < 0 and (throw_item < 0 or throw_item == Balance.Item.KNIFE):
+		if pending_ability < 0 and (throw_item < 0 or throw_item == Balance.Item.KNIFE or Equipment.POTIONS.has(throw_item)):
 			target = enemy_at_pointer(target, point / dungeon_scale + camera_cell * TILE)
 		if pending_ability < 0 and throw_item < 0 and game.enemies.has(target) and game.visible(target):
 			attack_target = game.enemies[target].get("uid", game.enemies[target].id)
@@ -1123,7 +1123,7 @@ func talent_bounds(index: int) -> Rect2:
 func visible_pack_entries() -> Array:
 	var entries: Array = game.pack_entries()
 	if pack_filter != 0:
-		entries = entries.filter(func(entry): return (entry[0] < 2) == (pack_filter == 1))
+		entries = entries.filter(func(entry): return Equipment.is_supply(entry[0]) == (pack_filter == 1))
 	if pack_sort:
 		entries.sort_custom(func(a, b): return a[0] > b[0] if a[0] != b[0] else a[1] < b[1])
 	return entries
@@ -1209,7 +1209,7 @@ func inventory_tap(at: Vector2):
 			if game.tutorial_step == 3:
 				set_tutorial_step(4)
 			return
-	if not gear_selected and chosen_item >= Balance.Item.BLADE and chosen_item in slots and COMPARE.has_point(at):
+	if not gear_selected and not Equipment.is_supply(chosen_item) and chosen_item in slots and COMPARE.has_point(at):
 		compare_open = true
 		return
 	if not gear_selected and chosen_item in slots and pack_action_bounds(3).has_point(at):
@@ -1218,7 +1218,7 @@ func inventory_tap(at: Vector2):
 	for i in range(3):
 		if gear_selected or not pack_action_bounds(i).has_point(at) or chosen_item not in slots:
 			continue
-		if game.base and i == 2 and chosen_item >= 2 and chosen_copy < game.item_count(chosen_item) and game.plots.values().has(3):
+		if game.base and i == 2 and not Equipment.is_supply(chosen_item) and chosen_copy < game.item_count(chosen_item) and game.plots.values().has(3):
 			upgrade_tab = true
 			return
 		if not game.base and clock < effects_until:
@@ -1229,7 +1229,7 @@ func inventory_tap(at: Vector2):
 			inventory_open = false
 		elif i < 2 and game.item_action(chosen_item, "use" if i == 0 else "drop", game.hero):
 			play_combat()
-			if i == 0 and chosen_item >= Balance.Item.BLADE and not (game.base and death_replay()):
+			if i == 0 and not Equipment.is_supply(chosen_item) and not (game.base and death_replay()):
 				select_pack_item_after_action()
 			else:
 				inventory_open = false
@@ -1252,9 +1252,12 @@ func resource_sprite(point: Vector2, kind: int, size: Vector2) -> void:
 	item_sprite(point, 115 if kind == 0 else 116 + kind, size)
 
 func item_sprite(point: Vector2, item: int, size := Vector2(32, 32), tint := Color.WHITE, mirror := false) -> void:
-	var variants := {33: 13, 34: 14, 35: 20, 36: 21, 37: 19, 38: 24, 39: 27, 40: 29}
+	var variants := {33: 13, 34: 14, 35: 20, 36: 21, 37: 19, 38: 24, 39: 27, 40: 29, 41: 0, 42: 0, 43: 0}
 	if variants.has(item):
-		tint *= Color("9bd0d3") if item in [33, 36, 39, 40] else Color("ccad87")
+		if Equipment.POTIONS.has(item):
+			tint *= [Color("aeb5ff"), Color("ffdb9a"), Color("9eeaff")][item - 41]
+		else:
+			tint *= Color("9bd0d3") if item in [33, 36, 39, 40] else Color("ccad87")
 		item = variants[item]
 	var sprite := item - 100 if item >= 100 else (item + 11 if Equipment.NEW_ITEMS.has(item) else item)
 	var source := Rect2((sprite % 8) * ART_TILE, (sprite / 8) * ART_TILE, ART_TILE, ART_TILE)
@@ -1408,11 +1411,13 @@ func draw_inventory():
 		label_at(Vector2(49, 601), "Коснись предмета, чтобы увидеть действия", 15, 416)
 
 func draw_pack_details() -> void:
-	label_at(Vector2(47, 507), locale.text(Balance.ITEM_NAMES[chosen_item]) + " · " + locale.text(Balance.rarity(chosen_item)), 17, 266 if chosen_item >= Balance.Item.BLADE else 414)
-	if chosen_item >= Balance.Item.BLADE:
+	label_at(Vector2(47, 507), locale.text(Balance.ITEM_NAMES[chosen_item]) + " · " + locale.text(Balance.rarity(chosen_item)), 17, 266 if not Equipment.is_supply(chosen_item) else 414)
+	if not Equipment.is_supply(chosen_item):
 		panel(COMPARE)
 		label_at(COMPARE.position + Vector2(11, 25), "Сравнить", 15, 123)
 	var details: String = "Восстанавливает до %d HP." % game.potion_healing() if chosen_item == Balance.Item.POTION else (Equipment.item_detail(chosen_item) if Equipment.NEW_ITEMS.has(chosen_item) else Balance.ITEM_DETAILS[chosen_item])
+	if Equipment.POTIONS.has(chosen_item):
+		details = Equipment.POTIONS[chosen_item]
 	if not Equipment.NEW_ITEMS.has(chosen_item):
 		if not game.pack_trait(chosen_item, chosen_copy).is_empty():
 			details = describe_copy(chosen_item, chosen_copy)
@@ -1420,13 +1425,13 @@ func draw_pack_details() -> void:
 			var current := wardrobe_item(0)
 			var difference: int = Balance.ITEM_POWER[chosen_item] - int(Balance.ITEM_POWER.get(current, 0))
 			details = locale.text("Смена оружия: %+d урона") % difference
-	label_at(Vector2(47, 527), details, 14, 265 if chosen_item >= Balance.Item.BLADE else 414)
+	label_at(Vector2(47, 527), details, 14, 265 if not Equipment.is_supply(chosen_item) else 414)
 	for index in range(4):
-		if index == 2 and game.base and (chosen_item < 2 or not game.plots.values().has(3)):
+		if index == 2 and game.base and (Equipment.is_supply(chosen_item) or not game.plots.values().has(3)):
 			continue
 		var bounds := pack_action_bounds(index)
 		panel(bounds)
-		var caption: String = ["Надеть" if chosen_item >= Balance.Item.BLADE else "Применить", "Выбросить", "Улучшить" if game.base else "Кинуть", "В быстрый слот"][index]
+		var caption: String = ["Надеть" if not Equipment.is_supply(chosen_item) else "Применить", "Выбросить", "Улучшить" if game.base else "Кинуть", "В быстрый слот"][index]
 		label_at(bounds.position + Vector2(6, 25), caption, 13, 89)
 
 func draw_equipment_comparison() -> void:
@@ -1910,7 +1915,10 @@ func _process(delta):
 			play_sound(["strike", "arrow", "spell"][event.style])
 		if clock >= event.impact and not event.get("played_impact", false):
 			event.played_impact = true
-			play_sound("impact" if event.damage > 0 else "dodge")
+			if event.has("potion"):
+				play_sound("bottle")
+			elif event.damage > 0 or event.hero_hit:
+				play_sound("impact" if event.damage > 0 else "dodge")
 	effects = effects.filter(func(event): return clock < event.impact + 0.48)
 	if redraw_elapsed >= 1.0 / frame_limit:
 		redraw_elapsed = fmod(redraw_elapsed, 1.0 / frame_limit)
@@ -2046,7 +2054,7 @@ func pixel_sprite(point: Vector2, kind: int, moving := false, pose := 0, tint :=
 			var phase := clampf((clock - step_started) / step_duration, 0, 1)
 			pose = walk_frame(phase, step_foot)
 		else:
-			pose = 1 + int(clock * 11) % 2
+			pose = 1 + int(clock * 14) % WALK_FRAMES
 	if kind != 4:
 		draw_retro_cast(Rect2(point.round(), Vector2(32 * facing, 32)), [36, 41, 30, 42][kind], pose, tint)
 	else:
@@ -2388,8 +2396,16 @@ func shop_block(page: int, index: int) -> String:
 	return "Действие сейчас недоступно"
 
 func encounter_sprite(at: Vector2, index: int, size: float) -> void:
-	var animated_at := at + Vector2(0, sin(clock * 3.5 + index * 1.3) * size * 0.022)
-	draw_retro_cast(Rect2(animated_at, Vector2.ONE * size), [40, 31, 32][index], 0)
+	var cycle := fposmod(clock + index * 0.78, 4.6)
+	var gesture := clampf((cycle - 2.8) / 1.0, 0, 1)
+	var acting := cycle >= 2.8 and cycle < 3.8
+	var animated_at := at + Vector2(sin(clock * 2.1 + index) * size * 0.018, sin(clock * 3.5 + index * 1.3) * size * 0.022)
+	var pose := walk_frame(gesture, index % 2) if acting else 0
+	draw_retro_cast(Rect2(animated_at, Vector2.ONE * size), [40, 31, 32][index], pose)
+	if index == 2:
+		var lantern := animated_at + Vector2(size * 0.72, size * (0.59 - sin(gesture * PI) * 0.13))
+		draw_circle(lantern, size * 0.14, Color(0.99, 0.63, 0.24, 0.12 + 0.04 * sin(clock * 7.0)))
+		draw_rect(Rect2(lantern - Vector2(1, 2), Vector2(3, 4)), Color("ffd79a"))
 
 func encounter_option_bounds(index: int) -> Rect2:
 	return Rect2(47, 332 + index * 57, 415, 49)
@@ -3333,7 +3349,10 @@ func draw_combat():
 				var axis := (target - origin).normalized()
 				if axis.is_zero_approx():
 					axis = Vector2.RIGHT
-				draw_projectile(point, axis, progress, event.style, event.get("thrown", false))
+				if event.has("potion"):
+					item_sprite(point - Vector2(8, 8), event.potion, Vector2(16, 16))
+				else:
+					draw_projectile(point, axis, progress, event.style, event.get("thrown", false))
 		if event.style == 0 and elapsed < 0.18 and world_rect().grow(-16).has_point(target):
 			var origin := tile_position(event.from) + Vector2(16, 15)
 			var axis := (tile_position(event.to) + Vector2(16, 15) - origin).angle()
@@ -3352,6 +3371,11 @@ func draw_combat():
 				draw_circle(target, 7 + hit * 20, Color(color, 0.27 * (1.0 - hit / 0.46)))
 				draw_string(font, target + Vector2(-12, -14 - hit * 44), "−%d" % event.damage, HORIZONTAL_ALIGNMENT_LEFT, -1, 20, color)
 
+			if event.has("potion"):
+				var splash: Color = [Color("c7b4ff"), Color("f7c88d"), Color("9de9f7")][event.potion - 41]
+				for shard in 8:
+					var direction := Vector2.from_angle(shard * TAU / 8.0)
+					draw_circle(target + direction * hit * 80.0, 2.0, Color(splash, 1.0 - hit / 0.46))
 			var notice := "Уклонение" if event.hero_hit and event.damage == 0 else str(event.get("proc", ""))
 			if not notice.is_empty():
 				var width := font.get_string_size(notice, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x
