@@ -1,5 +1,8 @@
 extends RefCounted
 
+const NativeStack = preload("res://systems/android_native_stack.gd")
+const MAX_TRACE_BYTES := 1048576
+
 const REASONS := {
 	0: "Неизвестная причина", 1: "Приложение завершилось само", 2: "Сигнал ОС",
 	3: "Нехватка памяти", 4: "Сбой Java", 5: "Нативный сбой",
@@ -21,7 +24,10 @@ static func collect() -> Array[String]:
 	if not OS.has_feature("android") or not Engine.has_singleton("AndroidRuntime"):
 		return entries
 	var android_version = JavaClassWrapper.wrap("android.os.Build$VERSION")
-	if android_version == null or int(android_version.SDK_INT) < 30:
+	if android_version == null:
+		return entries
+	var sdk := int(android_version.SDK_INT)
+	if sdk < 30:
 		return entries
 	var runtime = Engine.get_singleton("AndroidRuntime")
 	var activity = runtime.getActivity()
@@ -37,12 +43,24 @@ static func collect() -> Array[String]:
 	var iterator = history.iterator()
 	if iterator == null:
 		return entries
+	var native_seen := false
 	for _index in 5:
 		if not iterator.hasNext():
 			break
 		var exit_info = iterator.next()
 		if exit_info == null:
 			continue
-		entries.append(format_exit(int(exit_info.getTimestamp()), int(exit_info.getReason()),
+		var reason := int(exit_info.getReason())
+		entries.append(format_exit(int(exit_info.getTimestamp()), reason,
 			int(exit_info.getStatus()), int(exit_info.getRss())))
+		if reason == 5 and not native_seen and sdk >= 33:
+			native_seen = true
+			var stream = exit_info.getTraceInputStream()
+			if stream == null:
+				entries.append("Android не сохранил стек этого нативного сбоя.")
+				continue
+			var bytes = stream.readNBytes(MAX_TRACE_BYTES)
+			stream.close()
+			var stack: Array[String] = NativeStack.frames(bytes) if bytes is PackedByteArray else []
+			entries.append_array(stack if not stack.is_empty() else ["Стек нативного сбоя недоступен."])
 	return entries

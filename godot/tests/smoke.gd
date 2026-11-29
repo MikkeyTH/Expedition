@@ -701,7 +701,15 @@ func check_frost_combat_actions() -> void:
 	DirAccess.remove_absolute(game.save_path)
 	DirAccess.remove_absolute(game.save_path + ".bak")
 
+func check_android_native_stack() -> void:
+	var parser = preload("res://systems/android_native_stack.gd")
+	var tombstone := "301782013f0816123b08161209556e72656c61746564222c0889cf959a12220c72656e6465725f6672616d65320e2f6465762f756e757365642e736f42066162633132338201510817124d0817120c52656e646572546872656164223b0889cf959a12220c72656e6465725f6672616d65321d2f646174612f6170702f6c6962676f646f745f616e64726f69642e736f4206616263313233".hex_decode()
+	var stack: Array[String] = parser.frames(tombstone)
+	verify(stack.size() == 2 and stack[0] == "Поток: RenderThread" and "pc 123456789 libgodot_android.so" in stack[1], "Android tombstone did not select the crashed thread or lost its relative PC")
+	verify(parser.frames(tombstone.slice(0, tombstone.size() - 1)).is_empty(), "Incomplete tombstone should not produce a frame")
+
 func _initialize():
+	check_android_native_stack()
 	check_frost_combat_actions()
 	check_floor_locks()
 	check_new_items()
