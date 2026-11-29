@@ -555,3 +555,19 @@ HP %d/%d · ур. %d|HP %d/%d · Lv. %d
 Рен указал тайник с золотом|Ren pointed out his gold stash
 Сев помог восстановить силы|Sev helped you recover
 Звон потянулся по коридорам|The ringing echoed down the corridors
+Зачистка|Hunt
+Поиск припасов|Supply run
+Разведка|Scout
+Победите 3 врагов · 12 золота|Defeat 3 enemies · 12 gold
+Откройте 2 сундука · 6 дерева|Open 2 chests · 6 wood
+Дойдите до яруса 3 · 6 камня|Reach floor 3 · 6 stone
+Враги %d/%d|Enemies %d/%d
+Сундуки %d/%d|Chests %d/%d
+Ярус %d/%d|Floor %d/%d
+Заказ выполнен · +12 золота|Contract paid · +12 gold
+Заказ выполнен · +6 дерева|Contract paid · +6 wood
+Заказ выполнен · +6 камня|Contract paid · +6 stone
+Заказ: %s|Contract: %s
+Заказ: без задания|Contract: none
+Коснитесь, чтобы выбрать заказ|Tap to choose a contract
+Заказ готов · вернитесь|Contract ready · return home

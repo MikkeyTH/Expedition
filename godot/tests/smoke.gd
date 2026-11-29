@@ -27,6 +27,62 @@ func check_dungeon_lighting() -> void:
 	verify(lit_center < seam and seam < darkness, "Dungeon shadow edge is not feathered")
 	verify(not model.seen.has(Vector2i(6, 4)), "Lighting altered explored terrain")
 
+func check_contracts() -> void:
+	var game := Model.new()
+	game.save_path = "user://contracts-smoke.dat"
+	game.next_contract = game.Contracts.Kind.SCOUT
+	game.start_run()
+	var initial_stone := game.stone
+	game.enter_floor(2, false)
+	game.return_base(true)
+	game = Model.new()
+	game.save_path = "user://contracts-smoke.dat"
+	game.load_game()
+	game.start_run(true)
+	verify(game.contract_progress == 2 and game.run_contract == game.Contracts.Kind.SCOUT, "Parked contract lost its progress")
+	game.enter_floor(3, false)
+	game = Model.new()
+	game.save_path = "user://contracts-smoke.dat"
+	game.load_game()
+	verify(game.contract_progress == 3, "Active contract progress did not survive reload")
+	game.return_base(true)
+	verify(game.stone == initial_stone + 6, "Completed contract did not pay on return")
+	game.start_run(true)
+	game.return_base(true)
+	verify(game.stone == initial_stone + 6, "Contract paid twice after resume")
+	game.next_contract = game.Contracts.Kind.HUNT
+	game.start_run()
+	var initial_gold: int = game.gold
+	for id in 3:
+		var target: Vector2i = game.hero + Vector2i.RIGHT
+		game.tiles = {game.hero: true, target: true}
+		game.enemies = {target: {"id": id, "kind": 0, "hp": 1, "damage": 1}}
+		game.resolve_attack(target, 20, 0)
+	verify(game.contract_progress == 3, "Combat did not count toward the hunt")
+	game.return_base(false)
+	verify(game.gold == initial_gold and game.run_contract == -1, "Death paid or retained a completed contract")
+	game.next_contract = game.Contracts.Kind.SUPPLIES
+	game.start_run()
+	var initial_wood: int = game.wood
+	var start: Vector2i = game.hero
+	var chest_cell := start + Vector2i.RIGHT
+	game.tiles = {start: true, chest_cell: true}
+	game.enemies.clear()
+	game.doors.clear()
+	game.chests = {chest_cell: {"item": Balance.Item.POTION, "gold": 1, "opened": false}}
+	game.step(Vector2i.RIGHT)
+	game.step(Vector2i.LEFT)
+	game.step(Vector2i.RIGHT)
+	verify(game.contract_progress == 1, "Opening one chest twice counted toward the supply contract")
+	var second_chest := chest_cell + Vector2i.RIGHT
+	game.tiles[second_chest] = true
+	game.chests[second_chest] = {"item": Balance.Item.POTION, "gold": 1, "opened": false}
+	game.step(Vector2i.RIGHT)
+	game.return_base(true)
+	verify(game.wood == initial_wood + 6, "Supply contract did not pay on return")
+	DirAccess.remove_absolute(game.save_path)
+	DirAccess.remove_absolute(game.save_path + ".bak")
+
 func check_defeat_event() -> void:
 	var game := Model.new()
 	game.save_path = "user://defeat-animation-smoke.dat"
@@ -412,6 +468,7 @@ func _initialize():
 	check_expedition_recovery()
 	check_legacy_weapon_slot()
 	check_defeat_event()
+	check_contracts()
 	check_dungeon_lighting()
 	check_save_upgrade()
 	check_dungeon_features()

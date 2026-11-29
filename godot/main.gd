@@ -11,6 +11,7 @@ const DungeonLighting = preload("res://systems/dungeon_lighting.gd")
 var dungeon_lighting := DungeonLighting.new()
 const BODY_ART = preload("res://art/hero_bodies_128.png")
 const ENCOUNTER_ART = preload("res://art/encounter_people_128.png")
+const Contracts = preload("res://systems/contracts.gd")
 const Encounters = preload("res://systems/encounters.gd")
 const Depths = preload("res://systems/depths.gd")
 const DEEP_ENEMY_ART = preload("res://art/deep_enemies_48.png")
@@ -1533,6 +1534,10 @@ func town_action(pos: Vector2i):
 		refresh()
 
 func gate_tap(at: Vector2) -> void:
+	if Rect2(48, 477, 369, 58).has_point(at):
+		game.next_contract = (game.next_contract + 2) % (Contracts.NAMES.size() + 1) - 1
+		queue_redraw()
+		return
 	for index in World.ROUTES.size():
 		if Rect2(48, 211 + index * 48, 416, 42).has_point(at):
 			game.select_route(index)
@@ -1571,7 +1576,11 @@ func draw_gate() -> void:
 		label_at(Vector2(58, 448), "Продолжить · ярус %d" % game.saved_dungeon.floor_no, 15, 177)
 	panel(Rect2(258, 417, 207, 53))
 	label_at(Vector2(268, 448), "Заменить вылазку" if confirm_new_run else "Начать новую", 16, 187)
-	label_at(Vector2(48, 497), "Сохранённая вылазка будет заменена" if confirm_new_run else "Маршрут применяется к новой вылазке", 15, 414)
+	panel(Rect2(48, 477, 369, 58))
+	var order := game.next_contract
+	label_at(Vector2(58, 500), locale.text("Заказ: %s") % locale.text(Contracts.NAMES[order]) if order >= 0 else "Заказ: без задания", 16, 380)
+	label_at(Vector2(58, 523), Contracts.DETAILS[order] if order >= 0 else "Коснитесь, чтобы выбрать заказ", 14, 380)
+	label_at(Vector2(391, 500), "›", 20, 20)
 	draw_shop_close()
 
 func building_action():
@@ -1866,6 +1875,12 @@ func draw_hud():
 	else:
 		status = locale.text("%dз · %dд · %dк" if is_portrait() else "Добыча · %d зол.  %d дер.  %d кам.") % [game.pending, game.pending_wood, game.pending_stone]
 	label_at(Vector2(location_x, 53), status, 15, location_width)
+	if not game.base and game.run_contract >= 0:
+		var order := game.run_contract
+		var objective := locale.text(Contracts.COUNTERS[order]) % [game.contract_progress, Contracts.GOALS[order]]
+		if game.contract_progress >= Contracts.GOALS[order]:
+			objective = locale.text("Заказ готов · вернитесь")
+		label_at(Vector2(12, 86), objective, 16, viewport.x - 24, Color("e8bd76"))
 
 	var notice: String = game.message
 	if game.save_write_locked:
@@ -1885,7 +1900,7 @@ func draw_hud():
 		notice = game.message
 	if tutorial_active and throw_item < 0 and pending_ability < 0 and game.last_save_error == OK and game.last_backup_error == OK and not game.save_write_locked:
 		var tip := tutorial_tip()
-		if not tip.is_empty() and not (game.tall_grass.has(game.hero) or game.message.begins_with("Внезапный удар")):
+		if not tip.is_empty() and not Contracts.PAYOUTS.has(notice) and not (game.tall_grass.has(game.hero) or game.message.begins_with("Внезапный удар")):
 			notice = tip
 	if is_portrait():
 		draw_multiline_string(font, Vector2(12, viewport.y - 100), locale.text(notice), HORIZONTAL_ALIGNMENT_LEFT, viewport.x - 24, 17, 2, Color("f4e6c3"), TextServer.BREAK_MANDATORY | TextServer.BREAK_WORD_BOUND | TextServer.BREAK_ADAPTIVE)

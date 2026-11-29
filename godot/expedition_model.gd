@@ -31,6 +31,10 @@ const DEFAULT_QUICK_ITEMS := [Balance.Item.POTION, Balance.Item.KNIFE, -1]
 var town_upgrades := {}
 var town_specializations := {}
 var successful_returns := 0
+const Contracts = preload("res://systems/contracts.gd")
+var next_contract := -1
+var run_contract := -1
+var contract_progress := 0
 var quick_items: Array = DEFAULT_QUICK_ITEMS.duplicate()
 var potions := 2
 var knives := 2
@@ -153,7 +157,7 @@ func save_game() -> Error:
 		last_save_error = ERR_INVALID_DATA
 		return last_save_error
 	var state := {
-		"version": SaveStore.VERSION, "courier_following": courier_following, "courier_home": courier_home, "run_id": run_id, "level": level, "xp": xp, "gold": gold, "weapon": weapon,
+		"version": SaveStore.VERSION, "run_contract": run_contract, "contract_progress": contract_progress, "courier_following": courier_following, "courier_home": courier_home, "run_id": run_id, "level": level, "xp": xp, "gold": gold, "weapon": weapon,
 		"base": base, "floor_no": floor_no, "pending": pending, "scroll": scroll,
 		"hp": hp, "hero": hero, "tiles": tiles, "seen": seen, "enemies": enemies,
 		"loot": loot, "rng_state": rng.state,
@@ -427,6 +431,7 @@ func restore(state: Dictionary) -> bool:
 	town_upgrades = saved_upgrades
 	town_specializations = state.get("town_specializations", {}) if state.get("town_specializations") is Dictionary else {}
 	successful_returns = saved_returns
+	restore_contract(state if not base else {})
 	quick_items = DEFAULT_QUICK_ITEMS.duplicate()
 	var shortcuts = state.get("quick_items", [])
 	if shortcuts is Array and shortcuts.size() == quick_items.size():
@@ -769,6 +774,8 @@ func update_seen():
 			if visible(pos):
 				seen[pos] = true
 func start_run(resume := false):
+	run_contract = next_contract
+	contract_progress = 1 if run_contract == Contracts.Kind.SCOUT else 0
 	branch = false
 	companion_timer = 0
 	pending_frontier_clear = false
@@ -801,6 +808,7 @@ func start_run(resume := false):
 	ward_turns = 0
 	weakened_turns = 0
 	if resume and not saved_dungeon.is_empty():
+		restore_contract(saved_dungeon)
 		run_id = saved_dungeon.get("run_id", run_id)
 		route_kind = int(saved_dungeon.get("route_kind", 0))
 		floor_no = saved_dungeon.floor_no
@@ -840,9 +848,19 @@ func use_return_scroll() -> bool:
 	return true
 
 func return_base(success: bool, completed := false):
+	var paid_contract := -1
+	if success and run_contract >= 0 and contract_progress >= Contracts.GOALS[run_contract]:
+		paid_contract = run_contract
+		match run_contract:
+			Contracts.Kind.HUNT: pending += 12
+			Contracts.Kind.SUPPLIES: pending_wood += 6
+			Contracts.Kind.SCOUT: pending_stone += 6
+		run_contract = -1
+		contract_progress = 0
 	if success and not completed:
 		saved_dungeon = floor_snapshot()
 		saved_dungeon.merge({
+			"run_contract": run_contract, "contract_progress": contract_progress,
 			"floor_no": floor_no, "run_id": run_id, "route_kind": route_kind, "highest_floor": highest_floor, "potions": potions, "knives": knives,
 			"scroll": scroll, "return_pos": hero, "floors": floors,
 		})
@@ -871,7 +889,9 @@ func return_base(success: bool, completed := false):
 	courier_following = false
 	pending_wood = 0
 	pending_stone = 0
-	message = "Добыча сохранена" if success else "Гибель: добыча потеряна"
+	message = Contracts.PAYOUTS[paid_contract] if paid_contract >= 0 else ("Добыча сохранена" if success else "Гибель: добыча потеряна")
+	run_contract = -1
+	contract_progress = 0
 	pending = 0
 	base = true
 	hp = max_hp()
@@ -980,6 +1000,7 @@ func step(d:Vector2i):
 				message = "Сундук запечатан. Победите стража сокровищницы."
 			elif can_take_item(item):
 				chest.opened = true
+				advance_contract(Contracts.Kind.SUPPLIES)
 				pending += int(chest.gold)
 				var chest_trait := Traits.create(rng) if item >= Balance.Item.BLADE else {}
 				if not chest_trait.is_empty() and attributes[6] > 0 and rng.randi_range(1, 100) <= mini(30, 5 * attributes[6]):
@@ -1415,6 +1436,7 @@ func resolve_attack(target: Vector2i, damage: int, style: int, interrupts := fal
 				ground_traits[target] = {}
 			append_trait(ground_traits[target], reward, Traits.create(rng))
 		enemies.erase(target)
+		advance_contract(Contracts.Kind.HUNT)
 		if style == 2:
 			mana = mini(max_mana(), mana + specialization_bonus("magic_kill_mana"))
 		pending += (15 if kind == 3 else 3 * mini(12, floor_no)) + 2 * int(perks[6])
@@ -1601,6 +1623,8 @@ func enter_floor(number: int, ascending: bool, side_path := false):
 	floors[floor_no] = floor_snapshot()
 	floor_no = number
 	highest_floor = maxi(highest_floor, number)
+	if run_contract == Contracts.Kind.SCOUT:
+		contract_progress = mini(highest_floor, Contracts.GOALS[run_contract])
 	floors.erase(earliest_floor() - 1)
 	if floors.has(number):
 		var record: Dictionary = floors[number]
@@ -1627,6 +1651,16 @@ func enter_floor(number: int, ascending: bool, side_path := false):
 	update_seen()
 	message = "Подъём на ярус %d" % floor_no if ascending else "Спуск на ярус %d" % floor_no
 	save_game()
+
+func restore_contract(record: Dictionary) -> void:
+	var kind = record.get("run_contract", -1)
+	var progress = record.get("contract_progress", 0)
+	run_contract = kind if kind is int and kind >= 0 and kind < Contracts.GOALS.size() else -1
+	contract_progress = clampi(progress, 0, Contracts.GOALS[run_contract]) if run_contract >= 0 and progress is int else 0
+
+func advance_contract(kind: int) -> void:
+	if run_contract == kind:
+		contract_progress = mini(contract_progress + 1, Contracts.GOALS[kind])
 
 func xp_goal() -> int:
 	return Balance.xp_goal(level)
