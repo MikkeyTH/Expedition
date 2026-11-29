@@ -1,6 +1,7 @@
 extends RefCounted
 
 const VERSION := 2
+const Balance = preload("res://systems/balance.gd")
 const Dungeon = preload("res://systems/dungeon.gd")
 
 static func read_raw(path: String) -> Dictionary:
@@ -49,9 +50,11 @@ static func write_snapshot(path: String, state: Dictionary) -> Error:
 	var file := FileAccess.open(temporary, FileAccess.WRITE)
 	if not file:
 		return FileAccess.get_open_error()
-	file.store_var(state)
+	var stored := file.store_var(state)
 	file.flush()
 	var result := file.get_error()
+	if not stored and result == OK:
+		result = ERR_CANT_CREATE
 	file.close()
 	return DirAccess.rename_absolute(temporary, path) if result == OK else result
 
@@ -68,8 +71,28 @@ static func valid_floor(record: Dictionary, require_terrain: bool) -> bool:
 				return false
 		if enemy.kind not in [0, 1, 2, 3] or enemy.hp <= 0:
 			return false
-	for key in ["ground", "doors", "chests", "traps", "floors"]:
+	for key in ["ground", "doors", "chests", "traps", "floors", "ground_traits"]:
 		if record.has(key) and not record[key] is Dictionary:
+			return false
+	for table in ["doors", "traps"]:
+		for pos in record.get(table, {}):
+			if not pos is Vector2i or not record[table][pos] is bool:
+				return false
+	for pos in record.get("ground", {}):
+		var stack = record.ground[pos]
+		if not pos is Vector2i or not stack is Dictionary:
+			return false
+		for item in stack:
+			if not item is int or item < 0 or item >= Balance.ITEM_NAMES.size() or not stack[item] is int or stack[item] <= 0:
+				return false
+	for pos in record.get("loot", {}):
+		var drop = record.loot[pos]
+		if not pos is Vector2i:
+			return false
+		if drop is int:
+			if drop <= 0:
+				return false
+		elif not drop is Dictionary or not drop.get("kind") is int or drop.kind not in [0, 1, 2] or not drop.get("count") is int or drop.count <= 0:
 			return false
 	for pos in record.get("chests", {}):
 		var chest = record.chests[pos]

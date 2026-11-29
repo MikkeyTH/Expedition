@@ -1,7 +1,7 @@
 extends RefCounted
 
 const PERK_NAMES := ["Удар", "Живучесть", "Защита", "Точность", "Лекарь", "Доспех", "Трофеи", "Закалка", "Дозор"]
-const PERK_INFO := ["+1 урон", "+5 HP", "−1 входящий урон", "+1 дальний урон", "+6 от зелья", "−1 входящий урон", "+2 золота за победу", "+6 HP", "+1 дальность"]
+const PERK_INFO := ["+1 урон", "+5 HP", "−1 входящий урон", "+1 дальний урон", "+6 от зелья", "−1 входящий урон", "+2 золота за победу", "−3 урона от ловушек (минимум 1)", "+1 дальность"]
 const BUILD_NAMES := ["Лесопилка", "Рудник", "Дом", "Кузница", "Мастерская", "Склад"]
 const BUILD_WOOD := [0, 3, 4, 6, 5, 3]
 const BUILD_SECONDS := [12, 20, 25, 30, 30, 18]
@@ -10,14 +10,48 @@ const BUILD_STONE := [0, 0, 2, 4, 5, 2]
 enum Item { POTION = 0, KNIFE = 1, BLADE = 2, MAIL = 3, GREATSWORD = 4 }
 const Equipment = preload("res://systems/equipment.gd")
 const ITEM_NAMES := ["Лечебное зелье", "Метательный нож", "Клинок рубежа", "Кольчуга", "Двуручник хранителя"] + Equipment.NAMES
-const ITEM_DETAILS := ["Восстанавливает до 14 HP.", "При броске наносит 6 урона цели.", "Оружейная накладка · +2 урона.", "Броня · −1 входящего урона.", "Две руки · +4 урона."] + Equipment.DETAILS
+const ITEM_DETAILS := ["Восстанавливает до 14 HP.", "При броске наносит 6 урона цели.", "Оружейная накладка · +2 урона.", "Броня · −1 входящего урона.", "Тяжёлый меч · +4 урона."] + Equipment.DETAILS
 const PACK_CAPACITY := 16
 const STACK_LIMIT := 5
 const ITEM_RARITY := ["Обычное", "Обычное", "Необычное", "Необычное", "Редкое", "Обычное", "Обычное", "Обычное", "Обычное", "Необычное", "Необычное", "Необычное", "Редкое"]
 const ITEM_POWER := {Item.BLADE: 2, Item.GREATSWORD: 4}
 const CLASSES := ["Страж", "Следопыт", "Маг", "Дуэлянт", "Алхимик", "Хранитель"]
 const ATTACK_RANGE := [1, 5, 5, 1, 1, 1]
-const CLASS_BONUSES := ["+6 к максимальному здоровью", "Лук: 5 клеток, +1 к урону стрелой", "Посох: дальность 5 клеток", "+2 урона в ближнем бою", "+2 зелья в новой вылазке", "−1 входящего урона"]
+# Class indices are saved. Starting equipment is granted only on the first choice.
+const CLASS_KITS := [
+	{"hp": 6, "item": Item.MAIL, "armor": true, "preview": "Кольчуга · защита +1"},
+	{"ranged": 1, "item": 6, "slot": 1, "preview": "Лук · 5 клеток, перчатки · урон +1"},
+	{"mana": 4, "item": 10, "slot": 5, "preview": "Посох · 5 клеток, ожерелье · мана +2"},
+	{"melee": 2, "item": Item.BLADE, "hand": true, "preview": "Клинок рубежа · урон +2"},
+	{"heal": 4, "potions": 4, "item": 8, "slot": 3, "preview": "Сапоги · здоровье +2, 4 зелья"},
+	{"guard": 1, "item": 7, "slot": 2, "preview": "Поножи дозора · защита +1"},
+]
+const CLASS_BONUSES := [
+	"Здоровье +6", "Дальний урон +1", "Мана +4, заклинание «Искра»",
+	"Урон в ближнем бою +2", "Зелья лечат на 4 HP больше", "Защита +1",
+]
+
+const CLASS_PLAYSTYLE := [
+	"Выдерживает больше ударов. В узком проходе легче сражаться с одним врагом за раз.",
+	"Стреляй по врагам, пока они далеко. Используй коридоры, чтобы встречать их по одному.",
+	"Бьёт посохом издалека и тратит ману на Искру. Оставляй запас маны для опасных противников.",
+	"Силен в ближнем бою. Выманивай врагов по одному в узкие проходы.",
+	"Дольше держится за счёт зелий. Лечись заранее и оставляй зелье на обратный путь.",
+	"Держит оборону. Его защита снижает урон от каждого обычного удара.",
+]
+const CLASS_TALENT_TIPS := [
+	"Для Стража: начни с Живучести или Защиты.",
+	"Для Следопыта: Удар открывает Точность.",
+	"Для Мага: Живучесть даёт запас на ошибку.",
+	"Для Дуэлянта: Удар усиливает стартовый клинок.",
+	"Для Алхимика: Живучесть открывает Лекаря.",
+	"Для Хранителя: Защита открывает Доспех.",
+]
+
+static func class_bonus(hero_class: int, stat: String) -> int:
+	if hero_class < 0 or hero_class >= CLASS_KITS.size():
+		return 0
+	return int(CLASS_KITS[hero_class].get(stat, 0))
 
 const START_HP := 30
 const START_WEAPON := 5
@@ -45,16 +79,16 @@ static func enemy_stats(kind: int, level: int, depth: int) -> Vector2i:
 static func attack_power(weapon: int, level: int, rank: int, has_blade: bool) -> int:
 	return weapon + int((level - 1) / 3.0) + rank + (2 if has_blade else 0)
 
-static func max_hp(level: int, vitality: int, endurance: int, hero_class: int) -> int:
-	return START_HP + (level - 1) * 5 + vitality * 5 + (6 if hero_class == 0 else 0) + endurance * 6
+static func max_hp(level: int, vitality: int, hero_class: int) -> int:
+	return START_HP + (level - 1) * 5 + vitality * 5 + class_bonus(hero_class, "hp")
 
 static func xp_goal(level: int) -> int:
 	return 8 * level + 1
 
 static func attack_damage(power: int, ranged: bool, hero_class: int, ranged_rank: int) -> int:
 	if ranged:
-		return power - 1 + (1 if hero_class == 1 else 0) + ranged_rank
-	return power + (2 if hero_class == 3 else 0)
+		return power - 1 + class_bonus(hero_class, "ranged") + ranged_rank
+	return power + class_bonus(hero_class, "melee")
 
 static func incoming_damage(power: int, mail: bool, hero_class: int, defense: int, armor: int) -> int:
-	return maxi(1, power - int(mail) - defense - int(hero_class == 5) - armor)
+	return maxi(1, power - int(mail) - defense - class_bonus(hero_class, "guard") - armor)

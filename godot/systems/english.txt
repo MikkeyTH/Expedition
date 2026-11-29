@@ -1,0 +1,382 @@
+Настройки|Settings
+Язык|Language
+Частота кадров|Frame rate
+Доступность 120 кадров/с зависит от экрана и настроек устройства.|120 FPS depends on your display and device settings.
+Выбрано|Selected
+Назад|Back
+Начать|Start
+Продолжить|Continue
+Персонажи|Characters
+Сохранить игру|Save game
+Сохранить|Save
+Игра сохранена|Game saved
+Не удалось сохранить|Could not save
+Продолжить данж|Resume expedition
+Новая вылазка|New expedition
+Рюкзак|Backpack
+Экипировка|Equipment
+Развитие|Progression
+Подсказки|Hints
+Создать героя|Create hero
+Создать персонажа|Create character
+Герой %d|Hero %d
+Открыть сохранение|Load save
+Уровень %d%s|Level %d%s
+ · текущий герой| · current hero
+ · Предрелизная сборка| · Playtest build
+Стиль игры|Playstyle
+Как играть|How to play
+Таланты|Talents
+Подклассы|Specializations
+Подкласс|Specialization
+Подклассы · |Specializations · 
+Один выбор в убежище с %d-го уровня|Choose once at camp from level %d
+Подкласс выбран|Specialization selected
+Выберите подкласс|Choose a specialization
+Подтвердить навсегда|Confirm permanent choice
+Выбор доступен в убежище|Available at camp
+Доступно с уровня %d|Available at level %d
+Бонус: |Bonus: 
+Снаряжение: |Starting gear: 
+Новый уровень даёт 1 очко таланта.|Each new level grants one talent point.
+Сразу доступны Удар, Живучесть и Защита.|Strike, Vitality and Defense are available first.
+2-й ранг основы открывает следующий талант.|Rank 2 of a basic talent unlocks the next talent.
+1-й ранг среднего таланта открывает последний.|Rank 1 of a middle talent unlocks the final talent.
+Страж|Guard
+Следопыт|Ranger
+Маг|Mage
+Дуэлянт|Duelist
+Алхимик|Alchemist
+Хранитель|Warden
+Выдерживает больше ударов. В узком проходе легче сражаться с одним врагом за раз.|Can take more hits. Use narrow passages to fight one enemy at a time.
+Стреляй по врагам, пока они далеко. Используй коридоры, чтобы встречать их по одному.|Shoot enemies from afar. Use corridors to face them one at a time.
+Бьёт посохом издалека и тратит ману на Искру. Оставляй запас маны для опасных противников.|Attacks from afar with a staff and spends mana on Spark. Save some mana for dangerous foes.
+Силен в ближнем бою. Выманивай врагов по одному в узкие проходы.|Strong in melee. Lure enemies one at a time into narrow passages.
+Дольше держится за счёт зелий. Лечись заранее и оставляй зелье на обратный путь.|Potions keep you going. Heal early and save a potion for the way back.
+Держит оборону. Его защита снижает урон от каждого обычного удара.|Holds the line. Defense reduces damage from ordinary attacks.
+Для Стража: начни с Живучести или Защиты.|Guard tip: start with Vitality or Defense.
+Для Следопыта: Удар открывает Точность.|Ranger tip: Strike unlocks Precision.
+Для Мага: Живучесть даёт запас на ошибку.|Mage tip: Vitality gives you room for error.
+Для Дуэлянта: Удар усиливает стартовый клинок.|Duelist tip: Strike improves your starting blade.
+Для Алхимика: Живучесть открывает Лекаря.|Alchemist tip: Vitality unlocks Healer.
+Для Хранителя: Защита открывает Доспех.|Warden tip: Defense unlocks Armor.
+Здоровье +6|Health +6
+Дальний урон +1|Ranged damage +1
+Мана +4, заклинание «Искра»|Mana +4 and the Spark spell
+Урон в ближнем бою +2|Melee damage +2
+Зелья лечат на 4 HP больше|Potions heal 4 more HP
+Защита +1|Defense +1
+Кольчуга · защита +1|Chainmail · defense +1
+Лук · 5 клеток, перчатки · урон +1|Bow · range 5, gloves · damage +1
+Посох · 5 клеток, ожерелье · мана +2|Staff · range 5, necklace · mana +2
+Клинок рубежа · урон +2|Frontier blade · damage +2
+Сапоги · здоровье +2, 4 зелья|Boots · health +2, 4 potions
+Поножи дозора · защита +1|Watch leggings · defense +1
+Бастион|Bastion
+Авангард|Vanguard
+Снайпер|Sharpshooter
+Разведчик|Scout
+Маг огня|Fire Mage
+Маг воды|Water Mage
+Некромант|Necromancer
+Целитель|Healer
+Мастер клинка|Blade Master
+Фехтовальщик|Fencer
+Аптекарь|Apothecary
+Бомбардир|Bombardier
+Дозорный|Watchman
+Клятвенный страж|Oathguard
++2 защиты|Defense +2
++10 здоровья, +1 ближнего урона|Health +10, melee damage +1
++3 урона стрелой|Arrow damage +3
++2 обзора, +1 дальность стрелы|Sight +2, arrow range +1
++4 урона Искрой, +2 урона посохом|Spark damage +4, staff damage +2
++4 маны, Искра даёт Оберег на ход|Mana +4, Spark grants Ward for one turn
++2 маны при добивании Искрой или посохом|Recover 2 mana on a kill with Spark or a staff
++8 лечения зельем, +10 здоровья|Potion healing +8, health +10
++3 ближнего урона|Melee damage +3
++1 защиты, +4 к сильному удару|Defense +1, heavy strike damage +4
++8 лечения зельем, +8 здоровья|Potion healing +8, health +8
++4 урона метательным ножом|Throwing knife damage +4
++2 обзора, +1 защиты|Sight +2, defense +1
++12 здоровья, +4 маны|Health +12, mana +4
+Убежище|Camp
+Пещеры|Caves
+Северная тропа|North Trail
+Острова|Islands
+Разлом|Rift
+%s · этаж %d|%s · floor %d
+Зол. %d  Дер. %d  Кам. %d  Руда %d|Gold %d  Wood %d  Stone %d  Ore %d
+Добыча · %d зол.  %d дер.  %d кам.|Loot · %d gold  %d wood  %d stone
+Стройки %d · заказы %d|Building %d · orders %d
+Здоровье %d / %d|Health %d / %d
+Мана %d / %d|Mana %d / %d
+Мана %d/%d · урон %d|Mana %d/%d · damage %d
+Ур. %d|Lv. %d
+HP %d/%d · ур. %d|HP %d/%d · Lv. %d
+Оберег %d · ослабление %d|Ward %d · weakened %d
+Коснись подсвеченной клетки, чтобы идти.|Tap the highlighted tile to move.
+Коснись Миры, чтобы открыть торговлю.|Tap Mira to trade.
+Открой рюкзак в правом нижнем углу.|Open the backpack in the lower right.
+Выбери предмет в рюкзаке.|Select an item in your backpack.
+Коснись предмета, чтобы увидеть действия|Tap an item to see its actions
+Коснись лестницы, чтобы начать вылазку.|Tap the stairs to start an expedition.
+Коснись клетки, чтобы идти. Враг — цель атаки.|Tap a tile to move. Tap an enemy to attack.
+Коснитесь ворот, чтобы начать вылазку.|Tap the gate to start an expedition.
+Коснитесь клетки, чтобы идти. Возврат — лестница или свиток.|Tap a tile to move. Return via the stairs or a scroll.
+Выбери значок предмета|Select an item icon
+Что построить?|What to build?
+Построить|Build
+Лесопилка|Sawmill
+Рудник|Mine
+Дом|House
+Кузница|Forge
+Мастерская|Workshop
+Склад|Warehouse
+Регулярно приносит дерево для построек и ремесла.|Produces wood for construction and crafting.
+Добывает камень и руду для стройки и улучшений.|Produces stone and ore for building and upgrades.
+Позволяет нанимать работников поселения.|Lets you hire workers for the settlement.
+Улучшает оружие и открывает перековку вещей.|Upgrades weapons and unlocks reforging.
+Открывает рецепты, исследования и очередь ремесла.|Unlocks recipes, research and the crafting queue.
+Хранит вещи отдельно от рюкзака.|Stores items outside your backpack.
+Стройка: %d сек.|Build time: %d sec.
+%d дер. · %d кам.|%d wood · %d stone
+Стройка|Under construction
+Назначить Тарена|Assign Taren
+Тарен работает здесь|Taren is working here
+Тарен свободен для задания|Taren can be assigned here
+Улучшить оружие|Upgrade weapon
+Сделать клинок|Craft a blade
+Забрать клинок|Collect blade
+Открыть склад|Open warehouse
+Выберите свободную клетку для постройки|Choose a highlighted tile for construction
+Режим планировки выключен|Build mode closed
+Эта клетка занята или слишком близко к дороге|This tile is occupied or too close to the road
+Мира|Mira
+Тарен|Taren
+Мира · %d золота|Mira · %d gold
+Торговец|Merchant
+Ремесло|Crafting
+Печать|Seal
+Мир|World
+Посёлок|Settlement
+Купить · %d зол.|Buy · %d gold
+Продать · %d зол.|Sell · %d gold
+В рюкзаке ×%d|In backpack ×%d
+Разобрать на руду|Salvage for ore
+Защитить тип|Protect item type
+Под защитой|Protected
+Нет в продаже|Not for sale
+Снять защиту|Remove protection
+Забрать|Take
+Положить|Deposit
+Улучшить|Upgrade
+Характеристики|Attributes
+Свободные очки: %d|Available points: %d
+Очки талантов: %d|Talent points: %d
+Улучшить · 1 очко|Upgrade · 1 point
+Недоступно|Unavailable
+Основная рука|Main hand
+Вторая рука|Off hand
+Свободна|Free
+Двуручное|Two-handed
+Голова|Head
+Нагрудник|Chest
+Перчатки|Gloves
+Поножи|Legs
+Обувь|Boots
+Плащ|Cloak
+Ожерелье|Necklace
+Кольцо I|Ring I
+Кольцо II|Ring II
+Артефакт I|Artifact I
+Артефакт II|Artifact II
+Надеть|Equip
+Не надето|Empty
+Надень предмет из рюкзака|Equip an item from your backpack
+Свободная рука|Free hand
+Лук|Bow
+Посох|Staff
+Дальний бой · %d клеток|Ranged · %d tiles
+Активна|Active
+Выбрать|Select
+Снять|Unequip
+Печать хранителя|Warden's Seal
+Использовать|Use
+Выбросить|Drop
+Кинуть|Throw
+Расходники|Consumables
+Все|All
+Тип: прямо|Sort: ascending
+Тип: обратно|Sort: descending
+Занято %d / %d|Used %d / %d
+Восстанавливает до %d HP.|Restores up to %d HP.
+Свиток возвращения ×1 · Использовать|Return scroll ×1 · Use
+Лечебное зелье|Healing Potion
+Метательный нож|Throwing Knife
+Клинок рубежа|Frontier Blade
+Кольчуга|Chainmail
+Двуручник хранителя|Warden's Greatsword
+Шлем дозора|Watch Helmet
+Перчатки следопыта|Ranger Gloves
+Поножи дозора|Watch Leggings
+Походные сапоги|Travel Boots
+Плащ тени|Shadow Cloak
+Лунное ожерелье|Moon Necklace
+Медное кольцо|Copper Ring
+Камень эха|Echo Stone
+Обычное|Common
+Необычное|Uncommon
+Редкое|Rare
+Способности|Abilities
+Сильный удар · отдых %d|Heavy strike · cooldown %d
+Искра · 3 маны|Spark · 3 mana
+Искра · 3 действия магией|Spark · 3 magic actions
+Оберег · 2 маны|Ward · 2 mana
+Оберег · 3 действия обороны|Ward · 3 defense actions
+Стрельба · %s|Ranged mode · %s
+По классу|Class default
+Спутник недоступен|Companion unavailable
+Спутник · отдых %d|Companion · cooldown %d
+Дверь открыта|Door opened
+Враг побеждён|Enemy defeated
+Мини-босс побеждён|Miniboss defeated
+Вылазка началась|Expedition started
+Зелье выпито|Potion consumed
+Добро пожаловать|Welcome
+Главное меню|Main menu
+Пропустить ход|Wait a turn
+Продолжить маршрут|Resume path
+Планировка|Build mode
+Выпить зелье|Drink potion
+Выберите противника|Choose an enemy
+Способность недоступна для этой цели|Ability cannot target this enemy
+Способность пока недоступна|Ability unavailable
+Рюкзак заполнен|Backpack is full
+Проверьте условия и ресурсы.|Check requirements and resources.
+Ошибка записи сохранения|Unable to save the game
+Игра сохранена. Ошибка резервной копии.|Game saved. Backup could not be written.
+Запись отключена. Прежнее сохранение защищено.|Saving is disabled. Your previous save is protected.
+10 зол. · 1 руда|10 gold · 1 ore
+2 дер. · 3 кам. · 5 зол.|2 wood · 3 stone · 5 gold
+Нужно %d дерева и %d камня|Requires %d wood and %d stone
+В очереди: |Queued: 
+Построено: |Built: 
+Подобрано: |Picked up: 
+Золото|Gold
+Камень|Stone
+Дерево|Wood
+Стройка: |Build time: 
+Временно отключено|Temporarily disabled
+Сила|Strength
+Ловкость|Dexterity
+Выносливость|Endurance
+Интеллект|Intellect
+Мудрость|Wisdom
+Восприятие|Perception
+Удача|Luck
+Удар|Strike
+Живучесть|Vitality
+Защита|Defense
+Точность|Precision
+Лекарь|Healer
+Доспех|Armor
+Трофеи|Spoils
+Закалка|Fortitude
+Дозор|Lookout
+Работники|Workers
+Оружейная накладка · +2 урона.|Weapon attachment · damage +2.
+Броня · −1 входящего урона.|Armor · incoming damage −1.
+Две руки · +4 урона.|Two-handed · damage +4.
+При броске наносит 6 урона цели.|Deals 6 damage when thrown.
+Защита +1|Defense +1
+Урон +1|Damage +1
+Здоровье +2|Health +2
+Обзор +1|Sight +1
+Мана +2|Mana +2
+Мана +1|Mana +1
+Добыча сохранена|Loot saved
+Гибель: добыча потеряна|Defeated. Expedition loot lost.
+Восстановлено из резервной копии|Restored from backup
+Сохранение повреждено|Save is corrupted
+Сохранение создано более новой версией игры|This save was created by a newer game version
+Уровень повышен|Level increased
+Нет свободных слотов|No free slots
+Предмет оставлен на полу|Item dropped
+Предмет брошен|Item thrown
+Надето: |Equipped: 
+Снято: |Unequipped: 
+Снимается в убежище|Unequip at camp
+Выбросить|Drop
+Заклинатель|Spellcaster
+Слизень|Slime
+Грозовой хранитель|Storm Warden
+Хранитель Разлома|Rift Warden
+Хранитель Северной тропы|North Trail Warden
+Неизвестный противник|Unknown enemy
+Бестиарий|Bestiary
+Бестиарий · тап для выхода|Bestiary · tap to close
+Вставить камень|Socket gem
+Вставить руну|Socket rune
+Создать руну|Craft rune
+Создать камень|Craft gem
+Объединить руны|Combine runes
+Объединить камни|Combine gems
+Острова · дозорный|Islands · Watchman
+Без свойств|No modifiers
+Куда кинуть? Тап по видимой клетке|Tap a visible tile to throw
+Новая вылазка заменит сохранённую. Нажмите ещё раз или выберите продолжение.|A new expedition replaces the saved run. Tap again to confirm or resume it.
+Не удалось создать героя|Could not create character
+Не удалось сохранить героя|Could not save character
+Не удалось сохранить текущего героя|Could not save current character
+Не удалось сохранить выбор|Could not save selection
+Сохранение защищено. Запись отключена.|Save protected. Writing is disabled.
+Работа · осталось %d сек.|Work · %d sec. remaining
+Доски %d · слитки %d · работники %d/2|Planks %d · ingots %d · workers %d/2
+Забрать изделие ×%d|Collect item ×%d
+Забрать зелье ×%d|Collect potion ×%d
+Урон +%d · защита +%d|Damage +%d · defense +%d
+Разломная бездна|Rift Abyss
+Старые пещеры|Old Caves
+Неизвестный противник|Unknown enemy
+Атака|Attack
+Оборона|Defense
+Поддержка|Support
+Снять / надеть печать|Toggle seal
+Игра сохранена|Game saved
+Уже построено|Already built
+В очереди|Queued
+Сильный удар|Heavy strike
+Искра|Spark
+Оберег|Ward
+Режим стрельбы|Ranged mode
+Команда спутнику|Companion command
+Коснись подсвеченного врага. Отмена — кнопка способностей.|Tap a highlighted enemy. Use Abilities to cancel.
+Нажми способность. Для атаки выбери подсвеченную цель.|Tap a skill. For an attack, choose a highlighted target.
+Доступно в вылазке|Available during expeditions
+Перезарядка: %d ход.|Cooldown: %d turns
+Нужно 3 действия магией|Perform 3 magic actions
+Нужно 3 действия обороны|Perform 3 defensive actions
+Нужно маны: %d|Requires %d mana
+Возьми спутника в вылазку|Bring a companion on the expedition
+Здоровье и мана уже полны|Health and mana are already full
+Нет подходящей цели в радиусе|No valid target in range
+Соседняя цель. Дополнительный урон.|Adjacent target. Deals bonus damage.
+Выбери врага до %d клеток · 3 маны.|Target an enemy within %d tiles · 3 mana.
+На себя: −2 урона на 3 хода · 2 маны.|Self: −2 damage for 3 turns · 2 mana.
+Сейчас: %s. Тап меняет режим.|Current: %s. Tap to cycle modes.
+Удар по врагу до 4 клеток.|Hit an enemy within 4 tiles.
+Оберег на героя.|Grants Ward to the hero.
+Восстанавливает здоровье и ману.|Restores health and mana.
+−3 урона от ловушек (минимум 1)|−3 trap damage (minimum 1)
+Снаряжение и рюкзак|Equipment and backpack
+В этой категории нет предметов|No items in this category
+Тип +|Type +
+Тип −|Type −
+Смена оружия: %+d урона|Weapon swap: %+d damage
+Применить|Use
+Оружие|Weapon
+Без оружия|Unarmed
+Тяжёлый меч · +4 урона.|Heavy sword · damage +4.
+Лук в свободном слоте|Bow in the empty weapon slot
+Посох в свободном слоте|Staff in the empty weapon slot

@@ -3,6 +3,7 @@ extends SceneTree
 const Controls = preload("res://systems/controls.gd")
 const SaveStore = preload("res://systems/save_store.gd")
 const Balance = preload("res://systems/balance.gd")
+const Specializations = preload("res://systems/specializations.gd")
 const Model = preload("res://expedition_model.gd")
 var failures := 0
 
@@ -11,15 +12,117 @@ func verify(condition: bool, description: String):
 		failures += 1
 		push_error(description)
 
+func check_dungeon_lighting() -> void:
+	var model := Model.new()
+	model.hero = Vector2i(4, 4)
+	model.tiles = {model.hero: true, Vector2i(5, 4): true}
+	model.seen = model.tiles.duplicate()
+	var lighting := preload("res://systems/dungeon_lighting.gd").new()
+	lighting.update(model)
+	var pixels: Image = lighting.texture.get_image()
+	var lit_center := pixels.get_pixel(117, 99).a
+	var seam := pixels.get_pixel(126, 99).a
+	var darkness := pixels.get_pixel(135, 99).a
+	verify(lit_center < seam and seam < darkness, "Dungeon shadow edge is not feathered")
+	verify(not model.seen.has(Vector2i(6, 4)), "Lighting altered explored terrain")
+
+func check_defeat_event() -> void:
+	var game := Model.new()
+	game.save_path = "user://defeat-animation-smoke.dat"
+	game.base = false
+	game.hero = Vector2i(4, 4)
+	var target := Vector2i(5, 4)
+	game.tiles = {game.hero: true, target: true}
+	game.enemies[target] = {"id": 44, "uid": "ghost-target", "kind": 0, "hp": 1, "damage": 1}
+	game.resolve_attack(target, 3, 0)
+	verify(not game.enemies.has(target) and game.combat.size() == 1 and game.combat[0].defeated and game.combat[0].target_id == "ghost-target" and game.combat[0].target_kind == 0, "Fatal hit lost its visual snapshot")
+	DirAccess.remove_absolute(game.save_path)
+	DirAccess.remove_absolute(game.save_path + ".bak")
+
+func check_legacy_weapon_slot() -> void:
+	var game := Model.new()
+	game.save_path = "user://legacy-weapons-smoke.dat"
+	game.banked_gear = [14, 0]
+	game.banked_supplies = [2, 2]
+	game.save_game()
+	var legacy: Dictionary = SaveStore.read_snapshot(game.save_path)
+	var first: Dictionary = game.Traits.create(game.rng)
+	var second: Dictionary = game.Traits.create(game.rng)
+	first.temper = 1
+	second.temper = 2
+	legacy["banked_hands"] = [2, 2]
+	legacy["active_hand"] = 1
+	legacy["banked_equipped_traits"] = {0: first, 1: second}
+	SaveStore.write_snapshot(game.save_path, legacy)
+	var loaded := Model.new()
+	loaded.save_path = game.save_path
+	loaded.load_game()
+	verify(loaded.banked_hands == [2, -1] and loaded.banked_gear[0] == 15 and loaded.pack_slots().size() == 17, "Overflow from the second weapon was lost")
+	verify(loaded.worn_traits().get(0, {}).get("temper") == 2 and loaded.pack_trait(2, 14).get("temper") == 1, "Migration lost equipped or packed modifiers")
+	loaded.save_game()
+	loaded.load_game()
+	verify(loaded.banked_gear[0] == 15, "Migration duplicated the old weapon")
+	DirAccess.remove_absolute(game.save_path)
+	DirAccess.remove_absolute(game.save_path + ".bak")
+
+func check_expedition_recovery() -> void:
+	var game := Model.new()
+	game.save_path = "user://expedition-recovery-smoke.dat"
+	game.choose_class(0)
+	game.gold = 11
+	game.start_run()
+	var destination: Vector2i = game.hero + Vector2i.RIGHT
+	game.tiles[destination] = true
+	game.enemies.clear()
+	game.doors.erase(destination)
+	game.traps.erase(destination)
+	game.ground[destination] = {Balance.Item.GREATSWORD: 1}
+	game.loot[destination] = 7
+	game.step(Vector2i.RIGHT)
+	verify(game.equip_item(Balance.Item.GREATSWORD), "Cannot equip collected greatsword")
+	var invalid := SaveStore.read_snapshot(game.save_path)
+	invalid["craft_outputs"] = "invalid"
+	verify(SaveStore.write_snapshot(game.save_path, invalid) == OK, "Cannot stage malformed save")
+	var loaded := Model.new()
+	loaded.save_path = game.save_path
+	loaded.load_game()
+	verify(loaded.message == "Восстановлено из резервной копии", "Malformed typed field did not trigger recovery")
+	verify(not loaded.base and loaded.hero == destination and loaded.pending == 7 and loaded.hands[0] == Balance.Item.GREATSWORD, "Recovery lost position, pending loot or worn weapon")
+	verify(not loaded.ground.has(destination) and not loaded.loot.has(destination), "Recovered expedition duplicated collected drops")
+	DirAccess.make_dir_absolute(game.save_path + ".bak.tmp")
+	verify(loaded.use_return_scroll() and loaded.last_save_error == OK and loaded.last_backup_error != OK, "Backup failure obscured the committed evacuation")
+	DirAccess.remove_absolute(game.save_path + ".bak.tmp")
+	var returned := Model.new()
+	returned.save_path = game.save_path
+	returned.load_game()
+	verify(returned.base and returned.gold == 18 and returned.banked_hands[0] == Balance.Item.GREATSWORD and not returned.use_return_scroll(), "Committed evacuation was lost or duplicated on restart")
+	returned.start_run(true)
+	returned.load_game()
+	verify(returned.saved_dungeon.is_empty(), "Reload retained a stale parked expedition")
+	returned.pending = 9
+	returned.hands[0] = Balance.Item.BLADE
+	returned.return_base(false)
+	returned.load_game()
+	verify(returned.base and returned.gold == 18 and returned.pending == 0 and returned.banked_hands[0] == Balance.Item.GREATSWORD, "Death did not preserve only banked loot across a reload")
+	DirAccess.remove_absolute(game.save_path)
+	DirAccess.remove_absolute(game.save_path + ".bak")
+
 func _initialize():
+	check_expedition_recovery()
+	check_legacy_weapon_slot()
+	check_defeat_event()
+	check_dungeon_lighting()
 	check_save_upgrade()
 	check_dungeon_features()
 	check_inventory_and_town()
+	check_class_kits()
+	check_specializations()
 	check_progression()
 	check_economy_and_forge()
 	check_world_expansion()
 	check_branches_combat_and_companion()
 	check_pre_release_save()
+	check_full_pack_departure()
 	check_equipment_storage()
 	check_item_instances_and_staff()
 	var model := Model.new()
@@ -264,6 +367,25 @@ func check_equipment_storage() -> void:
 	DirAccess.remove_absolute(game.save_path)
 	DirAccess.remove_absolute(game.save_path + ".bak")
 
+func check_full_pack_departure() -> void:
+	var game := Model.new()
+	game.save_path = "user://full-pack-departure-smoke.dat"
+	game.banked_gear = [Balance.PACK_CAPACITY, 0]
+	game.start_run()
+	verify(game.pack_slots().size() == Balance.PACK_CAPACITY, "Starter supplies overflowed a full pack")
+	verify(game.gear[0] == Balance.PACK_CAPACITY, "Starting a run lost permanent equipment")
+	game.return_base(true)
+	game.banked_gear = [Balance.PACK_CAPACITY - 1, 0]
+	game.banked_supplies = [1, 0]
+	game.start_run()
+	verify(game.pack_slots().size() == Balance.PACK_CAPACITY and game.potions == 2 and game.knives == 0, "Starter refill did not respect the existing stack")
+	game.potions = 1
+	game.return_base(true)
+	game.start_run(true)
+	verify(game.potions == 1 and game.knives == 0, "A resumed expedition incorrectly replenished supplies")
+	DirAccess.remove_absolute(game.save_path)
+	DirAccess.remove_absolute(game.save_path + ".bak")
+
 func check_pre_release_save() -> void:
 	var game := Model.new()
 	game.save_path = "user://rc-save-smoke.dat"
@@ -276,6 +398,11 @@ func check_pre_release_save() -> void:
 	verify(SaveStore.write_snapshot(game.save_path, damaged) == OK, "Failed to create damaged fixture")
 	game.load_game()
 	verify(game.floor_no == 2 and game.gold == 18 and not game.save_write_locked, "Invalid nested floor was not recovered from backup")
+	var broken_stack := original.duplicate(true)
+	broken_stack.floors[1].ground[Vector2i(2, 2)] = {99: 1}
+	verify(SaveStore.write_snapshot(game.save_path, broken_stack) == OK, "Failed to create corrupted ground stack")
+	game.load_game()
+	verify(game.message == "Восстановлено из резервной копии" and game.floors[1].ground == original.floors[1].ground, "Invalid ground item did not recover from backup")
 	var newer := original.duplicate(true)
 	newer.version += 1
 	verify(SaveStore.write_snapshot(game.save_path, newer) == OK, "Failed to create forward save fixture")
@@ -446,6 +573,66 @@ func check_economy_and_forge() -> void:
 	DirAccess.remove_absolute(game.save_path)
 	DirAccess.remove_absolute(game.save_path + ".bak")
 
+func check_class_kits() -> void:
+	var expected_damage := [5, 6, 4, 9, 5, 5]
+	var expected_hp := [36, 30, 30, 30, 32, 30]
+	var expected_guard := [1, 0, 0, 0, 0, 2]
+	for class_index in Balance.CLASSES.size():
+		var game := Model.new()
+		game.save_path = "user://class-kit-%d.dat" % class_index
+		verify(game.choose_class(class_index), "First class was unavailable")
+		verify(game.max_hp() == expected_hp[class_index], "Starter health mismatch")
+		verify(game.max_mana() == (14 if class_index == 2 else 8), "Starter mana mismatch")
+		verify(game.spells.has("bolt") == (class_index == 2), "Starter spell mismatch")
+		verify(game.potion_healing() == (18 if class_index == 4 else 14), "Class healing mismatch")
+		var ranged := class_index in [1, 2]
+		verify(Balance.attack_damage(game.attack_power(), ranged, class_index, 0) == expected_damage[class_index], "Starter attack mismatch")
+		var damage := Balance.incoming_damage(8, game.equipment[1], class_index, 0, game.accessory_defense())
+		verify(8 - damage == expected_guard[class_index], "Starter defense mismatch")
+		var supply := 4 if class_index == 4 else 2
+		verify(game.banked_supplies == [supply, 2], "Starter supply mismatch")
+		var reload := Model.new()
+		reload.save_path = game.save_path
+		reload.load_game()
+		verify(reload.hero_class == class_index and reload.max_hp() == game.max_hp() and reload.max_mana() == game.max_mana(), "Class and equipment did not survive reload")
+		reload.start_run()
+		verify(reload.potions == supply and reload.max_mana() == game.max_mana() and reload.attack_power() == game.attack_power(), "Starter kit did not carry into the dungeon")
+		reload.return_base(false)
+		verify(reload.equipment == game.equipment and reload.banked_accessory_slots == game.banked_accessory_slots and reload.banked_hands == game.banked_hands, "Death lost starter equipment")
+		reload.banked_supplies[0] = 0
+		var other := (class_index + 1) % Balance.CLASSES.size()
+		verify(not reload.choose_class(other) and not reload.choose_class(class_index), "Permanent class changed after creation")
+		verify(reload.hero_class == class_index and reload.banked_supplies[0] == 0 and reload.banked_accessory_slots == game.banked_accessory_slots and reload.banked_hands == game.banked_hands and reload.equipment == game.equipment, "Rejecting a class change altered the hero")
+		DirAccess.remove_absolute(reload.save_path)
+		DirAccess.remove_absolute(reload.save_path + ".bak")
+
+func check_specializations() -> void:
+	for index in Specializations.BY_CLASS.size():
+		for option in Specializations.BY_CLASS[index]:
+			var game := Model.new()
+			game.save_path = "user://specialization-test.dat"
+			game.choose_class(index)
+			game.level = Specializations.REQUIRED_LEVEL - 1
+			verify(not game.choose_specialization(option.id), "Subclass opened too early")
+			game.level += 1
+			verify(not game.choose_specialization("invalid") and game.choose_specialization(option.id), "Subclass selection failed")
+			verify(not game.choose_specialization(option.id), "Subclass was applied twice")
+			var loaded := Model.new()
+			loaded.save_path = game.save_path
+			loaded.load_game()
+			verify(loaded.specialization_id == option.id and loaded.specialization() == option, "Subclass did not survive reload")
+			verify(loaded.max_hp() == game.max_hp() and loaded.max_mana() == game.max_mana(), "Subclass stats changed after reload")
+			if index == 2:
+				loaded.start_run()
+				loaded.enemies = {loaded.hero + Vector2i.RIGHT: {"id": 99, "kind": 0, "hp": 1, "damage": 1}}
+				var before := loaded.mana
+				verify(loaded.ability(1, loaded.hero + Vector2i.RIGHT), "Mage could not cast Spark")
+				verify(loaded.combat[0].damage == (10 if option.id == "fire" else 6), "Fire bonus failed")
+				verify(loaded.mana == before - (1 if option.id == "necromancer" else 3), "Necromancer did not regain mana on kill")
+				verify(loaded.potion_healing() == (22 if option.id == "healer" else 14), "Healer bonus failed")
+			DirAccess.remove_absolute(game.save_path)
+			DirAccess.remove_absolute(game.save_path + ".bak")
+
 func check_progression() -> void:
 	var game := Model.new()
 	game.save_path = "user://progression-smoke.dat"
@@ -473,7 +660,7 @@ func check_progression() -> void:
 	for index in range(5):
 		game.enemies = {target: {"id": 2, "kind": 0, "hp": 1, "damage": 1}}
 		game.attack(target, true)
-	verify(game.mastery[2] == 5 and game.spells.has("bolt") and game.class_available(2), "Staff actions did not unlock mastery and spell")
+	verify(game.mastery[2] == 5 and game.spells.has("bolt") and not game.choose_class(2), "Staff mastery or spell training failed")
 	game.enemies = {target: {"id": 3, "kind": 0, "hp": 20, "damage": 1}}
 	var mana: int = game.mana
 	verify(game.ability(1, target) and game.mana == mana - 3, "Spell mana cost failed")
@@ -486,7 +673,7 @@ func check_progression() -> void:
 	verify(restored.ability(2, restored.hero) and restored.ward_turns == 2, "Ward did not activate")
 	verify(restored.ability(2, restored.hero) and restored.ward_turns == 2, "Ward refresh stacked or failed")
 	restored.return_base(false)
-	verify(restored.choose_class(2) and restored.spells.has("ward") and restored.mastery[2] >= 5, "Death or class swap lost permanent progress")
+	verify(not restored.choose_class(2) and restored.spells.has("ward") and restored.mastery[2] >= 5, "Death lost permanent progress or allowed a class change")
 	DirAccess.remove_absolute(game.save_path)
 	DirAccess.remove_absolute(game.save_path + ".bak")
 
@@ -514,9 +701,9 @@ func check_inventory_and_town() -> void:
 	game.banked_gear = [14, 0]
 	game.banked_supplies = [2, 2]
 	verify(game.pack_slots().size() == 16 and not game.can_take_item(2) and game.can_take_item(0), "Pack capacity or stack rules failed")
-	verify(game.equip_item(2, 0) and game.equip_item(2, 1), "Could not equip both hands")
+	verify(game.equip_item(2) and game.banked_hands == [2, -1], "Could not equip the weapon slot")
 	game.banked_greatswords = 1
-	verify(game.equip_item(4, 1) and game.banked_hands == [4, -1] and game.banked_gear[0] == 14, "Two-handed weapon did not replace both hands")
+	verify(game.equip_item(4) and game.banked_hands == [4, -1] and game.banked_gear[0] == 14, "Heavy weapon did not replace the previous weapon")
 	game.start_run()
 	game.enemies.clear()
 	var before: int = game.potions
@@ -538,9 +725,17 @@ func check_dungeon_features() -> void:
 	var before: int = game.hp
 	game.step(Vector2i.DOWN)
 	verify(not game.traps[trap] and game.hp == before - Balance.TRAP_DAMAGE[0], "Trap did not fire once")
+	var ordinary_max_hp: int = game.max_hp()
+	game.perks[7] = 1
+	game.traps[trap] = true
+	game.hero = trap + Vector2i.UP
+	var hardened_hp: int = game.hp
+	game.step(Vector2i.DOWN)
+	verify(game.max_hp() == ordinary_max_hp and game.hp == hardened_hp - 1, "Hardening did not reduce trap damage independently of Vitality")
+	game.perks[7] = 0
 	game.step(Vector2i.UP)
 	game.step(Vector2i.DOWN)
-	verify(game.hp == before - Balance.TRAP_DAMAGE[0], "Spent plate fired again")
+	verify(game.hp == hardened_hp - 1, "Spent plate fired again")
 	game.hero = chest + Vector2i.LEFT
 	game.step(Vector2i.RIGHT)
 	var reward: int = game.pending
@@ -632,6 +827,31 @@ func check_scene():
 	DirAccess.remove_absolute(scene.game.save_path)
 	DirAccess.remove_absolute(scene.game.save_path + ".bak")
 	root.add_child(scene)
+	var long_label := "Острова · победите дозорного"
+	var fitted: String = scene.fit_label(long_label, 15, 195)
+	verify(fitted.ends_with("…") and scene.font.get_string_size(fitted, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x <= 195, "Long labels escaped their card")
+	verify(scene.fit_label("Мир", 15, 195) == "Мир", "A short label was unnecessarily shortened")
+	for character in Balance.CLASSES.size():
+		for page_index in range(3):
+			var rows: Array = scene.class_detail_rows(character, page_index)
+			for row in rows:
+				var height: float = scene.wrapped_height(row.text, row.size, row.width)
+				var descent: float = scene.font.get_ascent(row.size)
+				var bottom: float = row.at.y - descent + height
+				verify(row.at.x + row.width <= 470 and bottom <= scene.class_bounds(0).position.y - 1, "Class text escaped its area: " + row.text)
+				for next in rows:
+					if next.at.y > row.at.y and row.at.x < next.at.x + next.width and row.at.x + row.width > next.at.x:
+						verify(bottom <= next.at.y - scene.font.get_ascent(next.size), "Class text overlaps: " + row.text)
+	var previous_language: String = scene.locale.language
+	scene.locale.language = "en"
+	verify(scene.locale.text("Настройки") == "Settings" and scene.locale.text("Здоровье 26 / 30") == "Health 26 / 30", "English strings failed to resolve")
+	for character in Balance.CLASSES.size():
+		for page_index in range(3):
+			for row in scene.class_detail_rows(character, page_index):
+				var height: float = scene.wrapped_height(row.text, row.size, row.width)
+				var bottom: float = row.at.y - scene.font.get_ascent(row.size) + height
+				verify(bottom <= scene.class_bounds(0).position.y - 1, "English class text overlaps class buttons: " + row.text)
+	scene.locale.language = previous_language
 	scene.audio_muted = true
 	verify(scene.ART_TILE == 48 and scene.WORLD_ART.get_size() == Vector2(768, 576), "Native art atlas dimensions changed")
 	verify(scene.sounds.size() == 7 and scene.sounds["spell"].data != scene.sounds["strike"].data, "Distinct sound effects were not loaded")
@@ -644,36 +864,102 @@ func check_scene():
 	var tap := InputEventMouseButton.new()
 	tap.pressed = false
 	tap.button_index = MOUSE_BUTTON_LEFT
+	for page in [1, 2, 0]:
+		tap.position = scene.overlay_offset() + scene.class_tab_bounds(page).get_center()
+		scene._unhandled_input(tap)
+		verify(scene.choosing and scene.class_page == page, "Class information tab did not respond")
 	tap.position = scene.overlay_offset() + Vector2(230, 370)
 	scene._unhandled_input(tap)
 	tap.position = scene.overlay_offset() + Vector2(200, 560)
 	scene._unhandled_input(tap)
 	verify(scene.game.hero_class == 1 and not scene.choosing, "Ranger choice did not save")
 	verify(scene.game.plots.is_empty() and scene.game.timber_at == 0, "Town does not start empty")
+	tap.position = scene.town_offset() + Vector2(352, 304)
+	scene._unhandled_input(tap)
+	scene._process(0.01)
+	var first_step: Vector2i = scene.town_hero
+	verify(first_step == scene.TOWN_START + Vector2i.RIGHT and scene.game.tutorial_step == 1, "Tutorial did not advance on the first town step")
+	for repeat in range(12):
+		scene._unhandled_input(tap)
+		scene._process(0.01)
+	verify(scene.town_hero == first_step, "Repeated taps bypassed movement timing")
+	scene._process(0.18)
+	verify(scene.town_hero == first_step + Vector2i.RIGHT, "Normal movement did not resume at the step deadline")
+	tap.position = scene.town_offset() + Vector2(256, 304)
+	scene._unhandled_input(tap)
+	for repeat in range(8):
+		scene._process(0.15)
+	verify(scene.town_hero == scene.TOWN_START, "Retargeted route did not return to the town spawn")
+	var anchor: Vector2 = scene.town_offset() + Vector2(256, 260)
+	var first_finger := InputEventScreenTouch.new()
+	first_finger.index = 0
+	first_finger.position = anchor - Vector2(40, 0)
+	first_finger.pressed = true
+	scene._input(first_finger)
+	var second_finger := InputEventScreenTouch.new()
+	second_finger.index = 1
+	second_finger.position = anchor + Vector2(40, 0)
+	second_finger.pressed = true
+	scene._input(second_finger)
+	var zoom_drag := InputEventScreenDrag.new()
+	zoom_drag.index = 1
+	zoom_drag.position = anchor + Vector2(60, 0)
+	scene._input(zoom_drag)
+	verify(scene.town_scale > 1.0 and scene.dungeon_scale == 1.5, "Pinching in camp did not zoom camp independently")
+	first_finger.pressed = false
+	scene._input(first_finger)
+	second_finger.pressed = false
+	scene._input(second_finger)
+	scene._unhandled_input(tap)
+	var zoom_wheel := InputEventMouseButton.new()
+	zoom_wheel.button_index = MOUSE_BUTTON_WHEEL_UP
+	zoom_wheel.pressed = true
+	zoom_wheel.position = anchor
+	var anchored_cell: Vector2 = scene.town_view().affine_inverse() * anchor
+	scene._unhandled_input(zoom_wheel)
+	verify((scene.town_view() * anchored_cell).is_equal_approx(anchor), "Town zoom shifted the point under the cursor")
 	scene.command(KEY_B)
-	tap.position = scene.TOWN_OFFSET + Vector2(160, 195)
+	tap.position = scene.town_view() * Vector2(160, 195)
 	scene._unhandled_input(tap)
 	verify(scene.selected == Vector2i(4, 4), "Free plot did not open construction menu")
-	tap.position = scene.TOWN_OFFSET + Vector2(445, 125)
+	tap.position = scene.town_offset() + scene.build_card(0).get_center()
+	scene._unhandled_input(tap)
+	verify(scene.game.construction_queue.is_empty(), "Previewing a building started construction")
+	tap.position = scene.town_offset() + scene.BUILD_CONFIRM.get_center()
 	scene._unhandled_input(tap)
 	verify(scene.game.construction_queue.size() == 1, "Sawmill was not queued")
 	scene.game.settle_town(scene.game.construction_queue[0].end)
 	verify(scene.game.plots.get(Vector2i(4, 4)) == 0, "Sawmill was not built on selected plot")
+	scene.town_scale = 1.0
+	scene.town_pan = Vector2.ZERO
 	var timber_time: int = scene.game.timber_at
 	verify(scene.game.settle_town(timber_time + 55) and scene.game.wood == 1, "Sawmill did not produce wood")
 	verify(not scene.game.settle_town(timber_time + 55), "Sawmill payout duplicated")
-	tap.position = scene.TOWN_OFFSET + scene.MERCHANT_BOUNDS.get_center()
+	tap.position = scene.town_offset() + scene.MERCHANT_BOUNDS.get_center()
 	scene._unhandled_input(tap)
-	verify(scene.ability_open, "Town merchant tap did not open the shop")
+	verify(scene.ability_open and scene.game.tutorial_step == 2, "Town merchant tap did not open the shop or advance the tutorial")
+	tap.position = scene.overlay_offset() + scene.merchant_item_bounds(1).get_center()
+	scene._unhandled_input(tap)
+	verify(scene.shop_item == 1, "Merchant icon did not select the item")
+	tap.position = scene.overlay_offset() + scene.merchant_item_bounds(0).get_center()
+	scene._unhandled_input(tap)
 	scene.game.gold = 4
+	var starting_potions: int = scene.game.item_count(0)
 	tap.position = scene.overlay_offset() + scene.shop_row(1).get_center()
 	scene._unhandled_input(tap)
-	verify(scene.game.gold == 0 and scene.game.item_count(0) == 1, "Buy button did not complete a sale")
+	verify(scene.game.gold == 0 and scene.game.item_count(0) == starting_potions + 1, "Buy button did not complete a sale")
 	tap.position = scene.overlay_offset() + scene.shop_row(2).get_center()
 	scene._unhandled_input(tap)
-	verify(scene.game.gold == 2 and scene.game.item_count(0) == 0, "Sell button did not complete a sale")
-	scene.command(KEY_ESCAPE)
-	tap.position = scene.TOWN_OFFSET + Vector2(256, 175)
+	verify(scene.game.gold == 2 and scene.game.item_count(0) == starting_potions, "Sell button did not complete a sale")
+	tap.position = scene.overlay_offset() + scene.merchant_close_bounds().get_center()
+	scene._unhandled_input(tap)
+	scene.command(KEY_I)
+	verify(scene.inventory_open and scene.game.tutorial_step == 3, "Tutorial did not highlight the inventory")
+	tap.position = scene.overlay_offset() + scene.pack_bounds(0).get_center()
+	scene._unhandled_input(tap)
+	verify(scene.game.tutorial_step == 4, "Selecting a pack icon did not advance the tutorial")
+	scene.command(KEY_I)
+	tap.position = scene.town_offset() + Vector2(256, 175)
 	scene._unhandled_input(tap)
 	for i in range(8):
 		scene._process(0.15)
@@ -692,19 +978,33 @@ func check_scene():
 		scene._process(0.15)
 	verify(scene.route_paused and scene.game.doors[Vector2i(3, 2)], "Door did not pause route")
 	scene.command(KEY_P)
+	var route_before_pan: Array = scene.route.duplicate()
+	var grab := InputEventMouseButton.new()
+	grab.button_index = MOUSE_BUTTON_LEFT
+	grab.pressed = true
+	grab.position = scene.world_rect().get_center()
+	scene._unhandled_input(grab)
+	var pan := InputEventMouseMotion.new()
+	pan.button_mask = MOUSE_BUTTON_MASK_LEFT
+	pan.position = grab.position + Vector2(42, 0)
+	scene._unhandled_input(pan)
+	grab.position = pan.position
+	grab.pressed = false
+	scene._unhandled_input(grab)
+	verify(scene.camera_panned and scene.route == route_before_pan, "Panning cancelled the route")
 	for i in range(8):
 		scene._process(0.15)
-	verify(scene.game.hero == Vector2i(5, 2), "Map tap did not follow the multi-tile route")
+	verify(scene.game.hero == Vector2i(5, 2) and scene.game.tutorial_step == 6, "Map tap or tutorial did not complete")
 	verify(scene.find_path(Vector2i(2, 2)).all(func(at): return at.y == 2), "Clear corridor route zigzags")
 	scene.command(KEY_I)
 	verify(scene.inventory_open, "Backpack did not open")
-	tap.position = scene.overlay_offset() + Vector2(220, 435)
+	tap.position = scene.overlay_offset() + scene.pack_action_bounds(1).get_center()
 	scene._unhandled_input(tap)
 	verify(scene.game.potions == 1 and scene.game.ground[Vector2i(5, 2)][0] == 1, "Dropping did not place a potion at the hero")
 	scene.command(KEY_I)
-	tap.position = scene.overlay_offset() + Vector2(112, 226)
+	tap.position = scene.overlay_offset() + scene.pack_bounds(1).get_center()
 	scene._unhandled_input(tap)
-	tap.position = scene.overlay_offset() + Vector2(400, 435)
+	tap.position = scene.overlay_offset() + scene.pack_action_bounds(2).get_center()
 	scene._unhandled_input(tap)
 	tap.position = Vector2(scene.MAP_ORIGIN) + (Vector2(3.5, 2.5) - scene.camera_cell) * scene.TILE * scene.dungeon_scale
 	scene._unhandled_input(tap)
@@ -723,6 +1023,11 @@ func check_scene():
 	swipe.position = Vector2(260, 200)
 	scene._input(swipe)
 	verify(scene.dungeon_scale > zoom_before, "Two-finger pinch did not increase zoom")
+	finger.pressed = false
+	scene._input(finger)
+	finger.index = 0
+	scene._input(finger)
+	scene._unhandled_input(tap)
 	scene.zoom_at(3.0, Vector2(150, 170))
 	verify(scene.dungeon_scale == 3.0, "Zoom remained clamped to old gameplay limit")
 	scene.zoom_at(0.2, Vector2(150, 170))
@@ -738,6 +1043,16 @@ func check_scene():
 	scene.game.enemies = {Vector2i(5, 2): {"id": 4, "kind": 1, "damage": 2, "hp": 20}}
 	scene.game.attack(Vector2i(5, 2), true)
 	verify(scene.game.combat.size() == 2 and scene.game.combat[0].style == 1 and scene.game.combat[1].hero_hit, "Ranged attack and enemy projectile were not recorded separately")
+	var original_enemy := Vector2i(5, 2)
+	var moved_enemy := original_enemy + Vector2i.RIGHT
+	scene.enemy_last[4] = original_enemy
+	scene.game.enemies[moved_enemy] = scene.game.enemies[original_enemy]
+	scene.game.enemies.erase(original_enemy)
+	scene.play_combat()
+	verify(scene.effects[0].impact > scene.clock and scene.enemy_motion[moved_enemy][1] > scene.effects[0].impact, "Target moved visually before projectile impact")
+	scene.game.enemies[original_enemy] = scene.game.enemies[moved_enemy]
+	scene.game.enemies.erase(moved_enemy)
+	scene.effects.clear()
 	scene.game.combat.clear()
 	scene.effects_until = 0
 	scene.game.hero = scene.game.stairs
@@ -746,7 +1061,7 @@ func check_scene():
 	var saved_again := Model.new()
 	saved_again.save_path = scene.game.save_path
 	saved_again.load_game()
-	verify(saved_again.floor_no == 2 and saved_again.floors.has(1), "Upper floor was not written to disk")
+	verify(saved_again.floor_no == 2 and saved_again.floors.has(1) and saved_again.tutorial_step == 6, "Upper floor or tutorial progress was not written to disk")
 	scene.command(KEY_ENTER)
 	verify(scene.game.floor_no == 1 and scene.game.hero == scene.game.stairs, "Upstairs did not return to previous exit")
 	scene.game.hero = scene.game.exit_pos
@@ -757,9 +1072,67 @@ func check_scene():
 	verify(scene.game.base and scene.confirm_new_run and scene.game.saved_dungeon.run_id == saved_id, "New run unexpectedly replaced the parked expedition")
 	scene.command(KEY_M)
 	verify(not scene.game.base and scene.game.run_id == saved_id and not scene.confirm_new_run, "Continue did not restore the parked expedition")
+	var original_path: String = scene.game.save_path
+	for slot in range(1, 3):
+		DirAccess.remove_absolute(scene.slot_path(slot))
+		DirAccess.remove_absolute(scene.slot_path(slot) + ".bak")
+		scene.command(KEY_ESCAPE)
+		tap.position = scene.overlay_offset() + scene.MENU_HERO.get_center()
+		scene._unhandled_input(tap)
+		tap.position = scene.overlay_offset() + scene.slot_bounds(slot).get_center()
+		scene._unhandled_input(tap)
+		verify(scene.choosing, "Empty profile did not open class picker")
+		tap.position = scene.overlay_offset() + scene.class_bounds(slot + 1).get_center()
+		scene._unhandled_input(tap)
+		tap.position = scene.overlay_offset() + Vector2(200, 560)
+		scene._unhandled_input(tap)
+		verify(scene.active_slot == slot and scene.game.hero_class == slot + 1 and scene.game.level == 1 and scene.game.base and scene.game.plots.is_empty(), "Profile did not start independently")
+		if slot == 1:
+			scene.command(KEY_I)
+			verify(scene.wardrobe_item(0) == scene.GearMark.STAFF and scene.wardrobe_item(1) == scene.GearMark.EMPTY and scene.wardrobe_item(8) == 10, "Mage wardrobe hid the innate staff or the equipped necklace")
+			tap.position = scene.overlay_offset() + scene.wardrobe_bounds(8).get_center()
+			scene._unhandled_input(tap)
+			verify(scene.gear_focus == 8 and scene.game.extra_loadout().get(5) == 10, "Inspecting equipped gear removed it")
+			tap.position = scene.overlay_offset() + scene.GEAR_REMOVE.get_center()
+			scene._unhandled_input(tap)
+			verify(not scene.game.extra_loadout().has(5) and scene.game.item_count(10) == 1, "Explicit remove did not return equipped gear to the pack")
+			scene.game.banked_gear[1] = 1
+			var armor_cell: int = scene.visible_pack_slots().find(Balance.Item.MAIL)
+			verify(armor_cell >= 0, "Test armor missing from inventory")
+			tap.position = scene.overlay_offset() + scene.pack_bounds(armor_cell).get_center()
+			scene._unhandled_input(tap)
+			tap.position = scene.overlay_offset() + scene.pack_action_bounds(0).get_center()
+			scene._unhandled_input(tap)
+			verify(scene.inventory_open and scene.inventory_page == 0 and not scene.gear_selected and scene.wardrobe_item(2) == Balance.Item.MAIL, "Equipping armor did not refresh the unified view")
+			scene.game.banked_greatswords = 1
+			verify(scene.game.equip_item(Balance.Item.GREATSWORD), "Could not equip test greatsword")
+			verify(scene.wardrobe_item(0) == Balance.Item.GREATSWORD and not scene.wardrobe_bounds(1).has_area() and scene.wardrobe_can_remove(0, Balance.Item.GREATSWORD), "Wardrobe did not show a single weapon slot")
+			scene.command(KEY_I)
+			scene.game.level = 20
+			scene.command(KEY_I)
+			tap.position = scene.overlay_offset() + scene.inventory_tab_bounds(1).get_center()
+			scene._unhandled_input(tap)
+			tap.position = scene.overlay_offset() + scene.SUBCLASS_BUTTON.get_center()
+			scene._unhandled_input(tap)
+			verify(scene.subclass_open, "Character pane did not open subclasses")
+			tap.position = scene.overlay_offset() + scene.subclass_bounds(1).get_center()
+			scene._unhandled_input(tap)
+			verify(scene.game.specialization_id.is_empty(), "Preview committed the subclass")
+			tap.position = scene.overlay_offset() + scene.SUBCLASS_CONFIRM.get_center()
+			scene._unhandled_input(tap)
+			verify(scene.game.specialization_id == "water" and not scene.subclass_open, "Touch confirmation did not save subclass")
+	scene.command(KEY_ESCAPE)
+	tap.position = scene.overlay_offset() + scene.MENU_HERO.get_center()
+	scene._unhandled_input(tap)
+	tap.position = scene.overlay_offset() + scene.slot_bounds(0).get_center()
+	scene._unhandled_input(tap)
+	verify(scene.game.save_path == original_path and scene.game.hero_class == 1 and scene.game.level == 2 and not scene.game.base and scene.game.run_id == saved_id, "Switching profiles lost the original expedition")
+	for slot in range(1, 3):
+		DirAccess.remove_absolute(scene.slot_path(slot))
+		DirAccess.remove_absolute(scene.slot_path(slot) + ".bak")
 	DirAccess.remove_absolute(scene.game.save_path)
 	DirAccess.remove_absolute(scene.game.save_path + ".bak")
 	scene.free()
 	if failures == 0:
-		print("PASS Godot scene: simulated town gate tap, multi-tile movement, evacuation")
+		print("PASS Godot scene: touch routing, evacuation, three character profiles, subclass preview and confirmation")
 	quit(int(failures > 0))

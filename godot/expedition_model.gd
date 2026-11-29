@@ -61,7 +61,6 @@ var storage := {}
 var protected_types := {}
 var hands := [-1, -1]
 var banked_hands := [-1, -1]
-var active_hand := 0
 var ranged_style := 0
 var banked_supplies := [0, 0]
 var carried_supplies := [0, 0]
@@ -116,10 +115,12 @@ var companion_modes := {}
 var companion_timer := 0
 var bestiary := {}
 
+const Specializations = preload("res://systems/specializations.gd")
 var hero_class := -1
+var tutorial_step := 0
+var specialization_id := ""
 var attributes := [0, 0, 0, 0, 0, 0, 0]
 var mastery := [0, 0, 0, 0, 0, 0]
-var unlocked_classes: Array = []
 var spells: Array = []
 var mana := 8
 var power_cooldown := 0
@@ -129,6 +130,7 @@ var timber_at := 0
 var combat: Array[Dictionary] = []
 var message = "Добро пожаловать"
 var save_write_locked := false
+var last_backup_error := OK
 
 func save_game() -> Error:
 	if save_write_locked:
@@ -148,9 +150,9 @@ func save_game() -> Error:
 		"route_kind": route_kind, "next_route": next_route, "highest_floor": highest_floor, "frontier_cleared": frontier_cleared, "pending_frontier_clear": pending_frontier_clear,
 		"egg": egg, "pending_egg": pending_egg, "companion": companion, "recruited": recruited, "companion_active": companion_active, "rebirths": rebirths,
 		"features": features, "branch": branch, "companion_xp": companion_xp, "companion_modes": companion_modes,
-		"companion_timer": companion_timer, "bestiary": bestiary, "attributes": attributes, "mastery": mastery, "unlocked_classes": unlocked_classes,
+		"companion_timer": companion_timer, "bestiary": bestiary, "attributes": attributes, "mastery": mastery,
 		"spells": spells, "mana": mana, "power_cooldown": power_cooldown, "ward_turns": ward_turns,
-		"weakened_turns": weakened_turns, "saved_dungeon": saved_dungeon, "hero_class": hero_class, "timber_at": timber_at,
+		"weakened_turns": weakened_turns, "saved_dungeon": saved_dungeon, "hero_class": hero_class, "tutorial_step": tutorial_step, "specialization": specialization_id, "timber_at": timber_at,
 		"knives": knives, "ground": ground,
 		"construction_queue": construction_queue, "production_queue": production_queue,
 		"crafted_blades": crafted_blades, "resident_assignment": resident_assignment, "town_clock": town_clock,
@@ -162,17 +164,19 @@ func save_game() -> Error:
 		"pack_traits": pack_traits, "banked_traits": banked_traits, "stored_traits": stored_traits,
 		"equipped_traits": equipped_traits, "banked_equipped_traits": banked_equipped_traits,
 		"craft_outputs": craft_outputs, "staff": staff, "planks": planks, "ingots": ingots,
-		"ranged_style": ranged_style, "hands": hands, "banked_hands": banked_hands, "active_hand": active_hand,
+		"ranged_style": ranged_style, "hands": hands, "banked_hands": banked_hands,
 		"banked_supplies": banked_supplies, "carried_supplies": carried_supplies, "doors": doors, "equipment": equipment, "worn": worn, "gear": gear,
 		"perks": perks, "floors": floors, "plots": plots, "ore": ore, "production": production,
 	}
 	last_save_error = SaveStore.write_snapshot(save_path, state)
 	if last_save_error == OK:
-		SaveStore.write_snapshot(save_path + ".bak", state)
+		last_backup_error = SaveStore.write_snapshot(save_path + ".bak", state)
 	return last_save_error
 
 func load_game() -> void:
 	save_write_locked = false
+	last_save_error = OK
+	last_backup_error = OK
 	var found := false
 	for path in [save_path, save_path + ".bak"]:
 		if not FileAccess.file_exists(path):
@@ -215,7 +219,9 @@ func restore(state: Dictionary) -> bool:
 		return false
 	if state.level < 1 or state.gold < 0 or state.weapon < 1 or state.hp < 1:
 		return false
-	var loaded_route := int(state.get("route_kind", 0))
+	var loaded_route = state.get("route_kind", 0)
+	if not loaded_route is int:
+		return false
 	if loaded_route < 0 or loaded_route >= World.ROUTES.size() or state.floor_no < 1 or (loaded_route != World.Route.ABYSS and state.floor_no > Balance.MAX_DEPTH):
 		return false
 	for key in ["attributes", "mastery"]:
@@ -224,8 +230,17 @@ func restore(state: Dictionary) -> bool:
 			var count := Progression.ATTRIBUTES.size() if key == "attributes" else Progression.TRAINS.size()
 			if not ranks is Array or ranks.size() != count or ranks.any(func(rank): return not rank is int or rank < 0):
 				return false
-	for key in ["spells", "unlocked_classes"]:
+	for key in ["spells", "craft_outputs", "recruited"]:
 		if state.has(key) and not state[key] is Array:
+			return false
+	for key in ["wood", "stone", "pending_wood", "pending_stone", "tutorial_step", "mana", "hero_class", "town_clock"]:
+		if state.has(key) and not state[key] is int:
+			return false
+	var saved_inserts = state.get("inserts", [[0, 0], [0, 0]])
+	if not saved_inserts is Array or saved_inserts.size() != 2:
+		return false
+	for counts in saved_inserts:
+		if not counts is Array or counts.size() != 2 or counts.any(func(count): return not count is int or count < 0):
 			return false
 	if not state.base and not state.tiles.has(state.hero):
 		return false
@@ -304,9 +319,12 @@ func restore(state: Dictionary) -> bool:
 	hands = state.get("hands", [Balance.Item.BLADE if worn[0] else -1, -1])
 	banked_hands = state.get("banked_hands", [Balance.Item.BLADE if equipment[0] else -1, -1])
 	ranged_style = clampi(int(state.get("ranged_style", 0)), 0, 2)
-	active_hand = clampi(int(state.get("active_hand", 0)), 0, 1)
+	var saved_hand := clampi(int(state.get("active_hand", 0)), 0, 1)
+	greatswords += merge_legacy_hands(hands, gear, pack_traits, equipped_traits, worn, saved_hand)
+	banked_greatswords += merge_legacy_hands(banked_hands, banked_gear, banked_traits, banked_equipped_traits, equipment, saved_hand)
 	banked_supplies = state.get("banked_supplies", [0, 0])
 	carried_supplies = state.get("carried_supplies", [0, 0])
+	perks.fill(0)
 	var prior_perks = state.get("perks", [])
 	if prior_perks is Array:
 		for i in range(mini(prior_perks.size(), perks.size())):
@@ -316,6 +334,7 @@ func restore(state: Dictionary) -> bool:
 	ore = maxi(0, int(state.get("ore", 0)))
 	production = state.get("production", {})
 	hero_class = clampi(int(state.get("hero_class", -1)), -1, Balance.CLASSES.size() - 1)
+	tutorial_step = clampi(int(state.get("tutorial_step", 0)), 0, 6)
 	construction_queue = state.get("construction_queue", [])
 	production_queue = state.get("production_queue", [])
 	crafted_blades = int(state.get("crafted_blades", 0))
@@ -328,7 +347,7 @@ func restore(state: Dictionary) -> bool:
 	pending_blueprint = state.get("pending_blueprint", false) == true
 	finished_potions = int(state.get("finished_potions", 0))
 	enchant_scrolls = int(state.get("enchant_scrolls", 0))
-	inserts = state.get("inserts", [[0, 0], [0, 0]])
+	inserts = saved_inserts
 	forge_mastery = int(state.get("forge_mastery", 0))
 	auto_tidy = int(state.get("auto_tidy", 0))
 	route_kind = loaded_route
@@ -348,7 +367,8 @@ func restore(state: Dictionary) -> bool:
 	companion_timer = maxi(0, int(state.get("companion_timer", 0)))
 	attributes = state.get("attributes", [0, 0, 0, 0, 0, 0, 0])
 	mastery = state.get("mastery", [0, 0, 0, 0, 0, 0])
-	unlocked_classes = state.get("unlocked_classes", [hero_class] if hero_class >= 0 else [])
+	var saved_specialization := str(state.get("specialization", ""))
+	specialization_id = saved_specialization if not Specializations.find(hero_class, saved_specialization).is_empty() else ""
 	spells = state.get("spells", ["bolt"] if hero_class == 2 else [])
 	
 	power_cooldown = int(state.get("power_cooldown", 0))
@@ -364,7 +384,7 @@ func restore(state: Dictionary) -> bool:
 	floor_no = state.floor_no
 	pending = state.pending
 	scroll = state.scroll
-	hp = state.hp
+	hp = mini(state.hp, max_hp())
 	hero = state.hero
 	tiles = state.tiles
 	seen = state.seen
@@ -381,10 +401,14 @@ func restore(state: Dictionary) -> bool:
 	pending_stone = maxi(0, int(state.get("pending_stone", 0)))
 	workshop = state.get("workshop", false) == true
 	quarry_at = maxi(0, int(state.get("quarry_at", 0)))
+	town_job = {}
 	var job = state.get("town_job", {})
 	if job is Dictionary and job.get("kind") in ["workshop", "quarry", "sword"] and job.get("end") is int:
 		town_job = job
-	var dungeon = state.get("saved_dungeon", {})
+	saved_dungeon = {}
+	combat.clear()
+	selected_copy = -1
+	var dungeon = parked
 	if dungeon is Dictionary and dungeon.get("floor_no") is int:
 		if dungeon.get("tiles") is Dictionary and dungeon.get("seen") is Dictionary and dungeon.get("loot") is Dictionary and dungeon.get("enemies") is Dictionary:
 			saved_dungeon = dungeon
@@ -405,15 +429,20 @@ func restore(state: Dictionary) -> bool:
 			plots.erase(pos)
 	return true
 
-func class_available(index: int) -> bool:
-	return index >= 0 and index < Balance.CLASSES.size() and (hero_class < 0 or index == hero_class or index in unlocked_classes)
-
 func choose_class(index: int) -> bool:
-	if not base or not class_available(index):
+	if not base or save_write_locked or hero_class >= 0 or index < 0 or index >= Balance.CLASSES.size():
 		return false
+	var kit: Dictionary = Balance.CLASS_KITS[index]
+	if kit.has("slot"):
+		banked_accessory_slots[kit.slot] = kit.item
+	elif kit.has("hand"):
+		banked_hands[0] = kit.item
+		equipment[0] = true
+	elif kit.has("armor"):
+		equipment[1] = true
+	banked_supplies[0] = maxi(banked_supplies[0], int(kit.get("potions", 2)))
+	banked_supplies[1] = maxi(banked_supplies[1], 2)
 	hero_class = index
-	if not unlocked_classes.has(index):
-		unlocked_classes.append(index)
 	if index == 2 and not spells.has("bolt"):
 		spells.append("bolt")
 	hp = max_hp()
@@ -421,10 +450,29 @@ func choose_class(index: int) -> bool:
 	save_game()
 	return true
 
+func specialization() -> Dictionary:
+	return Specializations.find(hero_class, specialization_id)
+
+func specialization_bonus(stat: String) -> int:
+	return int(specialization().get(stat, 0))
+
+func choose_specialization(id: String) -> bool:
+	if not base or save_write_locked or level < Specializations.REQUIRED_LEVEL or not specialization_id.is_empty() or Specializations.find(hero_class, id).is_empty():
+		return false
+	var previous_hp: int = hp
+	var previous_mana := mana
+	specialization_id = id
+	hp = max_hp()
+	mana = max_mana()
+	if save_game() == OK:
+		return true
+	hp = previous_hp
+	mana = previous_mana
+	specialization_id = ""
+	return false
+
 func train(skill: int) -> void:
 	mastery[skill] += 1
-	if mastery[skill] >= Progression.THRESHOLDS[skill] and not unlocked_classes.has(skill):
-		unlocked_classes.append(skill)
 	if mastery[2] >= 3 and not spells.has("bolt"):
 		spells.append("bolt")
 	if mastery[5] >= 3 and not spells.has("ward"):
@@ -449,43 +497,77 @@ func raise_attribute(index: int) -> bool:
 	return true
 
 func max_mana() -> int:
-	return 8 + trait_bonus(2) + 2 * int(attributes[4]) + 2 * int(extra_loadout().has(5)) + int(extra_loadout().has(9)) + (2 if companion_active and companion == 3 else 0)
+	return 8 + specialization_bonus("mana") + Balance.class_bonus(hero_class, "mana") + trait_bonus(2) + 2 * int(attributes[4]) + 2 * int(extra_loadout().has(5)) + int(extra_loadout().has(9)) + (2 if companion_active and companion == 3 else 0)
+
+func ability_block(action: int) -> String:
+	if base:
+		return "Доступно в вылазке"
+	match action:
+		0:
+			if power_cooldown > 0:
+				return "Перезарядка: %d ход." % power_cooldown
+		1, 2:
+			var spell := "bolt" if action == 1 else "ward"
+			var cost := Progression.BOLT_COST if action == 1 else Progression.WARD_COST
+			if not spells.has(spell):
+				return "Нужно 3 действия магией" if action == 1 else "Нужно 3 действия обороны"
+			if mana < cost:
+				return "Нужно маны: %d" % cost
+		4:
+			if companion <= 0 or not companion_active:
+				return "Возьми спутника в вылазку"
+			if companion_timer > 0:
+				return "Перезарядка: %d ход." % companion_timer
+			if companion_mode() == 2 and hp >= max_hp() and mana >= max_mana():
+				return "Здоровье и мана уже полны"
+	return ""
+
+func ability_needs_target(action: int) -> bool:
+	return action in [0, 1] or (action == 4 and companion_mode() == 0)
+
+func valid_ability_target(action: int, target: Vector2i) -> bool:
+	if not enemies.has(target) or not visible(target):
+		return false
+	match action:
+		0: return legal(hero, target)
+		1:
+			var delta: Vector2i = (target - hero).abs()
+			return maxi(delta.x, delta.y) <= 5 + int(perks[8])
+		4: return hero.distance_to(target) <= 4
+	return false
 
 func ability(action: int, target: Vector2i) -> bool:
-	if action == 4:
-		return companion_skill(target)
-	if base:
+	if not ability_block(action).is_empty():
 		return false
-	if action == 2:
-		if not spells.has("ward") or mana < Progression.WARD_COST:
-			return false
-		mana -= Progression.WARD_COST
-		ward_turns = 3
-		train(2)
-		message = "Оберег · защита на три хода"
-		turn()
-		return true
-	if not enemies.has(target):
+	if ability_needs_target(action) and not valid_ability_target(action, target):
 		return false
-	if action == 0 and power_cooldown == 0 and legal(hero, target):
-		power_cooldown = 4
-		train(0)
-		train(3)
-		resolve_attack(target, attack_power() + 3 + int(attributes[0]), 0)
-		return true
-	if action == 1 and spells.has("bolt") and mana >= Progression.BOLT_COST and visible(target):
-		var delta: Vector2i = (target - hero).abs()
-		if maxi(delta.x, delta.y) > 5 + int(perks[8]):
+	match action:
+		0:
+			power_cooldown = 4
+			train(0)
+			train(3)
+			resolve_attack(target, attack_power() + 3 + int(attributes[0]) + specialization_bonus("melee") + specialization_bonus("power"), 0)
+		1:
+			mana -= Progression.BOLT_COST
+			train(2)
+			if specialization_bonus("bolt_ward") > 0:
+				ward_turns = maxi(ward_turns, specialization_bonus("bolt_ward"))
+			resolve_attack(target, 6 + int(attributes[3]) + int(mastery[2] / 8.0) + specialization_bonus("bolt"), 2)
+		2:
+			mana -= Progression.WARD_COST
+			ward_turns = 3
+			train(2)
+			message = "Оберег · защита на три хода"
+			turn()
+		4:
+			return companion_skill(target)
+		_:
 			return false
-		mana -= Progression.BOLT_COST
-		train(2)
-		resolve_attack(target, 6 + int(attributes[3]) + int(mastery[2] / 8.0), 2)
-		return true
-	return false
+	return true
 
 func attack_power() -> int:
 	var equipped: Array = banked_hands if base else hands
-	var selected: int = equipped[active_hand]
+	var selected: int = equipped[0]
 	return Balance.attack_power(weapon, level, perks[0], false) + int(Balance.ITEM_POWER.get(selected, 0)) + relic_damage() + trait_bonus(0) + int(extra_loadout().has(1)) + int(extra_loadout().has(6)) + int(extra_loadout().has(7)) + (companion_rank() if companion_active and companion == 2 else 0)
 
 func relic_damage() -> int:
@@ -511,7 +593,7 @@ func relic_guard() -> int:
 	return bonus
 
 func max_hp():
-	return Balance.max_hp(level, perks[1], perks[7], hero_class) + 3 * int(attributes[2]) + 3 * rebirths + 2 * int(extra_loadout().has(3))
+	return specialization_bonus("hp") + Balance.max_hp(level, perks[1], hero_class) + 3 * int(attributes[2]) + 3 * rebirths + 2 * int(extra_loadout().has(3))
 func generate(seed_value = null):
 	if seed_value != null:
 		rng.seed = seed_value
@@ -572,7 +654,7 @@ func sight_open(pos: Vector2i) -> bool:
 	return tiles.has(pos) and doors.get(pos, true)
 
 func sight_radius() -> int:
-	return 6 + mini(4, int(attributes[5])) + int(extra_loadout().has(4))
+	return 6 + specialization_bonus("sight") + mini(4, int(attributes[5])) + int(extra_loadout().has(4))
 
 func update_seen():
 	var radius := sight_radius()
@@ -595,8 +677,8 @@ func start_run(resume := false):
 	pending = 0
 	pending_wood = 0
 	pending_stone = 0
-	potions = 4 if hero_class == 4 else 2
-	knives = 2
+	potions = banked_supplies[0]
+	knives = banked_supplies[1]
 	gear = banked_gear.duplicate()
 	greatswords = banked_greatswords
 	pack_traits = banked_traits.duplicate(true)
@@ -628,18 +710,21 @@ func start_run(resume := false):
 		read_floor_features(saved_dungeon)
 		validate_doors()
 		scroll = saved_dungeon.get("scroll", 1)
-		potions = 0
-		knives = 0
 		hero = saved_dungeon.get("return_pos", exit_pos)
 		update_seen()
 	else:
 		run_id = new_run_id()
 		generate()
-	potions = maxi(potions, int(carried_supplies[0]))
-	knives = maxi(knives, int(carried_supplies[1]))
+	if not resume or saved_dungeon.is_empty():
+		refill_starter_supply(Balance.Item.POTION, maxi(2, Balance.class_bonus(hero_class, "potions")))
+		refill_starter_supply(Balance.Item.KNIFE, 2)
 	saved_dungeon.clear()
 	message = "Вылазка началась"
 	save_game()
+func refill_starter_supply(item: int, minimum: int) -> void:
+	while item_count(item) < minimum and can_take_item(item):
+		change_item_count(item, 1)
+
 func use_return_scroll() -> bool:
 	if base or scroll <= 0:
 		return false
@@ -731,7 +816,7 @@ func step(d:Vector2i):
 			message = room_kind
 		if traps.get(p, false):
 			traps[p] = false
-			var damage: int = Balance.TRAP_DAMAGE[mini(3, floor_no) - 1]
+			var damage: int = maxi(1, Balance.TRAP_DAMAGE[mini(3, floor_no) - 1] - 3 * int(perks[7]))
 			hp -= damage
 			combat.clear()
 			combat.append({"from": p, "to": p, "damage": damage, "style": 0, "hero_hit": true})
@@ -787,14 +872,14 @@ func shot_style() -> int:
 
 func cycle_ranged_style() -> void:
 	ranged_style = (ranged_style + 1) % 3
-	message = ["Режим по классу", "Лук в свободной руке", "Посох в свободной руке"][ranged_style]
+	message = ["Режим по классу", "Лук в свободном слоте", "Посох в свободном слоте"][ranged_style]
 	save_game()
 
 func can_shoot(target: Vector2i) -> bool:
-	if base or hands[active_hand] >= 0 or shot_style() not in [1, 2] or not enemies.has(target) or not visible(target):
+	if base or hands[0] >= 0 or shot_style() not in [1, 2] or not enemies.has(target) or not visible(target):
 		return false
 	var delta: Vector2i = target - hero
-	return maxi(absi(delta.x), absi(delta.y)) <= Balance.ATTACK_RANGE[shot_style()] + int(perks[8])
+	return maxi(absi(delta.x), absi(delta.y)) <= Balance.ATTACK_RANGE[shot_style()] + int(perks[8]) + (specialization_bonus("arrow_range") if shot_style() == 1 else 0)
 
 func item_count(item: int) -> int:
 	match item:
@@ -889,7 +974,7 @@ func set_worn_trait(slot: int, instance: Dictionary) -> void:
 func trait_bonus(kind: int) -> int:
 	var result := 0
 	for slot in worn_traits():
-		if slot in [0, 1] and slot != active_hand:
+		if slot == 1:
 			continue
 		var instance: Dictionary = worn_traits()[slot]
 		if instance.affix == kind:
@@ -987,53 +1072,52 @@ func protected_item(item: int) -> bool:
 
 func accessory_defense() -> int:
 	var slots := extra_loadout()
-	return int(slots.has(0)) + int(slots.has(2)) + trait_bonus(1)
+	return int(slots.has(0)) + int(slots.has(2)) + trait_bonus(1) + specialization_bonus("guard")
 
-func equip_item(item: int, hand: int) -> bool:
-	if item < Balance.Item.BLADE or item > Balance.Item.GREATSWORD or item_count(item) <= 0 or hand not in [0, 1]:
+# Keep the serialized slot indices stable: index 1 is reserved for old saves.
+func merge_legacy_hands(loadout: Array, spare: Array, packed: Dictionary, traits: Dictionary, armor: Array, selected: int) -> int:
+	if loadout[1] < 0:
+		return 0
+	var keep := 0 if loadout[0] == Balance.Item.GREATSWORD else (1 if loadout[0] < 0 else selected)
+	var stored := 1 - keep
+	var item: int = loadout[stored]
+	if item == Balance.Item.BLADE:
+		spare[0] += 1
+	if item >= 0:
+		append_trait(packed, item, traits.get(stored, {}))
+	var equipped: Dictionary = traits.get(keep, {})
+	traits.erase(0)
+	traits.erase(1)
+	if not equipped.is_empty():
+		traits[0] = equipped
+	loadout.assign([loadout[keep], -1])
+	armor[0] = loadout[0] == Balance.Item.BLADE
+	return int(item == Balance.Item.GREATSWORD)
+
+func equip_item(item: int) -> bool:
+	if item < Balance.Item.BLADE or item > Balance.Item.GREATSWORD or item_count(item) <= 0:
 		return false
 	var loadout: Array = banked_hands if base else hands
 	var armor: Array = equipment if base else worn
-	var displaced: Array = []
-	if item == Balance.Item.MAIL:
-		if armor[1]:
-			return false
-	elif item == Balance.Item.GREATSWORD or loadout[0] == Balance.Item.GREATSWORD:
-		for slot in range(2):
-			if loadout[slot] >= 0:
-				displaced.append(slot)
-	elif loadout[hand] >= 0:
-		displaced.append(hand)
-	if pack_slots().size() - 1 + displaced.size() > Balance.PACK_CAPACITY:
-		message = "Освободите место для снятого оружия"
+	if item == Balance.Item.MAIL and armor[1]:
 		return false
 	var instance := take_pack_item(item)
-	for slot in displaced:
-		give_pack_item(loadout[slot], worn_traits().get(slot, {}))
-		worn_traits().erase(slot)
-	set_worn_trait(2 if item == Balance.Item.MAIL else 0 if item == Balance.Item.GREATSWORD else hand, instance)
 	if item == Balance.Item.MAIL:
 		armor[1] = true
-	elif item == Balance.Item.GREATSWORD:
-		loadout.assign([item, -1])
-		active_hand = 0
+		set_worn_trait(2, instance)
 	else:
-		if loadout[0] == Balance.Item.GREATSWORD:
-			loadout[0] = -1
-		loadout[hand] = item
-		active_hand = hand
-	armor[0] = loadout.has(Balance.Item.BLADE)
-	message = "Надето: " + Balance.ITEM_NAMES[item]
-	if base:
-		save_game()
-	else:
-		turn()
+		if loadout[0] >= 0:
+			give_pack_item(loadout[0], worn_traits().get(0, {}))
+		loadout[0] = item
+		armor[0] = item == Balance.Item.BLADE
+		set_worn_trait(0, instance)
+	finish_equipment_change("Надето: " + Balance.ITEM_NAMES[item])
 	return true
 
 func unequip(slot: int) -> bool:
 	var loadout: Array = banked_hands if base else hands
 	var armor: Array = equipment if base else worn
-	if slot not in [0, 1, 2]:
+	if slot not in [0, 2]:
 		return false
 	var item: int = loadout[slot] if slot < 2 else (Balance.Item.MAIL if armor[1] else -1)
 	if item < 0 or not can_take_item(item):
@@ -1052,12 +1136,6 @@ func unequip(slot: int) -> bool:
 		turn()
 	return true
 
-func select_hand(hand: int) -> void:
-	if hand in [0, 1]:
-		var loadout: Array = banked_hands if base else hands
-		active_hand = 0 if loadout[0] == Balance.Item.GREATSWORD else hand
-		save_game()
-
 func item_action(item: int, action: String, target: Vector2i) -> bool:
 	if item_count(item) <= 0:
 		return false
@@ -1065,7 +1143,7 @@ func item_action(item: int, action: String, target: Vector2i) -> bool:
 		if item >= Equipment.FIRST_ITEM:
 			return equip_accessory(item)
 		if item >= Balance.Item.BLADE:
-			return equip_item(item, active_hand)
+			return equip_item(item)
 		if base or item != 0 or hp >= max_hp():
 			return false
 		drink_potion()
@@ -1094,7 +1172,7 @@ func item_action(item: int, action: String, target: Vector2i) -> bool:
 		message = "Предмет оставлен на полу"
 		save_game()
 	elif item == 1 and enemies.has(target):
-		attack(target, false, Balance.KNIFE_DAMAGE)
+		attack(target, false, Balance.KNIFE_DAMAGE + specialization_bonus("knife"))
 	else:
 		combat.clear()
 		combat.append({"from": hero, "to": target, "damage": 0, "style": 1, "hero_hit": false})
@@ -1112,6 +1190,7 @@ func attack(target: Vector2i, ranged := false, thrown := 0) -> void:
 			train(3)
 	var damage: int = thrown if thrown else Balance.attack_damage(attack_power(), ranged, hero_class, perks[3])
 	if thrown == 0:
+		damage += specialization_bonus(["melee", "arrow", "staff"][style])
 		damage += int(attributes[style if style < 2 else 3]) + int(mastery[style] / 8.0)
 		if not relic.is_empty() and relic.equipped and ((style == 1 and relic.affix == 1) or (style == 2 and relic.affix == 2)):
 			damage += int(relic.roll)
@@ -1120,7 +1199,9 @@ func attack(target: Vector2i, ranged := false, thrown := 0) -> void:
 
 func resolve_attack(target: Vector2i, damage: int, style: int) -> void:
 	combat.clear()
-	combat.append({"from": hero, "to": target, "damage": damage, "style": style, "hero_hit": false})
+	var enemy: Dictionary = enemies[target]
+	combat.append({"from": hero, "to": target, "damage": damage, "style": style, "hero_hit": false,
+		"target_id": enemy.get("uid", enemy.id), "target_kind": enemy.kind, "defeated": enemy.hp <= damage})
 	enemies[target].hp -= damage
 	if enemies[target].hp <= 0:
 		var kind: int = enemies[target].kind
@@ -1144,6 +1225,8 @@ func resolve_attack(target: Vector2i, damage: int, style: int) -> void:
 				ground_traits[target] = {}
 			append_trait(ground_traits[target], reward, Traits.create(rng))
 		enemies.erase(target)
+		if style == 2:
+			mana = mini(max_mana(), mana + specialization_bonus("magic_kill_mana"))
 		pending += (15 if kind == 3 else 3 * mini(12, floor_no)) + 2 * int(perks[6]) + int(attributes[6])
 		xp += 8 if kind == 3 else 2
 		while xp >= xp_goal():
@@ -1180,11 +1263,14 @@ func upgrade_weapon() -> void:
 	message = "Оружие улучшено"
 	save_game()
 
+func potion_healing() -> int:
+	return Balance.POTION_HEAL + specialization_bonus("heal") + Balance.class_bonus(hero_class, "heal") + 6 * int(perks[4])
+
 func drink_potion() -> void:
 	if base or potions <= 0 or hp >= max_hp():
 		return
 	change_item_count(Balance.Item.POTION, -1)
-	hp = mini(max_hp(), hp + Balance.POTION_HEAL + 6 * int(perks[4]))
+	hp = mini(max_hp(), hp + potion_healing())
 	train(4)
 	message = "Зелье выпито"
 	turn()
@@ -1360,8 +1446,8 @@ func spend_perk(index: int):
 	if not can_spend_perk(index):
 		return
 	perks[index] += 1
-	if index == 1 or index == 7:
-		hp += 5 if index == 1 else 6
+	if index == 1:
+		hp += 5
 	save_game()
 
 
