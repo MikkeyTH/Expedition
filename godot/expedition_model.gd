@@ -25,6 +25,8 @@ var gold = 0
 var pending = 0
 var weapon = Balance.START_WEAPON
 var scroll = 1
+const DEFAULT_QUICK_ITEMS := [Balance.Item.POTION, Balance.Item.KNIFE, -1]
+var quick_items: Array = DEFAULT_QUICK_ITEMS.duplicate()
 var potions := 2
 var knives := 2
 var ground := {}
@@ -146,7 +148,7 @@ func save_game() -> Error:
 		"loot": loot, "rng_state": rng.state,
 		"wood": wood, "stone": stone, "pending_wood": pending_wood,
 		"pending_stone": pending_stone, "workshop": workshop,
-		"quarry_at": quarry_at, "town_job": town_job, "potions": potions,
+		"quarry_at": quarry_at, "town_job": town_job, "potions": potions, "quick_items": quick_items,
 		"artisan_tasks": artisan_tasks, "studied": studied, "relic_blueprint": relic_blueprint, "relic": relic,
 		"pending_blueprint": pending_blueprint, "finished_potions": finished_potions, "enchant_scrolls": enchant_scrolls,
 		"inserts": inserts, "forge_mastery": forge_mastery, "auto_tidy": auto_tidy,
@@ -400,6 +402,13 @@ func restore(state: Dictionary) -> bool:
 	ground = state.get("ground", {}) if state.get("ground") is Dictionary else {}
 	rng.state = state.rng_state
 	potions = maxi(0, int(state.get("potions", 2)))
+	quick_items = DEFAULT_QUICK_ITEMS.duplicate()
+	var shortcuts = state.get("quick_items", [])
+	if shortcuts is Array and shortcuts.size() == quick_items.size():
+		for slot in quick_items.size():
+			var item = shortcuts[slot]
+			if item is int and item >= -1 and item < Balance.ITEM_NAMES.size():
+				quick_items[slot] = item
 	wood = maxi(0, int(state.get("wood", 0)))
 	stone = maxi(0, int(state.get("stone", 0)))
 	pending_wood = maxi(0, int(state.get("pending_wood", 0)))
@@ -918,6 +927,18 @@ func can_shoot(target: Vector2i) -> bool:
 	var delta: Vector2i = target - hero
 	return maxi(absi(delta.x), absi(delta.y)) <= ranged_range()
 
+func set_quick_item(slot: int, item: int) -> bool:
+	if slot < 0 or slot >= quick_items.size() or item < -1 or item >= Balance.ITEM_NAMES.size():
+		return false
+	if item >= 0 and item_count(item) <= 0:
+		return false
+	var previous := quick_items.duplicate()
+	quick_items[slot] = item
+	if save_game() != OK:
+		quick_items = previous
+		return false
+	return true
+
 func item_count(item: int) -> int:
 	match item:
 		0: return banked_supplies[0] if base else potions
@@ -1173,6 +1194,10 @@ func unequip(slot: int) -> bool:
 		turn()
 	return true
 
+func can_throw_at(target: Vector2i) -> bool:
+	var offset := (target - Vector2i(hero)).abs()
+	return maxi(offset.x, offset.y) <= 5 and tiles.has(target) and visible(target)
+
 func item_action(item: int, action: String, target: Vector2i) -> bool:
 	if item_count(item) <= 0:
 		return false
@@ -1191,11 +1216,9 @@ func item_action(item: int, action: String, target: Vector2i) -> bool:
 		return false
 	if action == "drop":
 		target = hero
-	else:
-		var offset: Vector2i = (target - Vector2i(hero)).abs()
-		if maxi(offset.x, offset.y) > 5 or not tiles.has(target) or not visible(target):
-			message = "Выберите видимую клетку в пределах 5 шагов"
-			return false
+	elif not can_throw_at(target):
+		message = "Выберите видимую клетку в пределах 5 шагов"
+		return false
 	var instance := take_pack_item(item)
 	if not instance.is_empty():
 		if not ground_traits.has(target):

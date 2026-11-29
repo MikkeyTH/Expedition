@@ -447,3 +447,17 @@ HP %d/%d · ур. %d|HP %d/%d · Lv. %d
 Высокая трава скрывает вас на расстоянии|Tall grass conceals you at a distance
 Внезапный удар · цель застигнута врасплох|Surprise strike · target caught off guard
 Вы вышли из укрытия|You left cover
+Быстрый слот 1|Quick slot 1
+Быстрый слот 2|Quick slot 2
+Быстрый слот 3|Quick slot 3
+Быстрые слоты|Quick slots
+В быстрый слот|To quick slot
+Назначить: %s|Assign: %s
+Свободный слот|Empty slot
+Очистить|Clear
+К рюкзаку|Back to pack
+Слот запоминает тип предмета. Для экипировки берётся первый экземпляр.|A slot remembers the item type. The first matching copy will be equipped.
+Предмет закончился|No items left
+Бросок отменён|Throw canceled
+Здоровье уже полное|Health is already full
+Этот предмет сейчас нельзя надеть|This item cannot be equipped now

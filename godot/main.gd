@@ -85,6 +85,7 @@ var chosen_item := 0
 var chosen_copy := 0
 var throw_copy := 0
 var upgrade_tab := false
+var quickbar_edit := false
 const Traits = preload("res://systems/item_traits.gd")
 var pack_filter := 0
 var pack_sort := false
@@ -170,8 +171,9 @@ const MENU_SAVE := Rect2(96, 510, 156, 54)
 var save_notice := ""
 var perk_focus := 0
 var practice_focus := 0
-const HUD_KEYS := [KEY_ENTER, KEY_M, KEY_H, KEY_SPACE, KEY_I, KEY_P, KEY_B, KEY_ESCAPE, KEY_F, KEY_T, KEY_J]
-const HUD_NAMES := ["Новая вылазка", "Продолжить данж", "Выпить зелье", "Пропустить ход", "Рюкзак", "Продолжить маршрут", "Планировка", "Главное меню", "Способности", "Подсказки", "Бестиарий"]
+const QUICK_KEYS := [KEY_1, KEY_2, KEY_3]
+const HUD_KEYS := [KEY_ENTER, KEY_M, KEY_H, KEY_SPACE, KEY_I, KEY_P, KEY_B, KEY_ESCAPE, KEY_F, KEY_T, KEY_J] + QUICK_KEYS
+const HUD_NAMES := ["Новая вылазка", "Продолжить данж", "Выпить зелье", "Пропустить ход", "Рюкзак", "Продолжить маршрут", "Планировка", "Главное меню", "Способности", "Подсказки", "Бестиарий", "Быстрый слот 1", "Быстрый слот 2", "Быстрый слот 3"]
 
 func _ready():
 	var settings := ConfigFile.new()
@@ -210,6 +212,7 @@ func _ready():
 	refresh()
 
 func refresh():
+	place_hud()
 	enemy_last.clear()
 	for pos in game.enemies:
 		enemy_last[game.enemies[pos].get("uid", game.enemies[pos].id)] = pos
@@ -226,9 +229,9 @@ func refresh():
 	buttons[KEY_F].visible = true
 	buttons[KEY_T].visible = true
 	buttons[KEY_J].visible = game.hero_class >= 0
-	for key in [KEY_H, KEY_SPACE]:
+	for key in QUICK_KEYS + [KEY_SPACE]:
 		buttons[key].visible = not game.base
-	buttons[KEY_H].disabled = game.potions == 0 or game.hp == game.max_hp()
+	buttons[KEY_H].visible = false
 	for key in buttons:
 		if main_menu or choosing or inventory_open or ability_open or subclass_open or bestiary_open:
 			buttons[key].visible = false
@@ -284,22 +287,25 @@ func zoom_map(value: float, point: Vector2) -> void:
 func place_hud():
 	var viewport := get_viewport_rect().size
 	var bottom := viewport.y - 76
+	var spacing := 68 if is_portrait() else 74
 	var positions := {
 		KEY_SPACE: Vector2(10, bottom),
-		KEY_P: Vector2(84, bottom),
+		KEY_P: Vector2(10 + spacing, bottom),
 		KEY_ENTER: Vector2(10, bottom),
 		KEY_M: Vector2(84, bottom),
 		KEY_B: Vector2(158, bottom),
 		KEY_I: Vector2(viewport.x - 78, bottom),
-		KEY_F: Vector2(viewport.x - 152, bottom),
+		KEY_F: Vector2(viewport.x - 78 - spacing, bottom),
 		KEY_H: Vector2(viewport.x - 226, bottom),
 		KEY_ESCAPE: Vector2(viewport.x - 64, 10),
 		KEY_J: Vector2(viewport.x - 124, 10),
-		KEY_T: Vector2((viewport.x - HUD_BUTTON_SIZE.x) / 2.0, bottom),
+		KEY_T: Vector2((viewport.x - HUD_BUTTON_SIZE.x) / 2.0 if game.base else viewport.x - 78 - spacing * 5, bottom),
 	}
+	for slot in QUICK_KEYS.size():
+		positions[QUICK_KEYS[slot]] = Vector2(viewport.x - 78 - spacing * (4 - slot), bottom)
 	for key in HUD_KEYS:
 		buttons[key].position = positions[key]
-		buttons[key].size = Vector2(54, 54) if key in [KEY_ESCAPE, KEY_J] else HUD_BUTTON_SIZE
+		buttons[key].size = Vector2(54, 54) if key in [KEY_ESCAPE, KEY_J] else Vector2(spacing - 4, HUD_BUTTON_SIZE.y)
 
 func world_rect() -> Rect2:
 	return Rect2(Vector2(MAP_ORIGIN), get_viewport_rect().size - Vector2(0, MAP_ORIGIN.y + (116 if is_portrait() else HUD_FOOTER)))
@@ -314,6 +320,53 @@ func follow_camera():
 
 func clamp_camera(value: Vector2) -> Vector2:
 	return value.clamp(Vector2(-32768, -32768), Vector2(32768, 32768))
+
+func prepare_throw(item: int, copy: int) -> void:
+	route.clear()
+	route_paused = false
+	pending_ability = -1
+	throw_copy = copy
+	throw_item = item
+	game.message = "Куда кинуть? Тап по видимой клетке"
+
+func cancel_throw() -> void:
+	if throw_item >= 0:
+		throw_item = -1
+		if game.message == "Куда кинуть? Тап по видимой клетке":
+			game.message = "Бросок отменён"
+
+func use_quick_item(slot: int) -> void:
+	var item: int = game.quick_items[slot]
+	if item < 0:
+		command(KEY_I)
+		inventory_page = InventoryPage.PACK
+		gear_selected = false
+		storage_tab = false
+		upgrade_tab = false
+		select_pack_item_after_action()
+		return
+	if item == Balance.Item.KNIFE and throw_item == item:
+		cancel_throw()
+	elif game.item_count(item) <= 0:
+		game.message = "Предмет закончился"
+	elif item == Balance.Item.KNIFE:
+		prepare_throw(item, 0)
+	elif clock >= maxf(effects_until, next_step):
+		cancel_throw()
+		pending_ability = -1
+		route.clear()
+		route_paused = false
+		game.selected_copy = 0
+		if game.item_action(item, "use", game.hero):
+			play_combat()
+			if game.base:
+				reset_town_after_route()
+		elif item == Balance.Item.POTION:
+			game.message = "Здоровье уже полное"
+		else:
+			game.message = "Этот предмет сейчас нельзя надеть"
+		game.selected_copy = -1
+	refresh()
 
 func command(key):
 	if bestiary_open:
@@ -337,6 +390,14 @@ func command(key):
 		set_tutorial_step((0 if game.base else 5) if game.tutorial_step == 6 else 6)
 		refresh()
 		return
+	if key == KEY_ESCAPE and quickbar_edit:
+		quickbar_edit = false
+		refresh()
+		return
+	if key == KEY_ESCAPE and throw_item >= 0:
+		cancel_throw()
+		refresh()
+		return
 	if key == KEY_ESCAPE and (ability_open or pending_ability >= 0):
 		confirm_rebirth = false
 		ability_open = false
@@ -347,6 +408,7 @@ func command(key):
 		if not main_menu and not choosing and not inventory_open and not subclass_open and (game.base or clock >= effects_until):
 			route.clear()
 			pending_ability = -1
+			cancel_throw()
 			ability_open = not ability_open
 			ability_notice = ""
 			if ability_open and game.base:
@@ -389,6 +451,7 @@ func command(key):
 		return
 	if key == KEY_I:
 		route.clear()
+		quickbar_edit = false
 		inventory_open = not inventory_open
 		if inventory_open and game.tutorial_step == 2:
 			inventory_page = InventoryPage.PACK
@@ -401,6 +464,10 @@ func command(key):
 		refresh()
 		return
 	if inventory_open:
+		return
+	if key in QUICK_KEYS:
+		if not game.base:
+			use_quick_item(QUICK_KEYS.find(key))
 		return
 	if Controls.MOVE_KEYS.has(key) and clock < next_step:
 		return
@@ -659,7 +726,7 @@ func _unhandled_input(event):
 			return
 	if not game.base:
 		target = Vector2i((point / (TILE * dungeon_scale) + camera_cell).floor())
-		if pending_ability < 0 and throw_item < 0:
+		if pending_ability < 0 and (throw_item < 0 or throw_item == Balance.Item.KNIFE):
 			target = enemy_at_pointer(target, point / dungeon_scale + camera_cell * TILE)
 		if pending_ability < 0 and throw_item < 0 and game.enemies.has(target) and game.visible(target):
 			attack_target = game.enemies[target].get("uid", game.enemies[target].id)
@@ -684,6 +751,8 @@ func _unhandled_input(event):
 			if game.item_action(throw_item, "throw", target):
 				throw_item = -1
 				play_combat()
+				if game.base:
+					reset_town_after_route()
 			game.selected_copy = -1
 			refresh()
 			return
@@ -756,7 +825,13 @@ func wardrobe_bounds(slot: int) -> Rect2:
 	return Rect2(46 + (position - 8) * 106, 315, 100, 43)
 
 func pack_action_bounds(index: int) -> Rect2:
-	return Rect2(46 + index * 143, 536, 132, 39)
+	return Rect2(46 + index * 105, 536, 101, 39)
+
+func quickbar_row(index: int) -> Rect2:
+	return Rect2(48, 232 + index * 78, 326, 64)
+
+func quickbar_clear(index: int) -> Rect2:
+	return Rect2(385, 232 + index * 78, 77, 64)
 
 func storage_item_bounds(index: int) -> Rect2:
 	return Rect2(46 + (index % 8) * 52, 207 + floori(index / 8.0) * 48, 47, 44)
@@ -781,6 +856,19 @@ func inventory_tap(at: Vector2):
 		inventory_open = false
 		storage_tab = false
 		upgrade_tab = false
+		quickbar_edit = false
+		return
+	if quickbar_edit:
+		if Rect2(48, 488, 151, 50).has_point(at):
+			quickbar_edit = false
+			return
+		for slot in QUICK_KEYS.size():
+			if quickbar_row(slot).has_point(at) and game.set_quick_item(slot, chosen_item):
+				quickbar_edit = false
+				return
+			if quickbar_clear(slot).has_point(at):
+				game.set_quick_item(slot, -1)
+				return
 		return
 	if upgrade_tab:
 		if Rect2(47, 147, 183, 43).has_point(at):
@@ -849,6 +937,9 @@ func inventory_tap(at: Vector2):
 			if game.tutorial_step == 3:
 				set_tutorial_step(4)
 			return
+	if not gear_selected and chosen_item in slots and pack_action_bounds(3).has_point(at):
+		quickbar_edit = true
+		return
 	for i in range(3):
 		if gear_selected or not pack_action_bounds(i).has_point(at) or chosen_item not in slots:
 			continue
@@ -859,10 +950,8 @@ func inventory_tap(at: Vector2):
 			return
 		game.selected_copy = chosen_copy
 		if i == 2 and not game.base and game.item_count(chosen_item) > 0:
-			throw_copy = chosen_copy
-			throw_item = chosen_item
+			prepare_throw(chosen_item, chosen_copy)
 			inventory_open = false
-			game.message = "Куда кинуть? Тап по видимой клетке"
 		elif i < 2 and game.item_action(chosen_item, "use" if i == 0 else "drop", game.hero):
 			play_combat()
 			if i == 0 and chosen_item >= Balance.Item.BLADE and not (game.base and death_replay()):
@@ -888,8 +977,45 @@ func item_sprite(point: Vector2, item: int, size := Vector2(32, 32), tint := Col
 	var source := Rect2((item % 8) * ART_TILE, floori(item / 8.0) * ART_TILE, ART_TILE, ART_TILE)
 	draw_texture_rect_region(ITEM_ART, Rect2(point.round(), Vector2(-size.x, size.y) if mirror else size), source, tint)
 
+func draw_quickbar_editor() -> void:
+	draw_inventory_close()
+	label_at(Vector2(48, 159), "Быстрые слоты", 23)
+	label_at(Vector2(48, 194), locale.text("Назначить: %s") % locale.text(Balance.ITEM_NAMES[chosen_item]), 17, 412)
+	for slot in QUICK_KEYS.size():
+		var bounds := quickbar_row(slot)
+		var clear := quickbar_clear(slot)
+		var item: int = game.quick_items[slot]
+		panel(bounds)
+		label_at(bounds.position + Vector2(15, 37), str(slot + 1), 19)
+		if item >= 0:
+			item_sprite(bounds.position + Vector2(47, 9), item, Vector2(45, 45))
+		label_at(bounds.position + Vector2(106, 37), Balance.ITEM_NAMES[item] if item >= 0 else "Свободный слот", 16, 210)
+		if item >= 0:
+			panel(clear)
+			label_at(clear.position + Vector2(12, 36), "Очистить", 12, 55)
+	var back := Rect2(48, 488, 151, 50)
+	panel(back)
+	label_at(back.position + Vector2(15, 32), "К рюкзаку", 16)
+	draw_wrapped(Vector2(48, 551), "Слот запоминает тип предмета. Для экипировки берётся первый экземпляр.", 15, 412)
+
+func draw_quick_slot(key: int, at: Vector2) -> void:
+	var slot := QUICK_KEYS.find(key)
+	var item: int = game.quick_items[slot]
+	label_at(at + Vector2(6, 16), str(slot + 1), 12)
+	if item < 0:
+		label_at(at + Vector2(24, 43), "+", 26)
+		return
+	var quantity: int = game.item_count(item)
+	item_sprite(at + Vector2(12, 9), item, Vector2(40, 40), Color("78848c") if quantity == 0 else Color.WHITE)
+	label_at(at + Vector2(10, 58), "×%d" % quantity, 14, 46)
+	if item == throw_item:
+		draw_rect(Rect2(at + Vector2.ONE * 2, buttons[key].size - Vector2.ONE * 4), Color("ebc88e"), false, 2)
+
 func draw_inventory():
 	panel(INVENTORY_PANEL)
+	if quickbar_edit:
+		draw_quickbar_editor()
+		return
 	if upgrade_tab:
 		panel(Rect2(47, 147, 183, 43))
 		label_at(Vector2(56, 176), "Назад", 19)
@@ -978,13 +1104,13 @@ func draw_pack_details() -> void:
 		var difference: int = Balance.ITEM_POWER[chosen_item] - int(Balance.ITEM_POWER.get(current, 0))
 		details = locale.text("Смена оружия: %+d урона") % difference
 	label_at(Vector2(47, 527), details, 14, 414)
-	for index in range(3):
+	for index in range(4):
 		if index == 2 and game.base and (chosen_item < 2 or not game.plots.values().has(3)):
 			continue
 		var bounds := pack_action_bounds(index)
 		panel(bounds)
-		var caption: String = ["Надеть" if chosen_item >= Balance.Item.BLADE else "Применить", "Выбросить", "Улучшить" if game.base else "Кинуть"][index]
-		label_at(bounds.position + Vector2(9, 26), caption, 16, 114)
+		var caption: String = ["Надеть" if chosen_item >= Balance.Item.BLADE else "Применить", "Выбросить", "Улучшить" if game.base else "Кинуть", "В быстрый слот"][index]
+		label_at(bounds.position + Vector2(6, 25), caption, 13, 89)
 
 func draw_inventory_close() -> void:
 	panel(INVENTORY_CLOSE)
@@ -1516,7 +1642,9 @@ func draw_hud():
 	elif not game.base and notice == "Вылазка началась":
 		notice = "Коснитесь клетки, чтобы идти. Возврат — лестница или свиток."
 	var tutorial_active := not (main_menu or choosing or inventory_open or ability_open or subclass_open or bestiary_open or build_mode or selected != NO_PLOT)
-	if tutorial_active and pending_ability < 0 and game.last_save_error == OK and game.last_backup_error == OK and not game.save_write_locked:
+	if throw_item >= 0 and game.last_save_error == OK:
+		notice = game.message
+	if tutorial_active and throw_item < 0 and pending_ability < 0 and game.last_save_error == OK and game.last_backup_error == OK and not game.save_write_locked:
 		var tip := tutorial_tip()
 		if not tip.is_empty() and not (game.tall_grass.has(game.hero) or game.message.begins_with("Внезапный удар")):
 			notice = tip
@@ -1540,9 +1668,8 @@ func draw_hud():
 				draw_line(at + Vector2(31, y), at + Vector2(37, y), Color("9faeaf"))
 		elif key == KEY_T:
 			label_at(at + Vector2(23, 46), "?", 34)
-		elif key == KEY_H:
-			item_sprite(at + Vector2(13, 8), Balance.Item.POTION, Vector2(40, 40), Color("78848c") if buttons[key].disabled else Color.WHITE)
-			label_at(at + Vector2(43, 57), str(game.potions), 16)
+		elif key in QUICK_KEYS:
+			draw_quick_slot(key, at)
 		elif key == KEY_F:
 			var center := at + Vector2(34, 33)
 			draw_line(center + Vector2(-10, 12), center + Vector2(10, -10), Color("cfb286"), 4)
@@ -1972,6 +2099,7 @@ func activate_hero(loaded: Model, index: int, save_previous := true) -> void:
 	attribute_tab = false
 	storage_tab = false
 	upgrade_tab = false
+	quickbar_edit = false
 	touches.clear()
 	pinching = false
 	pointer_down = false
@@ -2615,7 +2743,7 @@ func draw_dungeon():
 			draw_circle(sprite_at + Vector2(26, 6), 3, Color("efbb70"))
 		if game.enemies[pos].get("windup", false):
 			draw_rect(Rect2(at + Vector2(3, 3), Vector2(26, 26)), Color("df725b"), false, 2)
-		if (attack_target != null and attack_target == enemy_id) or (pending_ability >= 0 and game.valid_ability_target(pending_ability, pos)):
+		if (attack_target != null and attack_target == enemy_id) or (pending_ability >= 0 and game.valid_ability_target(pending_ability, pos)) or (throw_item == Balance.Item.KNIFE and game.can_throw_at(pos)):
 			draw_arc(sprite_at + Vector2(16, 17), 17, 0.0, TAU, 28, Color("e8cc89"), 1.5)
 		if kind == 3:
 			draw_rect(Rect2(sprite_at + Vector2(6, 3), Vector2(20, 3)), Color("e1a962"))

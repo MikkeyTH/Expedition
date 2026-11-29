@@ -1270,6 +1270,42 @@ func check_scene():
 	journal_reload.save_path = scene.game.save_path
 	journal_reload.load_game()
 	verify(journal_reload.bestiary.get("0", 0) == 1, "Bestiary unlock was lost on reload")
+	verify(scene.game.quick_items == [Balance.Item.POTION, Balance.Item.KNIFE, -1], "Default quick slots were not restored")
+	scene.game.knives = 3
+	scene.game.potions = 2
+	scene.clock += 1.0
+	scene.command(KEY_3)
+	verify(scene.inventory_open and scene.inventory_page == 0, "Empty slot did not open the pack")
+	var knife_cell: int = scene.visible_pack_slots().find(Balance.Item.KNIFE)
+	tap.position = scene.overlay_offset() + scene.pack_bounds(knife_cell).get_center()
+	scene._unhandled_input(tap)
+	tap.position = scene.overlay_offset() + scene.pack_action_bounds(3).get_center()
+	scene._unhandled_input(tap)
+	verify(scene.quickbar_edit, "Quick slot assignment did not open")
+	tap.position = scene.overlay_offset() + scene.quickbar_clear(1).get_center()
+	scene._unhandled_input(tap)
+	tap.position = scene.overlay_offset() + scene.quickbar_row(2).get_center()
+	scene._unhandled_input(tap)
+	verify(not scene.quickbar_edit and scene.game.quick_items == [Balance.Item.POTION, -1, Balance.Item.KNIFE], "Quick slot clear or assignment failed")
+	journal_reload.load_game()
+	verify(journal_reload.quick_items == scene.game.quick_items, "Assigned quick slots did not persist")
+	scene.command(KEY_I)
+	scene.command(KEY_3)
+	verify(scene.throw_item == Balance.Item.KNIFE and scene.game.knives == 3, "Selecting a knife spent it before targeting")
+	scene.command(KEY_3)
+	verify(scene.throw_item == -1 and scene.game.knives == 3, "Canceling a throw spent a knife")
+	scene.command(KEY_3)
+	var knife_target: Vector2i = scene.game.hero + Vector2i.RIGHT
+	scene.game.tiles[knife_target] = true
+	scene.game.enemies[knife_target] = {"id": 78, "kind": 0, "hp": 1, "damage": 1}
+	scene.camera_cell = Vector2(0, 2)
+	tap.position = Vector2(scene.MAP_ORIGIN) + (Vector2(knife_target) + Vector2(0.5, 0.5) - scene.camera_cell) * scene.TILE
+	scene._unhandled_input(tap)
+	verify(scene.throw_item == -1 and scene.game.knives == 2 and not scene.game.enemies.has(knife_target), "Quick knife did not resolve as one targeted throw")
+	scene.clock += 2.0
+	scene.game.hp = 10
+	scene.command(KEY_1)
+	verify(scene.game.potions == 1 and scene.game.hp > 10, "Potion in the quick bar did not heal")
 	for slot in range(1, 3):
 		DirAccess.remove_absolute(scene.slot_path(slot))
 		DirAccess.remove_absolute(scene.slot_path(slot) + ".bak")
@@ -1277,5 +1313,5 @@ func check_scene():
 	DirAccess.remove_absolute(scene.game.save_path + ".bak")
 	scene.free()
 	if failures == 0:
-		print("PASS Godot scene: touch routing, evacuation, three character profiles, subclass preview and confirmation")
+		print("PASS Godot scene: touch routing, quick slots, evacuation, three profiles and subclass selection")
 	quit(int(failures > 0))
