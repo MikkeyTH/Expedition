@@ -570,7 +570,7 @@ func raise_attribute(index: int) -> bool:
 	return true
 
 func max_mana() -> int:
-	return 8 + specialization_bonus("mana") + Balance.class_bonus(hero_class, "mana") + trait_bonus(2) + 2 * int(attributes[4]) + 2 * int(extra_loadout().has(5)) + int(extra_loadout().has(9)) + (2 if companion_active and companion == 3 else 0)
+	return 8 + specialization_bonus("mana") + Balance.class_bonus(hero_class, "mana") + trait_bonus(2) + 2 * int(attributes[4]) + base_equipment_bonus(2) + (2 if companion_active and companion == 3 else 0)
 
 func ability_block(action: int) -> String:
 	if base:
@@ -694,7 +694,7 @@ func use_class_ability(target: Vector2i) -> void:
 func attack_power() -> int:
 	var equipped: Array = banked_hands if base else hands
 	var selected: int = equipped[0]
-	return Balance.attack_power(weapon, level, 0, false) + int(Balance.ITEM_POWER.get(selected, 0)) + relic_damage() + trait_bonus(0) + int(extra_loadout().has(1)) + int(extra_loadout().has(6)) + int(extra_loadout().has(7)) + (companion_rank() if companion_active and companion == 2 else 0)
+	return Balance.attack_power(weapon, level, 0, false) + int(Balance.ITEM_POWER.get(selected, 0)) + relic_damage() + trait_bonus(0) + base_equipment_bonus(0, false) + (companion_rank() if companion_active and companion == 2 else 0)
 
 func relic_damage() -> int:
 	if relic.is_empty() or not relic.equipped:
@@ -719,7 +719,7 @@ func relic_guard() -> int:
 	return bonus
 
 func max_hp():
-	return specialization_bonus("hp") + Balance.max_hp(level, perks[1], hero_class) + 3 * rebirths + 2 * int(extra_loadout().has(3))
+	return specialization_bonus("hp") + Balance.max_hp(level, perks[1], hero_class) + 3 * rebirths + base_equipment_bonus(3)
 func generate(seed_value = null):
 	if seed_value != null:
 		rng.seed = seed_value
@@ -794,7 +794,7 @@ func sight_open(pos: Vector2i) -> bool:
 	return tiles.has(pos) and doors.get(pos, true)
 
 func sight_radius() -> int:
-	return 6 + specialization_bonus("sight") + mini(4, int(attributes[5])) + int(extra_loadout().has(4))
+	return 6 + specialization_bonus("sight") + mini(4, int(attributes[5])) + base_equipment_bonus(4)
 
 func update_seen():
 	var radius := sight_radius()
@@ -1008,7 +1008,7 @@ func step(d:Vector2i):
 		var meeting := Encounters.index_of(live_feature(p))
 		var was_in_cover := tall_grass.has(hero)
 		hero = p
-		concealed_step = was_in_cover and not tall_grass.has(p) and extra_loadout().has(4)
+		concealed_step = was_in_cover and not tall_grass.has(p) and extra_loadout().get(4, -1) == 9
 		if tall_grass.has(p) and not was_in_cover:
 			message = "Высокая трава скрывает вас на расстоянии"
 		elif was_in_cover and not tall_grass.has(p) and message == "Высокая трава скрывает вас на расстоянии":
@@ -1338,9 +1338,17 @@ func toggle_item_protection(item: int) -> void:
 func protected_item(item: int) -> bool:
 	return protected_types.get(item, item >= Balance.Item.GREATSWORD)
 
+func base_equipment_bonus(stat: int, include_weapon := true) -> int:
+	var result := 0
+	for item in extra_loadout().values():
+		result += Equipment.base_stats(item)[stat]
+	if include_weapon:
+		var loadout: Array = banked_hands if base else hands
+		result += Equipment.base_stats(loadout[0])[stat]
+	return result
+
 func accessory_defense() -> int:
-	var slots := extra_loadout()
-	return int(slots.has(0)) + int(slots.has(2)) + trait_bonus(1) + specialization_bonus("guard")
+	return base_equipment_bonus(1) + trait_bonus(1) + specialization_bonus("guard")
 
 # Keep the serialized slot indices stable: index 1 is reserved for old saves.
 func merge_legacy_hands(loadout: Array, spare: Array, packed: Dictionary, traits: Dictionary, armor: Array, selected: int) -> int:
@@ -1363,7 +1371,7 @@ func merge_legacy_hands(loadout: Array, spare: Array, packed: Dictionary, traits
 	return int(item == Balance.Item.GREATSWORD)
 
 func equip_item(item: int) -> bool:
-	if item < Balance.Item.BLADE or item > Balance.Item.GREATSWORD or item_count(item) <= 0:
+	if (not Balance.ITEM_POWER.has(item) and item != Balance.Item.MAIL) or item_count(item) <= 0:
 		return false
 	var loadout: Array = banked_hands if base else hands
 	var armor: Array = equipment if base else worn
@@ -1412,7 +1420,7 @@ func item_action(item: int, action: String, target: Vector2i) -> bool:
 	if item_count(item) <= 0:
 		return false
 	if action == "use":
-		if item >= Equipment.FIRST_ITEM:
+		if item >= Equipment.FIRST_ITEM and not Balance.ITEM_POWER.has(item):
 			return equip_accessory(item)
 		if item >= Balance.Item.BLADE:
 			return equip_item(item)
@@ -1488,7 +1496,7 @@ func resolve_attack(target: Vector2i, damage: int, style: int, interrupts := fal
 		damage = maxi(1, damage - 2)
 	if surprise:
 		damage += maxi(1, damage / 2)
-		if extra_loadout().has(6) or extra_loadout().has(7):
+		if extra_loadout().get(6, -1) == 11 or extra_loadout().get(7, -1) == 11:
 			mana = mini(max_mana(), mana + 1)
 		message = "Внезапный удар · цель застигнута врасплох"
 	combat.append({"from": hero, "to": target, "damage": damage, "style": style, "hero_hit": false, "thrown": thrown, "surprise": surprise, "interrupts": interrupts,
@@ -1506,9 +1514,14 @@ func resolve_attack(target: Vector2i, damage: int, style: int, interrupts := fal
 		bestiary[entry] = int(bestiary.get(entry, 0)) + 1
 		if companion_active and companion > 0:
 			companion_xp[companion] = int(companion_xp.get(companion, 0)) + (3 if kind == 3 else 1)
-		if enemies[target].get("elite", false):
-			pending += 4
+		var is_elite: bool = enemy.get("elite", false)
+		if is_elite or (campaign_mode and kind == 3):
+			if is_elite:
+				pending += 4
 			var reward := 5 + rng.randi_range(0, 7)
+			if campaign_mode:
+				var pool := Equipment.BOSS_LOOT if kind == 3 else (Equipment.EARLY_LOOT if floor_no < 6 else Equipment.DEEP_LOOT)
+				reward = pool[rng.randi_range(0, pool.size() - 1)]
 			var stack: Dictionary = ground.get(target, {})
 			stack[reward] = stack.get(reward, 0) + 1
 			ground[target] = stack
@@ -1590,7 +1603,7 @@ func drink_potion() -> void:
 	change_item_count(Balance.Item.POTION, -1)
 	hp = mini(max_hp(), hp + potion_healing())
 	mana = mini(max_mana(), mana + practice_bonus(Progression.Practice.ALCHEMY))
-	if extra_loadout().has(9):
+	if extra_loadout().get(9, -1) == 12:
 		ward_turns = maxi(ward_turns, 2)
 	train(Progression.Practice.ALCHEMY)
 	potion_visual_tick += 1
@@ -2231,7 +2244,7 @@ func worker_limit() -> int:
 
 func forge_temper_cost(rank: int, item := -1) -> int:
 	var branch: int = town_specializations.get(3, -1)
-	var style := 0 if item in [Balance.Item.BLADE, Balance.Item.GREATSWORD] else 1
+	var style := 0 if Balance.ITEM_POWER.has(item) else 1
 	var discount := building_level(3) == 2 and (branch < 0 or branch == style)
 	return 3 + rank * 2 - 2 * int(discount)
 

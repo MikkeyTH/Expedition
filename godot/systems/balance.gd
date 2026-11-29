@@ -9,12 +9,17 @@ const BUILD_STONE := [0, 0, 2, 4, 5, 2]
 # Numeric codes are serialized in ground stacks. Keep existing values stable.
 enum Item { POTION = 0, KNIFE = 1, BLADE = 2, MAIL = 3, GREATSWORD = 4 }
 const Equipment = preload("res://systems/equipment.gd")
-const ITEM_NAMES := ["Лечебное зелье", "Метательный нож", "Клинок рубежа", "Кольчуга", "Двуручник хранителя"] + Equipment.NAMES
+static var ITEM_NAMES: Array = ["Лечебное зелье", "Метательный нож", "Клинок рубежа", "Кольчуга", "Двуручник хранителя"] + Equipment.names()
 const ITEM_DETAILS := ["Восстанавливает до 14 HP.", "При броске наносит 6 урона цели.", "Оружейная накладка · +2 урона.", "Броня · −1 входящего урона.", "Тяжёлый меч · +4 урона."] + Equipment.DETAILS
 const PACK_CAPACITY := 16
 const STACK_LIMIT := 5
 const ITEM_RARITY := ["Обычное", "Обычное", "Необычное", "Необычное", "Редкое", "Обычное", "Обычное", "Обычное", "Обычное", "Необычное", "Необычное", "Необычное", "Редкое"]
-const ITEM_POWER := {Item.BLADE: 2, Item.GREATSWORD: 4}
+const ITEM_POWER := {Item.BLADE: 2, Item.GREATSWORD: 4, 13: 2, 14: 3, 15: 1, 16: 5}
+
+static func rarity(item: int) -> String:
+	if item < ITEM_RARITY.size():
+		return ITEM_RARITY[item]
+	return "Редкое" if item in Equipment.BOSS_LOOT or item in Equipment.DEEP_LOOT else "Необычное"
 const CLASSES := ["Страж", "Следопыт", "Маг", "Дуэлянт", "Алхимик", "Хранитель"]
 const ATTACK_RANGE := [1, 5, 5, 1, 1, 1]
 # Class indices are saved. Starting equipment is granted only on the first choice.

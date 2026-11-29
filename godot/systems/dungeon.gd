@@ -2,6 +2,7 @@ extends RefCounted
 
 const Campaign = preload("res://systems/campaign.gd")
 const Stealth = preload("res://systems/stealth.gd")
+const Equipment = preload("res://systems/equipment.gd")
 const Traits = preload("res://systems/item_traits.gd")
 const Encounters = preload("res://systems/encounters.gd")
 const Depths = preload("res://systems/depths.gd")
@@ -116,9 +117,13 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 	var chest_pos := special.get_center() + Vector2i(1, -1)
 	var chests := {chest_pos: {"gold": Balance.CHEST_GOLD[tier - 1] + (8 if branch else 0), "item": roll_item(rng, chest_pool(tier, branch)), "opened": false}}
 	var traps := {}
+	if campaign:
+		var chest_items := Equipment.EARLY_LOOT if floor_no < 6 else Equipment.EARLY_LOOT + Equipment.DEEP_LOOT
+		if rng.randf() < 0.75:
+			chests[chest_pos].item = roll_item(rng, chest_items)
 	if reliquary:
 		chests[chest_pos].sealed = true
-		chests[chest_pos].item = roll_item(rng, [4, 9, 11, 12])
+		chests[chest_pos].item = roll_item(rng, Equipment.DEEP_LOOT if campaign else [4, 9, 11, 12])
 		var sentry: Vector2i = special.get_center() + Vector2i(-1, 1)
 		var guardian_species := zone * 2 + 1
 		add_enemy(enemies, sentry, Depths.role(guardian_species), floor_no, level, run_id)
@@ -177,6 +182,10 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 			loot[pos] = {"kind": loot.size() % 3, "count": rng.randi_range(3, 9) * tier}
 		elif ground.size() < 5 + int(branch):
 			var pool := [0, 1, 2, 3, 5, 6, 7, 8] if ground.is_empty() else [0, 1, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+			if campaign:
+				pool.append_array(Equipment.EARLY_LOOT)
+				if floor_no >= 6:
+					pool.append_array(Equipment.DEEP_LOOT)
 			var item := roll_item(rng, pool)
 			ground[pos] = {item: rng.randi_range(1, 3) if item == Balance.Item.KNIFE else 1}
 			if item >= 2:

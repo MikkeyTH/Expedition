@@ -502,6 +502,37 @@ func reachable_tiles(tiles: Dictionary, start: Vector2i) -> Dictionary:
 				frontier.append(neighbor)
 	return reached
 
+func check_new_items() -> void:
+	var game := Model.new()
+	game.save_path = "user://new-equipment-smoke.dat"
+	game.campaign_mode = true
+	game.prepare_campaign_home()
+	var ready_power := game.attack_power()
+	var ready_mana := game.max_mana()
+	game.give_pack_item(15, {})
+	verify(game.item_action(15, "use", game.hero) and game.attack_power() == ready_power + 1 and game.max_mana() == ready_mana + 2, "New hand weapon did not apply bonuses")
+	game.give_pack_item(28, {})
+	verify(game.item_action(28, "use", game.hero) and game.max_mana() == ready_mana + 6, "New necklace did not apply bonus")
+	game.give_pack_item(32, game.Traits.create(game.rng, "dragon-eye-smoke"))
+	verify(game.move_storage(32, false, 1, 0), "New artifact could not be moved to storage")
+	game.save_game()
+	var reloaded := Model.new()
+	reloaded.campaign_mode = true
+	reloaded.save_path = game.save_path
+	reloaded.load_game()
+	verify(reloaded.banked_hands[0] == 15 and reloaded.banked_accessory_slots.get(5) == 28 and reloaded.stored_trait(32, 0).get("uid") == "dragon-eye-smoke", "New gear failed to reload")
+	reloaded.start_run()
+	reloaded.floor_no = 10
+	reloaded.generate(7)
+	for pos in reloaded.enemies.keys():
+		if reloaded.enemies[pos].kind == 3:
+			reloaded.resolve_attack(pos, 999, 0)
+			var drops: Dictionary = reloaded.ground.get(pos, {})
+			verify(drops.keys().any(func(item): return item in reloaded.Equipment.BOSS_LOOT), "Campaign boss did not drop a new trophy")
+			break
+	DirAccess.remove_absolute(game.save_path)
+	DirAccess.remove_absolute(game.save_path + ".bak")
+
 func check_campaign() -> void:
 	var unarmored := Balance.campaign_incoming_damage(2, 1, 0, 0)
 	var mail := Balance.campaign_incoming_damage(2, 1, 1, 0)
@@ -576,6 +607,7 @@ func check_campaign() -> void:
 	DirAccess.remove_absolute(game.save_path + ".bak")
 
 func _initialize():
+	check_new_items()
 	var render = preload("res://main.gd")
 	var cardinal: float = render.duration_for_step(Vector2.RIGHT)
 	var diagonal: float = render.duration_for_step(Vector2.ONE)
@@ -651,7 +683,7 @@ func _initialize():
 			model.generate(seed_value)
 			verify(snapshot == model.floor_snapshot(), "Seed changed floor contents")
 			verify(reachable.size() == model.tiles.size() and model.tiles.keys().all(func(pos): return reachable.has(pos)), "Seed changed the layout")
-	verify(chest_items.size() >= 10 and ground_items.size() == Balance.ITEM_NAMES.size(), "Dungeon loot pools did not cover the expected range")
+	verify(chest_items.size() >= 10 and ground_items.size() == 13, "Dungeon loot pools did not cover the expected range")
 	model.floor_no = 1
 	model.hero = Vector2i(1, 1)
 	model.tall_grass.clear()

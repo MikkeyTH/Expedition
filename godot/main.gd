@@ -161,6 +161,10 @@ var ability_open := false
 var shop_page := 0
 var shop_item := 0
 var shop_copy := 0
+var merchant_page := 0
+const MERCHANT_PAGE_SIZE := 14
+const MERCHANT_PREV := Rect2(351, 206, 42, 23)
+const MERCHANT_NEXT := Rect2(418, 206, 42, 23)
 const STORAGE_PAGE_SIZE := 16
 const STORAGE_BACK := Rect2(47, 147, 183, 43)
 const STORAGE_ACTION := Rect2(48, 545, 416, 44)
@@ -1237,10 +1241,11 @@ func pack_bounds(index: int) -> Rect2:
 	return Rect2(46 + (index % columns) * width, 399 + floori(float(index) / columns) * 44, width - 4, 40)
 
 func resource_sprite(point: Vector2, kind: int, size: Vector2) -> void:
-	item_sprite(point, 15 if kind == 0 else 16 + kind, size)
+	item_sprite(point, 115 if kind == 0 else 116 + kind, size)
 
 func item_sprite(point: Vector2, item: int, size := Vector2(32, 32), tint := Color.WHITE, mirror := false) -> void:
-	var source := Rect2((item % 8) * ART_TILE, floori(item / 8.0) * ART_TILE, ART_TILE, ART_TILE)
+	var sprite := item - 100 if item >= 100 else (item + 11 if Equipment.NEW_ITEMS.has(item) else item)
+	var source := Rect2((sprite % 8) * ART_TILE, (sprite / 8) * ART_TILE, ART_TILE, ART_TILE)
 	draw_texture_rect_region(ITEM_ART, Rect2(point.round(), Vector2(-size.x, size.y) if mirror else size), source, tint)
 
 func draw_quickbar_editor() -> void:
@@ -1328,7 +1333,7 @@ func draw_inventory():
 		label_at(Vector2(49, 245), Balance.ITEM_NAMES[chosen_item], 17, 410)
 		label_at(Vector2(49, 269), describe_copy(chosen_item, chosen_copy), 15, 414)
 		var item: Dictionary = game.pack_trait(chosen_item, chosen_copy)
-		var stat := "урон" if chosen_item in [Balance.Item.BLADE, Balance.Item.GREATSWORD] else "защита"
+		var stat := "урон" if Balance.ITEM_POWER.has(chosen_item) else "защита"
 		var captions := [
 			"Уровень · +1 " + stat, "Заточка · +1 " + stat, "Сменить свойство", "Зачаровать · +1 " + stat,
 			"Руна · урон +1 или +2", "Камень · защита +1 или +2", "Извлечь вставку",
@@ -1388,24 +1393,25 @@ func draw_inventory():
 		label_at(Vector2(48, 518), "В этой категории нет предметов", 16, 416)
 	if not game.base and game.scroll > 0:
 		panel(PACK_SCROLL)
-		item_sprite(PACK_SCROLL.position + Vector2(6, 2), 20, Vector2(25, 25))
+		item_sprite(PACK_SCROLL.position + Vector2(6, 2), 120, Vector2(25, 25))
 		label_at(PACK_SCROLL.position + Vector2(40, 21), "Свиток возвращения ×1 · Использовать", 15, 367)
 	elif game.tutorial_step == 3 and not slots.is_empty():
 		draw_rect(pack_bounds(0).grow(2), Color("e7be79"), false, 2)
 		label_at(Vector2(49, 601), "Коснись предмета, чтобы увидеть действия", 15, 416)
 
 func draw_pack_details() -> void:
-	label_at(Vector2(47, 507), locale.text(Balance.ITEM_NAMES[chosen_item]) + " · " + locale.text(Balance.ITEM_RARITY[chosen_item]), 17, 266 if chosen_item >= Balance.Item.BLADE else 414)
+	label_at(Vector2(47, 507), locale.text(Balance.ITEM_NAMES[chosen_item]) + " · " + locale.text(Balance.rarity(chosen_item)), 17, 266 if chosen_item >= Balance.Item.BLADE else 414)
 	if chosen_item >= Balance.Item.BLADE:
 		panel(COMPARE)
 		label_at(COMPARE.position + Vector2(11, 25), "Сравнить", 15, 123)
-	var details: String = "Восстанавливает до %d HP." % game.potion_healing() if chosen_item == Balance.Item.POTION else Balance.ITEM_DETAILS[chosen_item]
-	if not game.pack_trait(chosen_item, chosen_copy).is_empty():
-		details = describe_copy(chosen_item, chosen_copy)
-	elif Balance.ITEM_POWER.has(chosen_item):
-		var current := wardrobe_item(0)
-		var difference: int = Balance.ITEM_POWER[chosen_item] - int(Balance.ITEM_POWER.get(current, 0))
-		details = locale.text("Смена оружия: %+d урона") % difference
+	var details: String = "Восстанавливает до %d HP." % game.potion_healing() if chosen_item == Balance.Item.POTION else (Equipment.item_detail(chosen_item) if Equipment.NEW_ITEMS.has(chosen_item) else Balance.ITEM_DETAILS[chosen_item])
+	if not Equipment.NEW_ITEMS.has(chosen_item):
+		if not game.pack_trait(chosen_item, chosen_copy).is_empty():
+			details = describe_copy(chosen_item, chosen_copy)
+		elif Balance.ITEM_POWER.has(chosen_item):
+			var current := wardrobe_item(0)
+			var difference: int = Balance.ITEM_POWER[chosen_item] - int(Balance.ITEM_POWER.get(current, 0))
+			details = locale.text("Смена оружия: %+d урона") % difference
 	label_at(Vector2(47, 527), details, 14, 265 if chosen_item >= Balance.Item.BLADE else 414)
 	for index in range(4):
 		if index == 2 and game.base and (chosen_item < 2 or not game.plots.values().has(3)):
@@ -1420,7 +1426,7 @@ func draw_equipment_comparison() -> void:
 	panel(back)
 	label_at(back.position + Vector2(10, 28), "К рюкзаку", 16)
 	draw_inventory_close()
-	var slot: int = 2 if chosen_item == Balance.Item.MAIL else (0 if chosen_item < Equipment.FIRST_ITEM else game.accessory_destination(chosen_item) + 3)
+	var slot: int = 2 if chosen_item == Balance.Item.MAIL else (0 if Balance.ITEM_POWER.has(chosen_item) else game.accessory_destination(chosen_item) + 3)
 	var current := wardrobe_item(slot)
 	var hand := slot == 0
 	var old := Equipment.bonuses(current, game.worn_traits().get(slot, {}), hand)
@@ -1487,12 +1493,12 @@ func wardrobe_name(item: int) -> String:
 	return Balance.ITEM_NAMES[item]
 
 func wardrobe_icon(point: Vector2, item: int, size: float) -> void:
-	var icons := {GearMark.BOW: 13, GearMark.STAFF: 14, GearMark.SEAL: 16}
+	var icons := {GearMark.BOW: 113, GearMark.STAFF: 114, GearMark.SEAL: 116}
 	if item != GearMark.EMPTY:
 		item_sprite(point, icons.get(item, item), Vector2.ONE * size)
 
 func held_gear(point: Vector2, item: int, size: float, tint: Color, frame: int, facing: int) -> void:
-	var columns := {Balance.Item.BLADE: 0, Balance.Item.GREATSWORD: 1, GearMark.BOW: 2, GearMark.STAFF: 3}
+	var columns := {Balance.Item.BLADE: 0, Balance.Item.GREATSWORD: 1, GearMark.BOW: 2, GearMark.STAFF: 3, 13: 4, 14: 5, 15: 6, 16: 7}
 	if not columns.has(item):
 		return
 	var grip_x: float = [0.72, 0.75, 0.70, 0.73, 0.75, 0.74][maxi(0, game.hero_class)]
@@ -1515,8 +1521,9 @@ func draw_equipped_hero(point: Vector2, size: float, frame: int, tint := Color.W
 		var shoulder := point + Vector2(0.42 if facing > 0 else 0.53, 0.43) * size
 		draw_rect(Rect2(shoulder.round(), Vector2(0.09, 0.11) * size), Color("66727c") * tint)
 		draw_rect(Rect2(shoulder.round(), Vector2(0.09, 0.035) * size), Color("c8d3d7") * tint)
-	if wardrobe_item(3) == 5:
-		item_sprite(point + Vector2(0.37, 0.05) * size, 5, Vector2.ONE * size * 0.28, tint, facing < 0)
+	var head := wardrobe_item(3)
+	if head != GearMark.EMPTY:
+		item_sprite(point + Vector2(0.37, 0.05) * size, head, Vector2.ONE * size * 0.28, tint, facing < 0)
 	held_gear(point, wardrobe_item(0), size, tint, frame, facing)
 
 func wardrobe_tap(at: Vector2) -> void:
@@ -1573,7 +1580,7 @@ func draw_gear_details() -> void:
 	elif item == GearMark.SEAL:
 		details = "Урон +%d · защита +%d" % [game.relic_damage(), game.relic_guard()]
 	elif item >= 0:
-		details = Balance.ITEM_DETAILS[item]
+		details = Equipment.item_detail(item) if Equipment.NEW_ITEMS.has(item) else Balance.ITEM_DETAILS[item]
 		var trait_slot := 0 if item == Balance.Item.GREATSWORD else gear_focus
 		affixes = game.worn_traits().get(trait_slot, {})
 	label_at(Vector2(47, 526), details, 13, 206)
@@ -1659,7 +1666,7 @@ func draw_development() -> void:
 		if perk_focus in [3, 8] and game.hero_class >= 0:
 			var card := Rect2(49, 404, 414, 150)
 			panel(card)
-			item_sprite(Vector2(59, 414), [3, 13, 14, 2, 0, 12][game.hero_class], Vector2(45, 45))
+			item_sprite(Vector2(59, 414), [3, 113, 114, 2, 0, 12][game.hero_class], Vector2(45, 45))
 			label_at(Vector2(111, 430), ClassTalents.NAMES[game.hero_class], 18, 333)
 			draw_wrapped(Vector2(111, 454), talent_detail(perk_focus), 15, 332)
 			label_at(Vector2(63, 524), "Ранг I" if perk_focus == 3 else "Ранг II · уровень 4", 15, 203)
@@ -2217,8 +2224,13 @@ func shop_tap(at: Vector2) -> void:
 			shop_page = page
 			return
 	if shop_page == 0:
-		for item in Balance.ITEM_NAMES.size():
-			if merchant_item_bounds(item).has_point(at):
+		if MERCHANT_PREV.has_point(at) or MERCHANT_NEXT.has_point(at):
+			var last_page := (Balance.ITEM_NAMES.size() - 1) / MERCHANT_PAGE_SIZE
+			merchant_page = clampi(merchant_page + (1 if MERCHANT_NEXT.has_point(at) else -1), 0, last_page)
+			return
+		for slot in MERCHANT_PAGE_SIZE:
+			var item := merchant_page * MERCHANT_PAGE_SIZE + slot
+			if item < Balance.ITEM_NAMES.size() and merchant_item_bounds(slot).has_point(at):
 				shop_copy = (shop_copy + 1) % game.item_count(item) if shop_item == item and game.item_count(item) > 1 else 0
 				shop_item = item
 				game.message = game.trade_block(item, 1, shop_copy)
@@ -2501,7 +2513,7 @@ func draw_shop() -> void:
 		var highlighted := shop_page == 2 and index < Forge.ACTIONS.size() and not Forge.block(game, index, shop_socket).is_empty()
 		var material_icon := 21 if shop_page == 1 and index in [5, 7] else (22 if shop_page == 1 and index in [6, 8] else (23 if shop_page == 4 and index == 1 else -1))
 		if material_icon >= 0:
-			item_sprite(bounds.position + Vector2(5, 6), material_icon, Vector2(25, 25))
+			item_sprite(bounds.position + Vector2(5, 6), 100 + material_icon, Vector2(25, 25))
 		var text_x := 35 if material_icon >= 0 else 6
 		label_at(bounds.position + Vector2(text_x, 26), rows[index], 15, bounds.size.x - text_x - 6, Color("a9adae") if highlighted else Color("f4e6c3"))
 	label_at(Vector2(45, 510), status, 14, 374)
@@ -2515,9 +2527,17 @@ func draw_shop_close() -> void:
 
 func draw_merchant() -> void:
 	draw_circle(Vector2(52, 218), 5, Color("ddb378"))
-	label_at(Vector2(64, 223), "Мира · %d золота" % game.gold, 17, 397)
-	for item in Balance.ITEM_NAMES.size():
-		var bounds := merchant_item_bounds(item)
+	label_at(Vector2(64, 223), "Мира · %d золота" % game.gold, 17, 271)
+	panel(MERCHANT_PREV)
+	panel(MERCHANT_NEXT)
+	label_at(MERCHANT_PREV.position + Vector2(13, 17), "‹", 18)
+	label_at(MERCHANT_NEXT.position + Vector2(13, 17), "›", 18)
+	label_at(Vector2(399, 223), str(merchant_page + 1), 14)
+	for slot in MERCHANT_PAGE_SIZE:
+		var item := merchant_page * MERCHANT_PAGE_SIZE + slot
+		if item >= Balance.ITEM_NAMES.size():
+			break
+		var bounds := merchant_item_bounds(slot)
 		panel(bounds)
 		if item == shop_item:
 			draw_rect(bounds, Color("dab287"), false, 2)
@@ -2593,7 +2613,7 @@ func draw_abilities():
 		var ready := problem.is_empty()
 		panel(bounds)
 		var icon_at := bounds.position + Vector2(6, 7)
-		item_sprite(icon_at, [2, 14, 3, 13, 12][action], Vector2(37, 37), Color.WHITE if ready else Color("818a92"))
+		item_sprite(icon_at, [2, 114, 3, 113, 12][action], Vector2(37, 37), Color.WHITE if ready else Color("818a92"))
 		label_at(bounds.position + Vector2(48, 20), ClassTalents.NAMES[maxi(0, game.hero_class)] if action == 0 else ABILITY_NAMES[action], 17, 251)
 		if not ready:
 			label_at(bounds.position + Vector2(308, 20), "Недоступно", 12, 98, Color("b3b9bd"))
