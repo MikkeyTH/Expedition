@@ -608,3 +608,5 @@ HP %d/%d · ур. %d|HP %d/%d · Lv. %d
 Взять|Take
 Цель повержена. Выберите броню или оружие. Золото и опыт входят в обе награды.|The target is defeated. Choose armor or a weapon. Both rewards also include gold and experience.
 Рюкзак заполнен · награда лежит рядом|Backpack full · reward dropped nearby
+Ясное видение|Clear sight
+Видны ловушки · −3 урона от плит|Reveals traps · −3 damage from pressure plates

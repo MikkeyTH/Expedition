@@ -1120,7 +1120,7 @@ func find_path(target: Vector2i) -> Array[Vector2i]:
 	return []
 
 func known_armed_trap(cell: Vector2i) -> bool:
-	return game.seen.has(cell) and game.traps.get(cell, false)
+	return game.trap_visible(cell) and game.traps.get(cell, false)
 
 func attribute_bounds(index: int) -> Rect2:
 	return Rect2(49, 265 + index * 30, 414, 28)
@@ -4208,7 +4208,7 @@ func update_decor() -> void:
 		decor_cells = DungeonDecor.plan(game.tiles, game.run_id, game.floor_no, game.exit_pos, game.stairs)
 
 func draw_dungeon_prop(at: Vector2, cell: Vector2i, theme: int) -> void:
-	if not decor_cells.has(cell) or game.features.has(cell) or game.doors.has(cell) or game.chests.has(cell) or game.traps.has(cell) or game.ground.has(cell) or game.loot.has(cell):
+	if not decor_cells.has(cell) or game.features.has(cell) or game.doors.has(cell) or game.chests.has(cell) or game.trap_visible(cell) or game.ground.has(cell) or game.loot.has(cell):
 		return
 	if game.campaign_mode and Campaign.is_boss(game.floor_no) and game.special_room.has_point(cell):
 		return
@@ -4347,7 +4347,7 @@ func draw_dungeon():
 					draw_line(at + Vector2(0, 16), at + Vector2(TILE, 16), accent, 2)
 			elif theme < 0 and game.special_room.has_point(pos):
 				draw_rect(Rect2(at, Vector2(32, 32)), Color("386c7840") if game.floor_no == 2 else Color("c19c6026"))
-			if game.traps.has(pos):
+			if game.trap_visible(pos):
 				var plate := Rect2(at + Vector2(8, 9), Vector2(16, 14))
 				draw_rect(plate, Color("36353a"))
 				draw_rect(plate, Color("ce926a") if game.traps[pos] else Color("696468"), false, 1)

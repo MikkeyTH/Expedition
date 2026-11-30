@@ -1083,6 +1083,9 @@ func enemy_arena_allows(to: Vector2i, enemy: Dictionary) -> bool:
 func enemy_can_step(from: Vector2i, to: Vector2i) -> bool:
 	return not locked_door(to) and legal(from, to) and (not enemies.has(from) or enemy_arena_allows(to, enemies[from]))
 
+func trap_visible(cell: Vector2i) -> bool:
+	return perks[Balance.CLEAR_VISION_PERK] > 0 and seen.has(cell) and traps.has(cell)
+
 func step(d:Vector2i):
 	var p=hero+d
 	if not legal(hero, p): return
@@ -1129,7 +1132,7 @@ func step(d:Vector2i):
 			message = "Найден ключ от тайника" if key == "vault_key" else "Найден ключ от сундука"
 		if traps.get(p, false):
 			traps[p] = false
-			var damage: int = maxi(1, Balance.TRAP_DAMAGE[mini(3, floor_no) - 1] - 3 * int(perks[7]))
+			var damage: int = maxi(1, Balance.TRAP_DAMAGE[mini(3, floor_no) - 1] - 3 * int(perks[Balance.CLEAR_VISION_PERK]))
 			hp -= damage
 			combat.clear()
 			combat.append({"from": p, "to": p, "damage": damage, "style": 0, "hero_hit": true})
@@ -2488,8 +2491,8 @@ func free_perks() -> int:
 func can_spend_perk(index: int) -> bool:
 	if index < 0 or index >= perks.size() or free_perks() <= 0:
 		return false
-	if index == 3:
-		return perks[3] == 0
+	if index == 3 or index == Balance.CLEAR_VISION_PERK:
+		return perks[index] == 0
 	if index == 8:
 		return perks[8] == 0 and perks[3] > 0 and level >= 4
 	return index < 3 or (perks[index] == 0 and perks[index - 3] >= (2 if index < 6 else 1))

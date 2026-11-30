@@ -967,6 +967,29 @@ func check_boss_telegraphs() -> void:
 	game.Turns.resolve_boss_attack(game, origin, boss, true, 0)
 	verify(game.hp < 30 and boss.boss_recovery == 1, "Standing in the enraged boss attack did not cause damage")
 
+func check_campaign_trap_placement() -> void:
+	var game := Model.new()
+	game.save_path = "user://trap-perk.dat"
+	game.level = 2
+	verify(game.can_spend_perk(Balance.CLEAR_VISION_PERK), "Clear sight was unavailable with the first perk point")
+	game.spend_perk(Balance.CLEAR_VISION_PERK)
+	verify(game.perks[Balance.CLEAR_VISION_PERK] == 1 and not game.can_spend_perk(Balance.CLEAR_VISION_PERK), "Clear sight was not learned exactly once")
+	game.campaign_mode = true
+	game.start_run()
+	for depth in [1, 31, 150]:
+		game.floor_no = depth
+		var footprints := {}
+		for seed_value in range(12):
+			game.generate(seed_value)
+			verify(game.traps.size() == 4 + mini(8, (depth - 1) / 15), "Missing randomly placed traps")
+			var cells: Array = game.traps.keys()
+			cells.sort()
+			footprints[cells.hash()] = true
+			for tile: Vector2i in cells:
+				verify(game.tiles.has(tile) and tile.distance_squared_to(game.exit_pos) >= 25 and tile.distance_squared_to(game.stairs) > 4, "Trap overlaps a stair")
+				verify(not game.features.has(tile) and not game.chests.has(tile) and not game.doors.has(tile) and (not game.Campaign.is_boss(depth) or not game.special_room.has_point(tile)), "Trap overlaps a feature or boss arena")
+		verify(footprints.size() == 12, "Trap placement did not vary with the seed")
+
 func check_campaign_floor_variety() -> void:
 	var dungeon = Model.Dungeon
 	var entrance := Vector2i(2, 2)
@@ -1125,6 +1148,7 @@ func _initialize():
 	check_weapon_preview()
 	check_boss_telegraphs()
 	check_campaign_floor_variety()
+	check_campaign_trap_placement()
 	check_hud_safe_area()
 	check_living_dungeon()
 	check_deep_loot()
@@ -2496,6 +2520,10 @@ func check_scene():
 	scene.game.doors.clear()
 	scene.game.enemies.clear()
 	scene.game.traps = {armed: true}
+	scene.game.perks[Balance.CLEAR_VISION_PERK] = 0
+	verify(not scene.game.trap_visible(armed) and armed in scene.find_path(goal), "Routing revealed a hidden trap")
+	scene.game.perks[Balance.CLEAR_VISION_PERK] = 1
+	verify(scene.game.trap_visible(armed), "Clear sight did not reveal the trap")
 	var safe_route: Array[Vector2i] = scene.find_path(goal)
 	verify(not safe_route.is_empty() and armed not in safe_route and safe_route.back() == goal, "Path did not detour around a known trap")
 	scene.game.tiles.erase(Vector2i(5, 5))

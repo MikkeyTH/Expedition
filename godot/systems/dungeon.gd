@@ -228,8 +228,9 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 		enemies[sentry].behavior = Depths.behavior(guardian_species)
 		enemies[sentry].reliquary_guard = true
 		enemies[sentry].elite = true
-	for offset in [Vector2i(-2, 1), Vector2i(2, 1)]:
-		traps[special.get_center() + offset] = true
+	if not campaign:
+		for offset in [Vector2i(-2, 1), Vector2i(2, 1)]:
+			traps[special.get_center() + offset] = true
 	if Campaign.is_boss(floor_no) if campaign else World.boss_at(route, floor_no):
 		add_enemy(enemies, special.get_center(), 3, floor_no, level, run_id)
 		enemies[special.get_center()]["storm"] = route == World.Route.ISLANDS
@@ -338,6 +339,7 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 			6, 8, 9: water = ["water_stream"]
 			_: water = ["water_pool"]
 		add_water(tiles, features, centers, [doors, chests, traps, ground, loot, grass, {exit_pos: true, stairs: true}], floor_no, water)
+		place_campaign_traps(traps, cells, tiles, exit_pos, stairs, floor_no, [doors, chests, loot, ground, features, grass, enemies, arena])
 	for enemy in enemies.values():
 		enemy.max_hp = enemy.hp
 	return {
@@ -347,6 +349,22 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 	}
 
 const CARDINAL := [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]
+
+static func place_campaign_traps(traps: Dictionary, shuffled_cells: Array, tiles: Dictionary, entrance: Vector2i, stairs: Vector2i, depth: int, reserved: Array) -> void:
+	var count := 4 + mini(8, (depth - 1) / 15)
+	for cell: Vector2i in shuffled_cells:
+		if cell.distance_squared_to(entrance) < 25 or cell.distance_squared_to(stairs) <= 4:
+			continue
+		if reserved.any(func(layer): return layer.has(cell)):
+			continue
+		var open_sides := 0
+		for direction in CARDINAL:
+			open_sides += int(tiles.has(cell + direction))
+		if open_sides < 3 or traps.keys().any(func(other): return cell.distance_squared_to(other) < 9):
+			continue
+		traps[cell] = true
+		if traps.size() == count:
+			return
 
 static func has_column_clearance(tiles: Dictionary, center: Vector2i) -> bool:
 	for y in range(-1, 2):
