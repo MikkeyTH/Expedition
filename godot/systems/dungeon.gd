@@ -1,5 +1,6 @@
 extends RefCounted
 
+const FirstDescent = preload("res://systems/first_descent.gd")
 const Hunts = preload("res://systems/hunts.gd")
 const Campaign = preload("res://systems/campaign.gd")
 const Stealth = preload("res://systems/stealth.gd")
@@ -214,7 +215,11 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 		var chest_items := Equipment.EARLY_LOOT if floor_no < 6 else Equipment.EARLY_LOOT + Equipment.DEEP_LOOT
 		if rng.randf() < 0.75:
 			chests[chest_pos].item = roll_item(rng, chest_items)
-	if reliquary and not (campaign and Campaign.is_boss(floor_no)):
+	if campaign and branch and floor_no == 6:
+		chests[chest_pos].item = 56
+		chests[chest_pos].item_trait = Traits.create(rng)
+		chests[chest_pos].item_trait.expedition = "shatter"
+	if reliquary and not (campaign and (Campaign.is_boss(floor_no) or (branch and floor_no == 6))):
 		chests[chest_pos].sealed = true
 		chests[chest_pos].item = roll_item(rng, Equipment.DEEP_LOOT if campaign else [4, 9, 11, 12])
 		var sentry: Vector2i = special.get_center() + Vector2i(-1, 1)
@@ -260,10 +265,13 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 		var cell = cells[i]
 		cells[i] = cells[j]
 		cells[j] = cell
+	var enemy_limit := 5 + tier * 2 + (2 if branch else 0) + (4 if campaign else 0)
+	if campaign and floor_no <= 3:
+		enemy_limit -= 2
 	for pos in cells:
 		if pos.distance_to(exit_pos) < 5 or pos == stairs or enemies.has(pos) or chests.has(pos) or traps.has(pos) or features.has(pos):
 			continue
-		if enemies.size() < 5 + tier * 2 + (2 if branch else 0) + (4 if campaign else 0) and not arena.has(pos):
+		if enemies.size() < enemy_limit and not arena.has(pos):
 			var species := zone * 2 + enemies.size() % 2
 			add_enemy(enemies, pos, Depths.role(species) if deep else enemies.size() % 3, floor_no, level, run_id)
 			if deep:
@@ -324,6 +332,7 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 			if tiles.has(cell) and cell not in [exit_pos, stairs] and not chests.has(cell) and not traps.has(cell) and not features.has(cell) and not doors.has(cell):
 				grass[cell] = true
 	if campaign:
+		FirstDescent.place(floor_no, tiles, features, exit_pos, stairs, [enemies, loot, ground, traps, doors, chests, grass])
 		Hunts.place(floor_no, tiles, features, exit_pos, stairs, [enemies, loot, ground, traps, doors, chests, grass, arena])
 		var wet_theme := floor_variant(run_id, floor_no, MATERIAL_COUNT, "materials")
 		var water: Array

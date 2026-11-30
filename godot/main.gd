@@ -13,6 +13,7 @@ const DUNGEON_BIOMES := ["Мшистые своды", "Подземные вод
 const DungeonLighting = preload("res://systems/dungeon_lighting.gd")
 var dungeon_lighting := DungeonLighting.new()
 const Contracts = preload("res://systems/contracts.gd")
+const FirstDescent = preload("res://systems/first_descent.gd")
 const Hunts = preload("res://systems/hunts.gd")
 const Encounters = preload("res://systems/encounters.gd")
 const Depths = preload("res://systems/depths.gd")
@@ -1829,6 +1830,8 @@ func describe_copy(item: int, copy: int) -> String:
 func describe_trait(instance: Dictionary) -> String:
 	if instance.is_empty():
 		return "Без свойств"
+	if FirstDescent.PERKS.has(instance.get("expedition")):
+		return FirstDescent.PERKS[instance.expedition]
 	return "%s +%d · ур. %d · заточка +%d%s" % [Traits.AFFIXES[instance.affix], instance.rank, instance.level, instance.temper, " · зачаровано" if instance.enchanted else ""]
 
 func town_floor(pos: Vector2i) -> bool:
@@ -2626,9 +2629,20 @@ func encounter_tap(at: Vector2) -> void:
 		return
 	for index in game.encounter_options(encounter_open):
 		if encounter_option_bounds(index).has_point(at):
+			var floor_before: int = game.floor_no
 			if game.resolve_encounter(encounter_open, index):
 				encounter_open = -1
-				play_combat()
+				if game.floor_no != floor_before:
+					route.clear()
+					route_paused = false
+					camera_panned = false
+					sliding = false
+					hero_display = Vector2(game.hero)
+					enemy_motion.clear()
+					effects.clear()
+					play_sound("transition")
+				else:
+					play_combat()
 				if game.base:
 					reset_town_after_route()
 			refresh()
@@ -2638,14 +2652,17 @@ func draw_encounter() -> void:
 	panel(Rect2(28, 146, 456, 409))
 	var index := encounter_open
 	var hunt := index == Hunts.ENCOUNTER
-	var order := Hunts.order(game.floor_no)
-	var dialogue: Array = game.hunt_dialogue() if hunt else [Encounters.TEXT[index], Encounters.OPTIONS[index]]
-	label_at(Vector2(47, 189), order[0] if hunt else Encounters.NAMES[index], 23, 360)
+	var descent := index == FirstDescent.ENCOUNTER
+	var dialogue: Array = game.first_descent_dialogue() if descent else (game.hunt_dialogue() if hunt else [Encounters.TEXT[index], Encounters.OPTIONS[index]])
+	label_at(Vector2(47, 189), game.encounter_name(index, game.hero), 23, 360)
 	panel(Rect2(414, 154, 52, 49))
 	label_at(Vector2(430, 188), "×", 25)
 	if hunt:
 		draw_hunt_npc(Vector2(53, 212), 88)
 		draw_wrapped(Vector2(156, 216), dialogue[0], 17, 303)
+	elif descent:
+		item_sprite(Vector2(56, 221), {2: 54, 5: 56, 8: 47}[game.floor_no], Vector2(70, 70))
+		draw_wrapped(Vector2(143, 211), dialogue[0], 16, 312)
 	elif index < 3:
 		encounter_sprite(Vector2(46, 205), index, 112)
 		draw_wrapped(Vector2(161, 216), dialogue[0], 17, 303)
@@ -4192,6 +4209,15 @@ func draw_dungeon():
 				"resonance_bell":
 					draw_rect(Rect2(at + Vector2(12, 9), Vector2(8, 15)), Color("a1744e"))
 					draw_rect(Rect2(at + Vector2(9, 21), Vector2(14, 4)), Color("d6aa67"))
+				"descent_cache", "descent_fork", "descent_spores":
+					var event_icon: int = {2: 54, 5: 56, 8: 47}[game.floor_no]
+					draw_rect(Rect2(at + Vector2(5, 5), Vector2(22, 22)), Color("30253a"))
+					draw_rect(Rect2(at + Vector2(5, 5), Vector2(22, 22)), Color("e4b579"), false, 2)
+					item_sprite(at + Vector2(4, 4), event_icon, Vector2(24, 24))
+				"descent_spores_active", "descent_spores_mark":
+					var warning := Rect2(at + Vector2.ONE * 2, Vector2.ONE * (TILE - 4))
+					draw_rect(warning, Color(0.68, 0.84, 0.32, 0.28 + 0.10 * sin(clock * 9)))
+					draw_rect(warning, Color("c5de82"), false, 2)
 				"hunt_offer", "hunt_active", "hunt_done", "hunt_paid":
 					draw_hunt_npc(at + Vector2(-7, -13), 44)
 					var state: String = game.features[pos]

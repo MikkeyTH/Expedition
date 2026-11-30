@@ -118,6 +118,7 @@ static func resolve(game) -> bool:
 		if ranged and dist <= 2 and game.enemy_can_step(p, retreat) and not game.enemies.has(retreat) and game.doors.get(retreat, true):
 			game.enemies.erase(p)
 			game.enemies[retreat] = e
+			game.trigger_enemy_plate(retreat)
 		elif ranged and e.get("aimed_shot", false):
 			e.shot_target = game.hero
 			game.message = "Заклинатель целится · покиньте отмеченную клетку"
@@ -205,6 +206,7 @@ static func move_investigating(game, from: Vector2i, to: Vector2i, enemy: Dictio
 	else:
 		game.enemies.erase(from)
 		game.enemies[to] = enemy
+		game.trigger_enemy_plate(to)
 		if enemy.get("hunt_target", false) and enemy.get("behavior", -1) == 5:
 			enemy.hunt_momentum = true
 
@@ -229,6 +231,7 @@ static func patrol(game, pos: Vector2i, enemy: Dictionary) -> void:
 		else:
 			game.enemies.erase(pos)
 			game.enemies[destination] = enemy
+			game.trigger_enemy_plate(destination)
 		return
 
 static func incoming(game, power: int) -> int:

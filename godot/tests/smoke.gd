@@ -746,6 +746,93 @@ func check_campaign() -> void:
 	DirAccess.remove_absolute(game.save_path)
 	DirAccess.remove_absolute(game.save_path + ".bak")
 
+func check_first_descent() -> void:
+	var game := Model.new()
+	game.save_path = "user://first-descent.dat"
+	game.campaign_mode = true
+	game.start_run()
+	for depth in [2, 5, 8]:
+		game.floor_no = depth
+		for sample in range(18):
+			game.generate(sample)
+			var tile: Variant = game.features.find_key(game.FirstDescent.EVENTS[depth])
+			var reached := reachable_tiles(game.tiles, game.exit_pos)
+			verify(tile is Vector2i and reached.has(tile), "First-descent encounter is absent or unreachable")
+	game.floor_no = 2
+	game.generate(17)
+	game.hero = game.features.find_key("descent_cache")
+	game.enemies.clear()
+	var count := game.item_count(54)
+	verify(game.resolve_encounter(game.FirstDescent.ENCOUNTER, 0), "Could not take the piercing crossbow")
+	verify(game.item_count(54) == count + 1 and game.pack_trait(54, count).get("expedition") == "pierce", "Crossbow lost its unique effect")
+	verify(not game.resolve_encounter(game.FirstDescent.ENCOUNTER, 0), "Cache reward was repeatable")
+	game.floor_no = 5
+	game.generate(17)
+	game.hero = game.features.find_key("descent_fork")
+	verify(game.resolve_encounter(game.FirstDescent.ENCOUNTER, 1) and game.floor_no == 6 and game.branch, "Crypt choice did not generate an alternate floor")
+	verify(game.chests.values().any(func(chest): return chest.get("item_trait", {}).get("expedition") == "shatter"), "Crypt lacked the special staff")
+	game.floor_no = 8
+	game.generate(17)
+	game.hero = game.features.find_key("descent_spores")
+	game.enemies.clear()
+	var before := game.run_experience
+	verify(game.resolve_encounter(game.FirstDescent.ENCOUNTER, 0), "Could not arm the spore chamber")
+	var loaded := Model.new()
+	loaded.campaign_mode = true
+	loaded.save_path = game.save_path
+	loaded.load_game()
+	verify(loaded.features.get(loaded.hero) == game.FirstDescent.SPORE_ACTIVE, "Spore telegraph did not survive reload")
+	for direction in [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]:
+		if loaded.legal(loaded.hero, loaded.hero + direction):
+			loaded.step(direction)
+			break
+	verify(loaded.run_experience == before + 8 and not loaded.features.values().has(game.FirstDescent.SPORE_ACTIVE), "Dodging the spore trial did not award experience")
+	loaded.turn()
+	verify(loaded.run_experience == before + 8, "Spore reward was repeatable")
+	var trap := Vector2i(1, 1)
+	loaded.enemies[trap] = {"kind": 0, "id": 100, "hp": 100}
+	loaded.traps[trap] = true
+	loaded.trigger_enemy_plate(trap)
+	verify(not loaded.traps[trap] and loaded.enemies[trap].hp < 100, "Plates did not damage enemy occupants")
+
+func check_descent_weapon_effects() -> void:
+	var game := Model.new()
+	game.save_path = "user://descent-weapons.dat"
+	game.campaign_mode = true
+	game.start_run()
+	game.hero = Vector2i(2, 2)
+	var primary := Vector2i(3, 2)
+	var secondary := Vector2i(4, 2)
+	game.tiles = {game.hero: true, primary: true, secondary: true}
+	game.traps.clear()
+	game.features.clear()
+	game.doors.clear()
+	game.enemies = {
+		primary: {"kind": 0, "id": 1, "hp": 100, "damage": 1, "facing": Vector2i.RIGHT},
+		secondary: {"kind": 0, "id": 2, "hp": 100, "damage": 1, "facing": Vector2i.RIGHT},
+	}
+	game.hands[0] = 54
+	var pierce := game.Traits.create(game.rng)
+	pierce.expedition = "pierce"
+	game.set_worn_trait(0, pierce)
+	game.resolve_attack(primary, 10, 1, false, false, 54)
+	verify(game.combat.any(func(hit): return hit.get("proc") == "Пробитие" and hit.to == secondary and hit.damage == 5), "Crossbow did not pierce the second target")
+	game.hands[0] = 56
+	var shatter := game.Traits.create(game.rng)
+	shatter.expedition = "shatter"
+	game.set_worn_trait(0, shatter)
+	game.enemies[primary].frozen_turns = 1
+	game.resolve_attack(primary, 10, 2, false, false, 56)
+	verify(game.combat[0].get("proc") == "Раскол" and game.combat[0].damage >= 15, "Staff did not shatter the frozen target")
+	game.hands[0] = Balance.Item.BLADE
+	var ambush := game.Traits.create(game.rng)
+	ambush.expedition = "ambush"
+	game.set_worn_trait(0, ambush)
+	game.enemies[primary].alert = false
+	game.enemies[primary].facing = Vector2i.RIGHT
+	game.resolve_attack(primary, 5, 0)
+	verify(game.combat[0].get("proc") == "Оглушение из засады", "Ambush blade did not stun")
+
 func check_boss_telegraphs() -> void:
 	var game := Model.new()
 	game.campaign_mode = true
@@ -917,6 +1004,8 @@ func _initialize():
 	verify(frames.size() == 8, "Hero gait did not use all eight frames")
 
 	check_campaign()
+	check_first_descent()
+	check_descent_weapon_effects()
 	check_boss_telegraphs()
 	check_campaign_floor_variety()
 	check_hud_safe_area()

@@ -112,6 +112,7 @@ var enchant_scrolls := 0
 var inserts := [[0, 0], [0, 0]]
 var forge_mastery := 0
 var auto_tidy := 0
+const FirstDescent = preload("res://systems/first_descent.gd")
 const Hunts = preload("res://systems/hunts.gd")
 const Campaign = preload("res://systems/campaign.gd")
 var campaign_mode := false
@@ -1113,7 +1114,7 @@ func step(d:Vector2i):
 		elif was_in_cover and not tall_grass.has(p) and message == "Высокая трава скрывает вас на расстоянии":
 			message = "Вы вышли из укрытия"
 		if meeting >= 0:
-			message = (Hunts.order(floor_no)[0] if meeting == Hunts.ENCOUNTER else Encounters.NAMES[meeting]) + " · коснитесь клетки ещё раз"
+			message = encounter_name(meeting, p) + " · коснитесь клетки ещё раз"
 		match features.get(p, ""):
 			"altar": message = "Алтарь · коснитесь клетки ещё раз"
 			"portal": message = "Портал · коснитесь клетки ещё раз"
@@ -1816,6 +1817,12 @@ func resolve_attack(target: Vector2i, damage: int, style: int, interrupts := fal
 		if extra_loadout().get(6, -1) == 11 or extra_loadout().get(7, -1) == 11:
 			mana = mini(max_mana(), mana + 1)
 		message = "Внезапный удар · цель застигнута врасплох"
+	var property: String = worn_traits().get(0, {}).get("expedition", "")
+	var shatter: bool = property == "shatter" and source_item == 56 and style == 2 and (enemy.get("frost", 0) > 0 or enemy.get("frozen_turns", 0) > 0)
+	if shatter:
+		damage += maxi(3, damage / 2)
+		enemy.erase("frost")
+		enemy.erase("frozen_turns")
 	combat.append({"from": hero, "to": target, "damage": damage, "style": style, "hero_hit": false, "thrown": thrown, "source_item": source_item, "surprise": surprise, "interrupts": interrupts,
 		"target_id": enemy.get("uid", enemy.id), "target_kind": enemy.kind, "target_species": enemy.get("boss_art", enemy.get("species", -1)), "target_facing": enemy.get("facing", Vector2i.RIGHT).x, "boss_name": enemy.get("boss_name", ""), "defeated": enemy.hp <= damage})
 	if not thrown:
@@ -1830,10 +1837,40 @@ func resolve_attack(target: Vector2i, damage: int, style: int, interrupts := fal
 			elif roll_equipment_effect("stun"):
 				enemy.frozen_turns = 1
 				combat[0].proc = "Оглушение"
+	if shatter:
+		combat[0].proc = "Раскол"
+	if property == "ambush" and surprise and hands[0] == Balance.Item.BLADE and enemy.kind != 3 and enemy.hp > damage:
+		enemy.frozen_turns = maxi(enemy.get("frozen_turns", 0), 2)
+		combat[0].proc = "Оглушение из засады"
 	enemies[target].hp -= damage
 	if enemies[target].hp <= 0:
 		defeat_enemy(target, style)
+	if property == "pierce" and source_item == 54 and style == 1 and not thrown:
+		var delta: Vector2i = target - hero
+		var direction := delta.sign()
+		if delta.x == 0 or delta.y == 0 or absi(delta.x) == absi(delta.y):
+			for distance in range(1, 3):
+				var second := target + direction * distance
+				if not sight_open(second) or not clear_sight(target, second) or not visible(second):
+					break
+				if enemies.has(second):
+					damage_dungeon_enemy(second, maxi(1, damage / 2), target, 1, "Пробитие")
+					break
 	turn(false)
+
+func damage_dungeon_enemy(cell: Vector2i, amount: int, from: Vector2i, style: int, cause: String) -> void:
+	var enemy: Dictionary = enemies[cell]
+	enemy.hp -= amount
+	combat.append({"from": from, "to": cell, "damage": amount, "style": style, "hero_hit": false,
+		"boss_name": enemy.get("boss_name", ""), "target_id": enemy.get("uid", enemy.id), "target_kind": enemy.kind,
+		"target_species": enemy.get("boss_art", enemy.get("species", -1)), "defeated": enemy.hp <= 0, "proc": cause})
+	if enemy.hp <= 0:
+		defeat_enemy(cell, style)
+
+func trigger_enemy_plate(cell: Vector2i) -> void:
+	if campaign_mode and Campaign.local_floor(floor_no) <= 10 and traps.get(cell, false):
+		traps[cell] = false
+		damage_dungeon_enemy(cell, Balance.TRAP_DAMAGE[mini(3, floor_no) - 1], cell, 0, "Враг наступил на плиту")
 
 func defeat_enemy(target: Vector2i, style := -1) -> void:
 	var enemy: Dictionary = enemies[target]
@@ -1905,6 +1942,7 @@ func turn(reset_combat := true):
 	session_trace.checkpoint(floor_no, "Обработка хода")
 	if reset_combat:
 		combat.clear()
+	resolve_spore_trial()
 	apply_clouds_at(hero)
 	chill_skip = not chill_skip if hero_status.get("frost", 0) > 0 else false
 	hp -= status_damage(hero_status)
@@ -1986,8 +2024,81 @@ func live_feature(pos: Vector2i) -> String:
 		return ""
 	return feature
 
+func encounter_name(index: int, cell: Vector2i) -> String:
+	if index == FirstDescent.ENCOUNTER:
+		return FirstDescent.TITLES.get(features.get(cell), "")
+	return Hunts.order(floor_no)[0] if index == Hunts.ENCOUNTER else Encounters.NAMES[index]
+
+func first_descent_dialogue() -> Array:
+	return FirstDescent.DIALOGUE.get(features.get(hero), [])
+
+func resolve_first_descent(option: int) -> bool:
+	match features.get(hero):
+		"descent_cache":
+			if option < 2:
+				var item := 54 if option == 0 else Balance.Item.BLADE
+				var profile := Traits.create(rng)
+				profile.expedition = "pierce" if option == 0 else "ambush"
+				if not can_take_item(item, profile):
+					message = "Рюкзак заполнен"
+					return false
+				give_pack_item(item, profile)
+				message = "Получено: " + Balance.ITEM_NAMES[item]
+			else:
+				hp = mini(max_hp(), hp + 10)
+				grant_descent_supply(Balance.Item.POTION)
+				message = "Перевязка: +10 здоровья, зелье получено"
+			features[hero] = "spent"
+			save_game()
+		"descent_fork":
+			if option == 2:
+				return true
+			if floors.has(floor_no + 1):
+				message = "Маршрут выбран. Используйте обычную лестницу."
+				return false
+			features[hero] = "spent"
+			enter_floor(floor_no + 1, false, option == 1)
+			message = "Боковая крипта · найдите сундук с посохом" if option == 1 else "Вы спустились по служебной лестнице"
+		"descent_spores":
+			if option == 1:
+				return true
+			features[hero] = FirstDescent.SPORE_ACTIVE
+			for offset in [Vector2i(-1, -1), Vector2i(-1, 1), Vector2i(1, -1), Vector2i(1, 1)]:
+				if tiles.has(hero + offset) and not features.has(hero + offset):
+					features[hero + offset] = FirstDescent.SPORE_MARK
+			message = "Споры поднимутся через ход · шагните прямо, не по диагонали"
+			save_game()
+	return true
+
+func grant_descent_supply(item: int) -> void:
+	if can_take_item(item):
+		give_pack_item(item, {})
+	else:
+		var stack: Dictionary = ground.get(hero, {})
+		stack[item] = int(stack.get(item, 0)) + 1
+		ground[hero] = stack
+
+func resolve_spore_trial() -> void:
+	if floor_no != 8 or not features.values().has(FirstDescent.SPORE_ACTIVE):
+		return
+	var hit: bool = features.get(hero, "") in [FirstDescent.SPORE_ACTIVE, FirstDescent.SPORE_MARK]
+	for cell in features.keys():
+		if features[cell] == FirstDescent.SPORE_ACTIVE:
+			features[cell] = "spent"
+		elif features[cell] == FirstDescent.SPORE_MARK:
+			features.erase(cell)
+	if hit:
+		hero_status.poison = maxi(3, hero_status.get("poison", 0))
+		message = "Споры отравили героя"
+	else:
+		record_experience(8)
+		grant_descent_supply(49)
+		message = "Споры позади · опыт +8 и зелье очищения"
+
 func encounter_index(cell: Vector2i) -> int:
 	var feature := live_feature(cell)
+	if FirstDescent.TITLES.has(feature):
+		return FirstDescent.ENCOUNTER
 	return Hunts.ENCOUNTER if feature in Hunts.NPC_STATES else Encounters.index_of(feature)
 
 func encounter_at_hero() -> int:
@@ -2048,6 +2159,8 @@ func resolve_hunt(option: int) -> bool:
 	return true
 
 func encounter_options(index: int) -> int:
+	if index == FirstDescent.ENCOUNTER:
+		return first_descent_dialogue()[1].size()
 	if index == Hunts.ENCOUNTER:
 		return hunt_dialogue()[1].size()
 	return 2 if index == 1 and (courier_following or courier_home) else Encounters.OPTIONS[index].size()
@@ -2055,6 +2168,8 @@ func encounter_options(index: int) -> int:
 func resolve_encounter(index: int, option: int) -> bool:
 	if base or index < 0 or index != encounter_at_hero() or option < 0 or option >= encounter_options(index):
 		return false
+	if index == FirstDescent.ENCOUNTER:
+		return resolve_first_descent(option)
 	if index == Hunts.ENCOUNTER:
 		return resolve_hunt(option)
 	if index == 3 and option == 1:
@@ -2197,7 +2312,7 @@ func enter_floor(number: int, ascending: bool, side_path := false):
 		ensure_zone_portal()
 		floors.erase(number)
 	else:
-		branch = side_path or (branch and not ascending)
+		branch = side_path or (not campaign_mode and branch and not ascending)
 		generate()
 	var landing: Vector2i = stairs if ascending else exit_pos
 	hero = landing
