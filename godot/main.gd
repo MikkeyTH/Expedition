@@ -1482,6 +1482,8 @@ func draw_pack_details() -> void:
 		panel(COMPARE)
 		label_at(COMPARE.position + Vector2(11, 25), "Сравнить", 15, 123)
 	var details: String = "Восстанавливает до %d HP." % game.potion_healing() if chosen_item == Balance.Item.POTION else (Equipment.item_detail(chosen_item) if Equipment.NEW_ITEMS.has(chosen_item) else Balance.ITEM_DETAILS[chosen_item])
+	if chosen_item == Balance.Item.KNIFE:
+		details = "Урон при броске: %d" % (game.throwing_damage() + game.specialization_bonus("knife") + game.practice_bonus(Progression.Practice.THROWING))
 	if Equipment.POTIONS.has(chosen_item):
 		details = ("Восстанавливает до %d HP цели" % game.potion_healing()) if chosen_item == Balance.Item.POTION else Equipment.potion_detail(chosen_item)
 	if not Equipment.NEW_ITEMS.has(chosen_item):
@@ -2927,10 +2929,12 @@ func draw_abilities():
 	var notes := [
 		ClassTalents.TIPS[maxi(0, game.hero_class)],
 		locale.text("Радиус: %d клеток · мана: %d") % [game.spark_range(), game.spark_cost()],
-		locale.text("Оберег: −2 урона · ходов: %d · мана: %d") % [game.ward_duration(), Progression.WARD_COST],
+		"Оберег: −%d урона · ходов: %d · мана: %d" % [game.ward_block(), game.ward_duration(), Progression.WARD_COST],
 		locale.text("Сейчас: %s. Тап меняет режим.") % mode,
 		companion_modes[game.companion_mode()],
 	]
+	if game.campaign_mode and game.hero_class == 4:
+		notes[0] = "Лечение до %d HP · 2 маны" % (4 + 3 * int(game.perks[3] > 0) + mini(15, game.level / 2))
 	for action in ABILITY_NAMES.size():
 		if (action == 3 and game.hero_class in [0, 3, 4, 5]) or (action == 1 and game.hero_class in [0, 3, 5]):
 			continue

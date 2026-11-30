@@ -594,8 +594,11 @@ func ability_block(action: int) -> String:
 				return "Перезарядка: %d ход." % power_cooldown
 			if hero_class == 2 and mana < 2 - int(perks[3] > 0):
 				return "Не хватает маны для рунного разряда"
-			if hero_class == 4 and hp >= max_hp() and mana >= max_mana():
-				return "Здоровье и мана уже полны"
+			if hero_class == 4:
+				if campaign_mode and mana < 2:
+					return "Настойка требует 2 маны"
+				if hp >= max_hp() and (campaign_mode or mana >= max_mana()):
+					return "Здоровье уже полное"
 		3:
 			if hero_class in [0, 3, 4, 5]:
 				return "Этот приём предназначен для бойцов дальнего боя"
@@ -650,7 +653,7 @@ func ability(action: int, target: Vector2i) -> bool:
 			train(2)
 			if specialization_bonus("bolt_ward") > 0:
 				ward_turns = maxi(ward_turns, specialization_bonus("bolt_ward"))
-			resolve_attack(target, 6 + int(attributes[3]) + specialization_bonus("bolt"), 2)
+			resolve_attack(target, spell_damage(6) + int(attributes[3]) + specialization_bonus("bolt"), 2)
 		2:
 			mana -= Progression.WARD_COST
 			ward_turns = ward_duration()
@@ -670,17 +673,17 @@ func use_class_ability(target: Vector2i) -> void:
 	match hero_class:
 		1:
 			train(Progression.Practice.BOW)
-			var cover_bonus := (3 + 2 * first) if tall_grass.has(hero) else 0
-			if cover_bonus > 0:
+			var cover_bonus := (3 + 2 * first) if tall_grass.has(hero) else int(campaign_mode) * 2
+			if tall_grass.has(hero):
 				enemies[target].marked = true
 			resolve_attack(target, attack_power() + int(attributes[1]) + cover_bonus, 1)
 		2:
 			mana -= 2 - first
 			train(Progression.Practice.MAGIC)
-			resolve_attack(target, 5 + int(attributes[3]), 2, true)
+			resolve_attack(target, spell_damage(7 if campaign_mode else 5) + int(attributes[3]), 2, true)
 		4:
-			hp = mini(max_hp(), hp + 4 + 3 * first)
-			mana = mini(max_mana(), mana + 1 + 2 * second)
+			hp = mini(max_hp(), hp + 4 + 3 * first + (mini(15, level / 2) if campaign_mode else 0))
+			mana = mana - 2 + second if campaign_mode else mini(max_mana(), mana + 1 + 2 * second)
 			message = ClassTalents.NAMES[4]
 			turn()
 		5:
@@ -709,7 +712,11 @@ func use_class_ability(target: Vector2i) -> void:
 func attack_power() -> int:
 	var equipped: Array = banked_hands if base else hands
 	var selected: int = equipped[0]
-	return Balance.attack_power(weapon, level, 0, false) + int(Balance.ITEM_POWER.get(selected, 0)) + relic_damage() + trait_bonus(0) + base_equipment_bonus(0, false) + (companion_rank() if companion_active and companion == 2 else 0)
+	var extra_growth: int = Balance.campaign_attack_growth(level) - int((level - 1) / 3.0) if campaign_mode else 0
+	return extra_growth + Balance.attack_power(weapon, level, 0, false) + int(Balance.ITEM_POWER.get(selected, 0)) + relic_damage() + trait_bonus(0) + base_equipment_bonus(0, false) + (companion_rank() if companion_active and companion == 2 else 0)
+
+func spell_damage(base_power: int) -> int:
+	return Balance.campaign_spell_power(base_power, level, attack_power()) if campaign_mode else base_power
 
 func relic_damage() -> int:
 	if relic.is_empty() or not relic.equipped:
@@ -762,12 +769,14 @@ func read_floor_features(record: Dictionary) -> void:
 			var old_depth := int(record.get("floor_no", floor_no))
 			var old_level := mini(int(record.get("level", level)), 8 + old_depth / 2) + maxi(0, (old_depth - 3) / 2)
 			enemy.max_hp = maxi(enemy.hp, Balance.enemy_stats(enemy.kind, old_level, mini(3, old_depth)).x)
-		if campaign_mode and not enemy.get("campaign_bulk", false):
+		if campaign_mode and enemy.get("balance_revision", 0) < Balance.CAMPAIGN_BALANCE_REVISION:
 			var depth := int(record.get("floor_no", floor_no))
-			var bonus := 18 if enemy.kind == 3 else (5 if depth <= 5 else 7)
-			enemy.hp += bonus
-			enemy.max_hp += bonus
-			enemy.campaign_bulk = true
+			var stats := Balance.campaign_enemy_stats(enemy.kind, depth, enemy.get("elite", false), enemy.get("reliquary_guard", false))
+			var fraction := float(enemy.hp) / maxf(1.0, float(enemy.max_hp))
+			enemy.hp = clampi(ceili(stats.x * fraction), 1, stats.x)
+			enemy.max_hp = stats.x
+			enemy.damage = stats.y
+			enemy.balance_revision = Balance.CAMPAIGN_BALANCE_REVISION
 	features = record.get("features", {}) if record.get("features") is Dictionary else {}
 	branch = record.get("branch", false) == true
 	ground_traits = record.get("ground_traits", {})
@@ -930,8 +939,6 @@ func return_base(success: bool, completed := false):
 		award_experience(earned)
 		if success:
 			campaign_entry = mini(floor_no + 1, Campaign.FLOORS - 9)
-		else:
-			campaign_entry = Campaign.region_start(campaign_entry)
 	var paid_contract := -1
 	if success and run_contract >= 0 and contract_progress >= Contracts.GOALS[run_contract]:
 		paid_contract = run_contract
@@ -1173,6 +1180,12 @@ func practice_bonus(skill: int) -> int:
 func spark_range() -> int:
 	return 5
 
+func ward_block() -> int:
+	return 2 + (floor_no / 25 if campaign_mode else 0)
+
+func brace_block() -> int:
+	return ward_block() + 1
+
 func spark_cost() -> int:
 	return Progression.BOLT_COST - practice_bonus(Progression.Practice.MAGIC)
 
@@ -1308,6 +1321,8 @@ func roll_equipment_effect(effect: String) -> bool:
 	equipped.append((banked_hands if base else hands)[0])
 	for item in equipped:
 		chance += int(Equipment.PROC_CHANCES.get(item, {}).get(effect, 0))
+	if campaign_mode:
+		chance = mini(chance, Balance.CAMPAIGN_PROC_CAPS.get(effect, 100))
 	return chance > 0 and rng.randi_range(1, 100) <= chance
 
 
@@ -1605,7 +1620,7 @@ func item_action(item: int, action: String, target: Vector2i) -> bool:
 		message = "Предмет оставлен на полу"
 		save_game()
 	elif item == 1 and enemies.has(target):
-		var knife_damage := Balance.KNIFE_DAMAGE + specialization_bonus("knife") + practice_bonus(Progression.Practice.THROWING)
+		var knife_damage := throwing_damage() + specialization_bonus("knife") + practice_bonus(Progression.Practice.THROWING)
 		train(Progression.Practice.THROWING)
 		attack(target, false, knife_damage)
 	else:
@@ -1690,7 +1705,9 @@ func apply_clouds_at(cell: Vector2i) -> void:
 			cleanse_status(enemies[cell])
 
 func status_damage(actor: Dictionary) -> int:
-	var damage := 2 * int(actor.get("poison", 0) > 0) + 3 * int(actor.get("fire", 0) > 0)
+	var depth_bonus := int(floor_no) / 40 if campaign_mode else 0
+	var damage := (2 + depth_bonus) * int(actor.get("poison", 0) > 0)
+	damage += (3 + depth_bonus) * int(actor.get("fire", 0) > 0)
 	for effect in ["poison", "fire", "frost", "invisible", "ward"]:
 		if actor.get(effect, 0) > 0:
 			actor[effect] -= 1
@@ -1742,7 +1759,7 @@ func resolve_attack(target: Vector2i, damage: int, style: int, interrupts := fal
 	if enemy.get("behavior", -1) == 3 and style == 1:
 		damage = maxi(1, damage - 2)
 	if surprise:
-		damage += maxi(1, damage / 2)
+		damage += maxi(1, damage / (3 if campaign_mode else 2))
 		if extra_loadout().get(6, -1) == 11 or extra_loadout().get(7, -1) == 11:
 			mana = mini(max_mana(), mana + 1)
 		message = "Внезапный удар · цель застигнута врасплох"
@@ -1769,7 +1786,7 @@ func defeat_enemy(target: Vector2i, style := -1) -> void:
 	var enemy: Dictionary = enemies[target]
 	var entry := Bestiary.key_for(enemy.kind, route_kind)
 	var kind: int = enemies[target].kind
-	if kind == 3 and route_kind == World.Route.FRONTIER and 1 not in recruited and egg == 0:
+	if kind == 3 and (campaign_mode or route_kind == World.Route.FRONTIER) and 1 not in recruited and egg == 0:
 		pending_egg = true
 	if kind == 3 and route_kind == World.Route.FRONTIER:
 		pending_frontier_clear = true
@@ -1798,8 +1815,9 @@ func defeat_enemy(target: Vector2i, style := -1) -> void:
 	advance_contract(Contracts.Kind.HUNT)
 	if style == 2:
 		mana = mini(max_mana(), mana + specialization_bonus("magic_kill_mana"))
-	pending += (15 if kind == 3 else 3 * mini(12, floor_no)) + 2 * int(perks[6])
-	record_experience(15 if kind == 3 and campaign_mode else (8 if kind == 3 else 2))
+	var gold_reward := Balance.campaign_defeat_gold(floor_no, kind == 3) if campaign_mode else (15 if kind == 3 else 3 * mini(12, floor_no))
+	pending += gold_reward + 2 * int(perks[6])
+	record_experience(Balance.campaign_defeat_xp(floor_no, kind == 3, is_elite) if campaign_mode else (8 if kind == 3 else 2))
 	message = ("Хранитель побеждён · чертёж найден" if pending_blueprint else "Мини-босс побеждён") if kind == 3 else "Враг побеждён"
 	if enemy.has("boss_name"):
 		message = "%s повержен · телепорт открыт" % enemy.boss_name
@@ -1870,8 +1888,11 @@ func upgrade_weapon() -> void:
 var potion_visual_tick := 0
 var brace_visual_tick := 0
 
+func throwing_damage() -> int:
+	return Balance.KNIFE_DAMAGE + ((int(level) - 1) / 3 if campaign_mode else 0)
+
 func potion_healing() -> int:
-	return Balance.POTION_HEAL + specialization_bonus("heal") + Balance.class_bonus(hero_class, "heal") + 6 * int(perks[4])
+	return Balance.POTION_HEAL + (mini(36, floor_no / 4) if campaign_mode and not base else 0) + specialization_bonus("heal") + Balance.class_bonus(hero_class, "heal") + 6 * int(perks[4])
 
 func drink_potion() -> void:
 	if base or potions <= 0 or hp >= max_hp():
@@ -2040,6 +2061,7 @@ func enter_floor(number: int, ascending: bool, side_path := false):
 	floor_no = number
 	if campaign_mode and number > highest_floor:
 		record_experience(4)
+		mana = mini(max_mana(), mana + 2)
 	highest_floor = maxi(highest_floor, number)
 	if run_contract == Contracts.Kind.SCOUT:
 		contract_progress = mini(highest_floor, Contracts.GOALS[run_contract])
@@ -2345,7 +2367,7 @@ func pay_materials(timber: int, rock: int, coins: int, metal := 0) -> bool:
 	return true
 
 func buy_price(item: int) -> int:
-	return int(Economy.BUY.get(item, 0)) - int(item == Balance.Item.KNIFE and courier_home)
+	return int(Economy.BUY.get(item, 0)) - int(item == Balance.Item.KNIFE and courier_home) - int(campaign_mode and item == Balance.Item.POTION)
 
 func trade_block(item: int, action: int, copy := 0) -> String:
 	if not base or item < 0 or item >= Balance.ITEM_NAMES.size() or action not in [0, 1, 2]:

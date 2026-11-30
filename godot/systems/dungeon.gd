@@ -216,6 +216,10 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 				if floor_no >= 6:
 					pool.append_array(Equipment.DEEP_LOOT)
 			var item := roll_item(rng, pool)
+			if campaign and ground.is_empty():
+				item = Balance.Item.POTION
+			elif campaign and ground.size() == 1 and floor_no % 2 == 0:
+				item = 41
 			ground[pos] = {item: rng.randi_range(1, 3) if item == Balance.Item.KNIFE else 1}
 			if not Equipment.is_supply(item):
 				ground_traits[pos] = {item: [Traits.create(rng, "%s:%d:%d:%d" % [run_id, floor_no, pos.x, pos.y])]}

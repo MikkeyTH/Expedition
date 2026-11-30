@@ -14,7 +14,7 @@ const ITEM_DETAILS := ["Восстанавливает до 14 HP.", "При б�
 const PACK_CAPACITY := 16
 const STACK_LIMIT := 5
 const ITEM_RARITY := ["Обычное", "Обычное", "Необычное", "Необычное", "Редкое", "Обычное", "Обычное", "Обычное", "Обычное", "Необычное", "Необычное", "Необычное", "Редкое"]
-const ITEM_POWER := {Item.BLADE: 2, Item.GREATSWORD: 4, 13: 2, 14: 3, 15: 1, 16: 5, 33: 3, 34: 4, 52: 2, 53: 4, 54: 5, 55: 7, 56: 3, 57: 5}
+const ITEM_POWER := {Item.BLADE: 2, Item.GREATSWORD: 4, 13: 2, 14: 3, 15: 1, 16: 5, 33: 3, 34: 4, 52: 2, 53: 4, 54: 3, 55: 6, 56: 3, 57: 5}
 
 static func rarity(item: int) -> String:
 	if item < ITEM_RARITY.size():
@@ -102,5 +102,34 @@ static func incoming_damage(power: int, mail: bool, hero_class: int, defense: in
 static func campaign_incoming_damage(power: int, floor_no: int, armor: int, block: int) -> int:
 	var force := power + (2 if floor_no < 6 else 3)
 	var absorbed := mini(maxi(0, armor), force * 55 / 100)
-	var depth_pressure := (floor_no - 2) / 3 + force / 5 if floor_no >= 6 else 2
+	var depth_pressure := maxi(2, force * 38 / 100)
 	return maxi(1, maxi(force - absorbed, depth_pressure) - block)
+
+
+# Campaign enemies scale with depth so gaining levels still makes a floor easier.
+const CAMPAIGN_BALANCE_REVISION := 1
+const CAMPAIGN_PROC_CAPS := {"dodge": 32, "leech": 38, "stun": 25, "freeze": 26}
+
+static func campaign_enemy_stats(kind: int, floor_no: int, elite: bool, vault_guard: bool) -> Vector2i:
+	if kind == 3:
+		return Vector2i(48 + 3 * floor_no, 5 + floor_no / 7)
+	var health := 13 + floor_no * 6 / 5 + kind * 2
+	var damage := 2 + floor_no / 7 + int(kind != 1)
+	if elite:
+		health += 5 + health / 4
+		damage += 1
+	if vault_guard:
+		health += 3
+	return Vector2i(health, damage)
+
+static func campaign_attack_growth(level: int) -> int:
+	return maxi(0, level - 1)
+
+static func campaign_spell_power(base_power: int, level: int, weapon_power: int) -> int:
+	return base_power + campaign_attack_growth(level) + maxi(0, weapon_power - START_WEAPON) / 3
+
+static func campaign_defeat_xp(floor_no: int, boss: bool, elite: bool) -> int:
+	return (16 + floor_no / 6) if boss else (2 + floor_no / 25 + int(elite))
+
+static func campaign_defeat_gold(floor_no: int, boss: bool) -> int:
+	return (18 + floor_no / 5) if boss else (2 + mini(10, floor_no / 4))
