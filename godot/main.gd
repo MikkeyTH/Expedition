@@ -7,6 +7,8 @@ const TOWN_ART = preload("res://art/town_48.png")
 const STEALTH = preload("res://systems/stealth.gd")
 const GRASS_ART = preload("res://art/tall_grass_48.png")
 const CRYPT_ART = preload("res://art/crypt_48.png")
+const DUNGEON_BIOME_ART = preload("res://art/dungeon_biomes_48.png")
+const DUNGEON_BIOMES := ["Мшистые своды", "Подземные воды", "Старая шахта", "Грибные сады", "Мозаичный храм", "Пепельные склепы", "Расколотый базальт", "Ледяные гроты", "Кирпичные руины", "Хрустальная жила", "Корневые пещеры", "Мраморные дворы"]
 const DungeonLighting = preload("res://systems/dungeon_lighting.gd")
 var dungeon_lighting := DungeonLighting.new()
 const Contracts = preload("res://systems/contracts.gd")
@@ -2328,7 +2330,8 @@ func draw_hud():
 	if is_portrait() and (not game.base or death_replay()):
 		location = locale.text("Этаж %d · %s") % [game.floor_no, locale.text(World.biome(game.route_kind, game.floor_no))]
 	if game.campaign_mode:
-		location = "Дом-пещера" if game.base else ("%d/50 · %s" % [Campaign.local_floor(game.floor_no), Campaign.REGIONS[Campaign.region(game.floor_no)]])
+		var theme := Model.Dungeon.floor_variant(game.run_id, game.floor_no, Model.Dungeon.MATERIAL_COUNT, "materials")
+		location = "Дом-пещера" if game.base else ("%d/50 · %s" % [Campaign.local_floor(game.floor_no), DUNGEON_BIOMES[theme]])
 	label_at(Vector2(location_x, 28), location, 19, location_width)
 	var status: String
 	if game.base:
@@ -3965,6 +3968,10 @@ func draw_water(at: Vector2, cell: Vector2i, seed_value: int) -> void:
 		var shimmer := 0.18 + sin(drift / 19.0 * PI) * 0.35
 		draw_line(line, line + Vector2(4 + ripple, 0), Color(0.62, 0.87, 0.85, shimmer), 1)
 
+func draw_dungeon_biome(at: Vector2, theme: int, variant: int, wall := false) -> void:
+	var source := Rect2(variant * ART_TILE, (theme * 2 + int(wall)) * ART_TILE, ART_TILE, ART_TILE)
+	draw_texture_rect_region(DUNGEON_BIOME_ART, Rect2(at, Vector2.ONE * TILE), source)
+
 func draw_dungeon():
 	draw_set_transform(map_origin() * (1.0 - dungeon_scale), 0, Vector2.ONE * dungeon_scale)
 	draw_rect(Rect2(map_origin(), view_cells() * TILE), DungeonLighting.SHADE)
@@ -3986,6 +3993,7 @@ func draw_dungeon():
 		themed_floor = 11
 	elif game.route_kind == World.Route.ABYSS:
 		themed_floor = 13
+	var theme := Model.Dungeon.floor_variant(game.run_id, game.floor_no, Model.Dungeon.MATERIAL_COUNT, "materials") if game.campaign_mode else -1
 	var lamps: Array[Vector2i] = []
 	for y in range(first.y, last.y):
 		for x in range(first.x, last.x):
@@ -3994,9 +4002,15 @@ func draw_dungeon():
 				continue
 			var at := tile_position(pos)
 			var terrain_hash := x * 17 + y * 31 + x * y * 5
+			var variant := posmod(hash(Vector3i(x, y, game.floor_no)), 12)
+			var material_variant := 0 if variant < 5 else 1 + variant % 3
 			if not game.tiles.has(pos):
+				if theme >= 0 and (game.tiles.has(pos + Vector2i.UP) or game.tiles.has(pos + Vector2i.LEFT) or game.tiles.has(pos + Vector2i.RIGHT)):
+					draw_dungeon_biome(at, theme, material_variant, true)
 				if game.tiles.has(pos + Vector2i.DOWN):
-					if mushroom_gallery:
+					if theme >= 0:
+						draw_dungeon_biome(at, theme, material_variant, true)
+					elif mushroom_gallery:
 						retro_room_tile(at, posmod(terrain_hash, 8), 3)
 					elif mossy_caves:
 						pixel_a_tile(at, posmod(terrain_hash, 8), 1)
@@ -4006,11 +4020,11 @@ func draw_dungeon():
 						lamps.append(pos)
 					elif posmod(terrain_hash, 5) == 1:
 						world_sprite(at, 3, 6)
-				if game.tiles.has(pos + Vector2i.UP):
+				if theme < 0 and game.tiles.has(pos + Vector2i.UP):
 					crypt_sprite(at, 8, biome)
-				if game.tiles.has(pos + Vector2i.RIGHT):
+				if theme < 0 and game.tiles.has(pos + Vector2i.RIGHT):
 					crypt_sprite(at, 5, biome)
-				if game.tiles.has(pos + Vector2i.LEFT):
+				if theme < 0 and game.tiles.has(pos + Vector2i.LEFT):
 					crypt_sprite(at, 5, biome, true)
 				continue
 			var material := [0, 2, 1, 3][biome] as int
@@ -4020,19 +4034,21 @@ func draw_dungeon():
 				material = 1
 			elif themed_floor == 13:
 				material = 3
-			if mushroom_gallery:
+			if theme >= 0:
+				draw_dungeon_biome(at, theme, material_variant)
+			elif mushroom_gallery:
 				retro_room_tile(at, posmod(terrain_hash, 8), 2)
 			elif mossy_caves:
 				pixel_a_tile(at, posmod(terrain_hash, 8), 0)
 			else:
 				draw_material(at, pos, material, Color("ded0bc") if material == 1 else Color.WHITE)
 			var vegetation := sin(x * 0.72 + y * 0.42) + sin(y * 0.86 - x * 0.48)
-			if mushroom_gallery and posmod(terrain_hash, 7) == 0 and not game.features.has(pos) and not game.doors.has(pos) and not game.chests.has(pos) and pos not in [game.exit_pos, game.stairs]:
+			if (theme == 3 or (theme < 0 and mushroom_gallery)) and posmod(terrain_hash, 7) == 0 and not game.features.has(pos) and not game.doors.has(pos) and not game.chests.has(pos) and pos not in [game.exit_pos, game.stairs]:
 				retro_room_tile(at, posmod(terrain_hash, 4), 4)
 			if game.tall_grass.has(pos):
 				draw_grass(at, pos, false)
 				draw_grass(at, pos, true)
-			elif vegetation > 0.73 and pos not in [game.exit_pos, game.stairs] and not game.doors.has(pos):
+			elif (theme in [-1, 0, 2, 3, 10]) and vegetation > 0.73 and pos not in [game.exit_pos, game.stairs] and not game.doors.has(pos):
 				crypt_sprite(at, 6 if vegetation > 1.2 else 7, biome)
 			elif posmod(terrain_hash, 19) == 5:
 				world_sprite(at, 5, 6)
@@ -4052,9 +4068,9 @@ func draw_dungeon():
 					draw_rect(Rect2(at + Vector2(15, 15), Vector2(3, 3)), Color("f6ca83"))
 			if pos == game.exit_pos or pos == game.stairs:
 				world_sprite(at, 0 if pos == game.exit_pos else 1, 6)
-			if has_zone_tint:
+			if has_zone_tint and theme < 0:
 				draw_rect(Rect2(at, Vector2.ONE * TILE), zone_tint)
-			if game.special_room.has_point(pos):
+			if theme < 0 and game.special_room.has_point(pos):
 				draw_rect(Rect2(at, Vector2(32, 32)), Color("386c7840") if game.floor_no == 2 else Color("c19c6026"))
 			if game.traps.has(pos):
 				var plate := Rect2(at + Vector2(8, 9), Vector2(16, 14))

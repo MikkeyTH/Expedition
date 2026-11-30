@@ -18,16 +18,49 @@ const CAMPAIGN_LAYOUTS := [
 	{"name": "Зал с боковыми криптами", "centers": [Vector2i(5, 6), Vector2i(17, 13), Vector2i(18, 4), Vector2i(6, 21), Vector2i(19, 23), Vector2i(29, 6), Vector2i(30, 21)], "edges": [[0,1],[1,2],[1,3],[1,4],[1,5],[1,6]]},
 	{"name": "Ступенчатые гроты", "centers": [Vector2i(5, 5), Vector2i(8, 15), Vector2i(6, 23), Vector2i(17, 21), Vector2i(19, 13), Vector2i(20, 4), Vector2i(30, 7), Vector2i(31, 17), Vector2i(31, 23)], "edges": [[0,1],[1,2],[2,3],[3,4],[4,5],[5,6],[6,7],[7,8]]},
 	{"name": "Двойные своды", "centers": [Vector2i(5, 5), Vector2i(15, 6), Vector2i(27, 5), Vector2i(31, 12), Vector2i(28, 22), Vector2i(17, 21), Vector2i(6, 22), Vector2i(6, 13), Vector2i(18, 13)], "edges": [[0,1],[1,2],[2,3],[3,4],[4,5],[5,6],[6,7],[7,0],[7,8],[8,3]]},
+	{"name": "Тронный неф", "centers": [Vector2i(5, 5), Vector2i(17, 5), Vector2i(29, 5), Vector2i(17, 13), Vector2i(6, 21), Vector2i(17, 22), Vector2i(30, 22)], "edges": [[0,1],[1,2],[1,3],[3,4],[3,5],[3,6],[4,5],[5,6]]},
+	{"name": "Змеиные расщелины", "centers": [Vector2i(4, 5), Vector2i(11, 5), Vector2i(12, 13), Vector2i(5, 21), Vector2i(17, 22), Vector2i(23, 14), Vector2i(24, 5), Vector2i(32, 10), Vector2i(31, 21)], "edges": [[0,1],[1,2],[2,3],[3,4],[4,5],[5,6],[6,7],[7,8]]},
+	{"name": "Дворы с колоннами", "centers": [Vector2i(5, 6), Vector2i(11, 13), Vector2i(13, 22), Vector2i(25, 6), Vector2i(25, 15), Vector2i(31, 22)], "edges": [[0,1],[1,2],[1,4],[2,4],[3,4],[4,5]]},
+	{"name": "Двойная спираль", "centers": [Vector2i(4, 5), Vector2i(13, 5), Vector2i(27, 5), Vector2i(31, 13), Vector2i(26, 23), Vector2i(13, 23), Vector2i(5, 19), Vector2i(13, 14), Vector2i(22, 13)], "edges": [[0,1],[1,2],[2,3],[3,4],[4,5],[5,6],[6,7],[7,8],[8,3]]},
+	{"name": "Каменные острова", "centers": [Vector2i(5, 6), Vector2i(18, 6), Vector2i(30, 7), Vector2i(5, 19), Vector2i(17, 20), Vector2i(30, 21)], "edges": [[0,1],[0,3],[1,2],[2,5],[3,4],[4,5]]},
 ]
 
 const STREAM_SHAPE := [Vector2i(-3, -1), Vector2i(-2, -1), Vector2i(-1, -1), Vector2i(-1, 0),
 	Vector2i(0, 0), Vector2i(1, 0), Vector2i(1, 1), Vector2i(2, 1), Vector2i(3, 1)]
 const POOL_SHAPE := [Vector2i(-1, -1), Vector2i(0, -1), Vector2i(1, -1), Vector2i(-2, 0),
 	Vector2i(-1, 0), Vector2i(0, 0), Vector2i(1, 0), Vector2i(2, 0), Vector2i(-1, 1), Vector2i(0, 1), Vector2i(1, 1)]
+const MATERIAL_COUNT := 12
 const WATER_KINDS := ["clean_water", "water_pool", "water_stream"]
 
-static func add_water(tiles: Dictionary, features: Dictionary, anchors: Array, reserved: Array, depth: int) -> void:
-	var kinds := ["water_stream", "water_pool"] if depth % 2 == 1 else ["water_pool", "water_stream"]
+# Independent decks keep adjacent floors distinct and are reproducible after a reload.
+static func floor_variant(run_id: String, floor_no: int, count: int, salt: String) -> int:
+	var step := floor_no - 1
+	var bucket := step / count
+	var rng := RandomNumberGenerator.new()
+	rng.seed = ("%s/%s/%d" % [run_id, salt, bucket]).hash()
+	var order := range(count)
+	for i in range(count - 1, 0, -1):
+		var other := rng.randi_range(0, i)
+		var value: int = order[i]
+		order[i] = order[other]
+		order[other] = value
+	var parity := int(("%s/%s" % [run_id, salt]).hash() % 2)
+	for endpoint in [0, count - 1]:
+		var required := parity if endpoint == 0 else 1 - parity
+		if order[endpoint] % 2 == required:
+			continue
+		for i in range(1, count - 1):
+			if order[i] % 2 == required:
+				var swapped: int = order[i]
+				order[i] = order[endpoint]
+				order[endpoint] = swapped
+				break
+	return order[step % count]
+
+
+static func add_water(tiles: Dictionary, features: Dictionary, anchors: Array, reserved: Array, depth: int, kinds := []) -> void:
+	if kinds.is_empty():
+		kinds = ["water_stream", "water_pool"] if depth % 2 == 1 else ["water_pool", "water_stream"]
 	for kind in kinds:
 		var placed := false
 		var shape: Array = STREAM_SHAPE if kind == "water_stream" else POOL_SHAPE
@@ -62,12 +95,10 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 	var centers := [Vector2i(4, 4), Vector2i(12, 4), Vector2i(20, 4), Vector2i(4, 13), Vector2i(12, 13), Vector2i(20, 14)]
 	var layout_index := -1
 	if campaign:
-		# Floors in a five-floor group use different layouts, even with unlucky rolls.
-		var seed_offset := posmod(run_id.hash(), CAMPAIGN_LAYOUTS.size())
-		layout_index = posmod(seed_offset + floor_no - 1 + (floor_no - 1) / 10, CAMPAIGN_LAYOUTS.size())
+		layout_index = floor_variant(run_id, floor_no, CAMPAIGN_LAYOUTS.size(), "layout")
 		var layout: Dictionary = CAMPAIGN_LAYOUTS[layout_index]
 		centers = layout.centers.duplicate()
-		neighbors = layout.edges
+		neighbors = layout.edges.duplicate()
 	var tier := mini(3, floor_no)
 	var deep := route == World.Route.CAVERNS and (floor_no > 3 or campaign)
 	var zone := Depths.zone(Campaign.local_floor(floor_no) if campaign else floor_no)
@@ -86,24 +117,39 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 	elif not campaign and (route != World.Route.CAVERNS or terrain_rng.randf() < 0.7):
 		# Removing one edge from the two loops leaves all six rooms connected.
 		neighbors.remove_at(terrain_rng.randi_range(0, neighbors.size() - 1))
+	var mirror_y := campaign and terrain_rng.randi_range(0, 1) == 0
+	var mirror_x := campaign and terrain_rng.randi_range(0, 1) == 0
 	for index in range(centers.size()):
-		if campaign and floor_no % 2 == 0:
+		if mirror_y:
 			centers[index].y = H - 1 - centers[index].y
-		var jitter := 2 if campaign else 1
+		if mirror_x:
+			centers[index].x = W - 1 - centers[index].x
+		var jitter := 3 if campaign else 1
 		centers[index] += Vector2i(terrain_rng.randi_range(-jitter, jitter), terrain_rng.randi_range(-jitter, jitter))
 		if campaign:
 			centers[index] = centers[index].clamp(Vector2i(4, 4), Vector2i(W - 5, H - 5))
 	var special_index: int = centers.size() - 2 if campaign and Campaign.is_boss(floor_no) else (1 + zone % 4 if deep else [2, 3, 4][tier - 1])
+	if campaign:
+		for attempt in centers.size():
+			if centers[special_index].distance_squared_to(exit_pos) >= 36 and centers[special_index].distance_squared_to(stairs) >= 36:
+				break
+			special_index = (special_index + 1) % centers.size()
 	var special := Rect2i()
+	var courtyard_columns: Array[Vector2i] = []
 	for index in range(centers.size()):
 		var center: Vector2i = centers[index]
 		var half := Vector2i(terrain_rng.randi_range(2, 3), terrain_rng.randi_range(2, 3))
-		if campaign and layout_index == 2 and index == 1:
+		if campaign and ((layout_index in [2, 5] and index == (1 if layout_index == 2 else 3)) or (layout_index == 7 and index in [1, 4])) and index != special_index:
 			half = Vector2i(6, 4)
 		elif campaign and index == special_index and Campaign.is_boss(floor_no):
 			half = Vector2i(5, 4)
 		elif index == special_index:
 			half = Vector2i(3, 2) if floor_no == 2 else Vector2i(3, 3)
+		if campaign and layout_index == 6 and index != special_index:
+			half = Vector2i(2, 3) if index % 2 == 0 else Vector2i(3, 2)
+		if campaign and layout_index == 9 and index != special_index:
+			half = Vector2i(2, 2)
+		var shape := terrain_rng.randi_range(0, 4) if campaign else 0
 		var room := Rect2i(center - half, half * 2 + Vector2i.ONE)
 		for y in range(room.position.y, room.end.y):
 			for x in range(room.position.x, room.end.x):
@@ -111,19 +157,36 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 				var offset := (at - center).abs()
 				var cut_corner := index != special_index and (index + tier) % 3 == 0 and offset == half
 				if campaign and index != special_index:
-					match (index + layout_index) % 3:
+					match shape:
 						0: cut_corner = offset.x + offset.y > maxi(half.x, half.y) + 1
 						1: cut_corner = offset.x == half.x and offset.y == half.y
 						2: cut_corner = offset.x == half.x and offset.y > 1
+						3: cut_corner = offset.x > 1 and offset.y > 1
+						4: cut_corner = false
 				if not cut_corner:
 					carve(tiles, at)
 		if index == special_index:
 			special = room
+		elif layout_index == 7 and index in [1, 4]:
+			for offset in [Vector2i(-2, -2), Vector2i(2, -2), Vector2i(-2, 2), Vector2i(2, 2)]:
+				courtyard_columns.append(center + offset)
+	if campaign and layout_index not in [3, 6, 9]:
+		# Short optional connections give repeat visits different loops and shortcuts.
+		for from_index in centers.size():
+			for to_index in range(from_index + 1, centers.size()):
+				if centers[from_index].distance_squared_to(centers[to_index]) <= 144 and [from_index, to_index] not in neighbors and [to_index, from_index] not in neighbors and terrain_rng.randf() < 0.18:
+					neighbors.append([from_index, to_index])
 	for link in neighbors:
-		connect_cells(tiles, centers[link[0]], centers[link[1]], terrain_rng.randi_range(0, 1) == 0)
+		var start: Vector2i = centers[link[0]]
+		var end: Vector2i = centers[link[1]]
+		var wide := campaign and layout_index in [5, 7] and terrain_rng.randf() < 0.72
+		connect_cells(tiles, start, end, terrain_rng.randi_range(0, 1) == 0, wide)
 	if campaign:
 		connect_cells(tiles, exit_pos, nearest_room(centers, exit_pos), true)
 		connect_cells(tiles, stairs, nearest_room(centers, stairs), false)
+		for column in courtyard_columns:
+			if column.distance_squared_to(exit_pos) > 4 and column.distance_squared_to(stairs) > 4 and not special.has_point(column) and not centers.has(column) and has_column_clearance(tiles, column):
+				tiles.erase(column)
 		room_kind = CAMPAIGN_LAYOUTS[layout_index].name
 	else:
 		connect_cells(tiles, exit_pos, centers[0], true)
@@ -258,7 +321,14 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 				grass[cell] = true
 	if campaign:
 		Hunts.place(floor_no, tiles, features, exit_pos, stairs, [enemies, loot, ground, traps, doors, chests, grass])
-		add_water(tiles, features, centers, [doors, chests, traps, ground, loot, grass, {exit_pos: true, stairs: true}], floor_no)
+		var wet_theme := floor_variant(run_id, floor_no, MATERIAL_COUNT, "materials")
+		var water: Array
+		match wet_theme:
+			1: water = ["water_stream", "water_pool", "water_pool"]
+			3, 7, 10: water = ["water_pool", "water_stream"]
+			6, 8, 9: water = ["water_stream"]
+			_: water = ["water_pool"]
+		add_water(tiles, features, centers, [doors, chests, traps, ground, loot, grass, {exit_pos: true, stairs: true}], floor_no, water)
 	for enemy in enemies.values():
 		enemy.max_hp = enemy.hp
 	return {
@@ -268,6 +338,13 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 	}
 
 const CARDINAL := [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]
+
+static func has_column_clearance(tiles: Dictionary, center: Vector2i) -> bool:
+	for y in range(-1, 2):
+		for x in range(-1, 2):
+			if not tiles.has(center + Vector2i(x, y)):
+				return false
+	return true
 
 static func find_vault(cells: Array, tiles: Dictionary, reserved: Array, entrance: Vector2i, stairs: Vector2i) -> Dictionary:
 	for anchor: Vector2i in cells:
@@ -332,13 +409,15 @@ static func place_zone_portal(tiles: Dictionary, features: Dictionary, stairs: V
 	if best != Vector2i(-1, -1):
 		features[best] = "zone_portal"
 
-static func connect_cells(tiles: Dictionary, start: Vector2i, end: Vector2i, horizontal_first: bool) -> void:
+static func connect_cells(tiles: Dictionary, start: Vector2i, end: Vector2i, horizontal_first: bool, wide := false) -> void:
 	var at := start
 	carve(tiles, at)
 	for axis in ([0, 1] if horizontal_first else [1, 0]):
 		while at[axis] != end[axis]:
 			at[axis] += signi(end[axis] - at[axis])
 			carve(tiles, at)
+			if wide:
+				carve(tiles, at + (Vector2i.DOWN if axis == 0 else Vector2i.RIGHT))
 
 static func add_enemy(enemies: Dictionary, pos: Vector2i, kind: int, depth: int, level: int, run_id: String) -> void:
 	var ordinal := enemies.size()

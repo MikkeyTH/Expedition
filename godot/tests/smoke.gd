@@ -713,7 +713,7 @@ func check_campaign() -> void:
 			found_bosses[bosses[0].boss_name] = true
 			verify(game.features.values().count("boss_portal") == 1, "Boss floor missing its portal")
 	verify(found_bosses.size() == 15, "Campaign bosses reused names")
-	verify(layouts.size() == 5, "Campaign did not exercise all five layouts")
+	verify(layouts.size() == 10, "Campaign did not exercise all ten layouts")
 	verify(vault_floors > 75 and keyed_chest_floors > 40, "Locks were absent from most scheduled floors")
 	for floor_number in [10, 50, 100, 150]:
 		game.floor_no = floor_number
@@ -742,6 +742,39 @@ func check_campaign() -> void:
 	verify(not restored.base and restored.floor_no == 149 and restored.run_experience == 17 and restored.attributes[0] == 1, "Active deep campaign failed to reload")
 	DirAccess.remove_absolute(game.save_path)
 	DirAccess.remove_absolute(game.save_path + ".bak")
+
+func check_campaign_floor_variety() -> void:
+	var dungeon = Model.Dungeon
+	var entrance := Vector2i(2, 2)
+	var stairs := Vector2i(34, 24)
+	for run_id in ["variety-alpha", "variety-beta", "variety-gamma"]:
+		var previous_theme := -1
+		var themes := {}
+		var footprints := {}
+		for floor_number in range(1, 151):
+			var theme: int = dungeon.floor_variant(run_id, floor_number, dungeon.MATERIAL_COUNT, "materials")
+			verify(theme != previous_theme, "Adjacent floors reused a visual set")
+			previous_theme = theme
+			themes[theme] = true
+			var rng := RandomNumberGenerator.new()
+			rng.seed = ("%s/%s" % [run_id, floor_number]).hash()
+			var floor_data: Dictionary = dungeon.generate(rng, entrance, stairs, floor_number, 1, run_id, 0, false, true)
+			var tiles: Dictionary = floor_data.tiles
+			var coordinates := tiles.keys()
+			coordinates.sort()
+			footprints[coordinates.hash()] = true
+			var reached := reachable_tiles(tiles, entrance)
+			verify(reached.size() == tiles.size() and reached.has(stairs), "Randomized floor has disconnected terrain")
+			var unlocked_tiles := tiles.duplicate()
+			for cell in floor_data.features:
+				if floor_data.features[cell] == "vault_lock":
+					unlocked_tiles.erase(cell)
+			var unlocked := reachable_tiles(unlocked_tiles, entrance)
+			verify(unlocked.has(stairs), "Randomized vault blocked the stairs")
+			for cell in floor_data.features:
+				if floor_data.features[cell] in ["vault_key", "chest_key", "boss_portal"]:
+					verify(unlocked.has(cell), "Randomized vault blocked a mandatory feature")
+		verify(themes.size() == 12 and footprints.size() == 150, "Randomized floor series lacked texture or geometry variety")
 
 func check_frost_combat_actions() -> void:
 	var game := Model.new()
@@ -845,6 +878,7 @@ func _initialize():
 	verify(frames.size() == 8, "Hero gait did not use all eight frames")
 
 	check_campaign()
+	check_campaign_floor_variety()
 	check_hud_safe_area()
 	check_living_dungeon()
 	check_deep_loot()
