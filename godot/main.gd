@@ -4424,7 +4424,7 @@ func draw_dungeon():
 		if game.enemies[pos].get("elite", false):
 			draw_circle(sprite_at + Vector2(26, 6), 3, Color("efbb70"))
 		if game.enemies[pos].has("shot_target"):
-			var aim := tile_position(game.enemies[pos].shot_target) + Vector2(16, 16)
+			var aim := map_origin() + (hero_display - camera_cell) * TILE + Vector2(16, 16)
 			draw_line(sprite_at + Vector2(16, 15), aim, Color("da806c99"), 1.3)
 			for offset in [Vector2(-1, -1), Vector2(1, -1), Vector2(-1, 1), Vector2(1, 1)]:
 				var corner: Vector2 = aim + offset * 11

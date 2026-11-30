@@ -60,6 +60,7 @@ static func resolve(game) -> bool:
 			e.erase("staggered")
 			continue
 		if e.erase("staggered"):
+			e.erase("shot_target")
 			e.erase("boss_warning")
 			continue
 		var dist: float = game.hero.distance_to(p)
@@ -73,6 +74,7 @@ static func resolve(game) -> bool:
 			Stealth.remember(e, game.hero)
 			e.facing = (game.hero - p).sign()
 		elif not e.get("alert", false):
+			e.erase("shot_target")
 			if e.kind != 3 and not e.get("reliquary_guard", false):
 				patrol(game, p, e)
 			continue
@@ -80,21 +82,26 @@ static func resolve(game) -> bool:
 			e.unseen_turns = int(e.get("unseen_turns", 0)) + 1
 			if e.unseen_turns > Stealth.MAX_UNSEEN_TURNS:
 				Stealth.abandon(e)
+				e.erase("shot_target")
 				continue
 		if e.has("boss_profile") and resolve_boss_attack(game, p, e, detected, attack_modifier):
 			if game.hp <= 0:
 				return false
 			continue
+		var shot_range := Balance.CASTER_RANGE + int(e.get("behavior", -1) == 1)
 		if e.has("shot_target"):
 			var aimed_cell: Vector2i = e.shot_target
 			e.erase("shot_target")
-			if aimed_cell == game.hero and game.clear_sight(p, aimed_cell):
-				var shot := incoming(game, e.damage + attack_modifier + int(e.get("experience", 0) / 6) + int(e.erase("focus")))
+			if detected and dist <= shot_range:
+				var power: int = e.damage + attack_modifier + int(e.get("experience", 0) / 6) + int(e.erase("focus"))
+				if aimed_cell != game.hero:
+					power = maxi(1, power * 3 / 4)
+				var shot := incoming(game, power)
 				game.train(5)
 				game.hp -= shot
 				if shot > 0:
 					game.weakened_turns = maxi(0, 3 - int(game.attributes[2]))
-				game.combat.append({"from": p, "to": aimed_cell, "damage": shot, "style": 2, "hero_hit": true})
+				game.combat.append({"from": p, "to": game.hero, "damage": shot, "style": 2, "hero_hit": true})
 				if game.hp <= 0:
 					return false
 			continue
@@ -113,16 +120,19 @@ static func resolve(game) -> bool:
 			game.message = "Босс готовит круговой удар · отойдите" if e.get("boss_style", 0) == 2 else "Враг замахивается · отойдите"
 			continue
 		var caster: bool = e.kind == 1 or (e.get("storm", false) and not e.has("boss_profile"))
-		var ranged: bool = caster and dist <= Balance.CASTER_RANGE + int(e.get("behavior", -1) == 1) and detected
+		var ranged: bool = caster and dist <= shot_range and detected
 		var retreat: Vector2i = p + (p - Vector2i(game.hero)).sign()
-		if ranged and dist <= 2 and game.enemy_can_step(p, retreat) and not game.enemies.has(retreat) and game.doors.get(retreat, true):
+		if ranged and dist <= 2 and not e.get("just_retreated", false) and game.enemy_can_step(p, retreat) and not game.enemies.has(retreat) and game.doors.get(retreat, true):
 			game.enemies.erase(p)
 			game.enemies[retreat] = e
+			e.just_retreated = true
 			game.trigger_enemy_plate(retreat)
 		elif ranged and e.get("aimed_shot", false):
+			e.erase("just_retreated")
 			e.shot_target = game.hero
-			game.message = "Заклинатель целится · покиньте отмеченную клетку"
+			game.message = "Стрелок взял цель · уйдите из поля зрения"
 		elif ranged or (detected and not caster and dist <= 1.5 and game.legal(p, game.hero)):
+			e.erase("just_retreated")
 			var bonus := 0
 			if e.get("hunt_target", false) and e.get("behavior", -1) == 5 and e.erase("hunt_momentum"):
 				bonus = 2 + int(game.floor_no) / 20

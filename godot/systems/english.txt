@@ -528,7 +528,7 @@ HP %d/%d · ур. %d|HP %d/%d · Lv. %d
 Это последний ярус. Рядом портал в убежище.|This is the final floor. The shelter portal is nearby.
 Защита на ход|Brace for one turn
 Защита поднята на этот ход|You brace for this turn
-Заклинатель целится · покиньте отмеченную клетку|The caster takes aim · leave the marked tile
+Стрелок взял цель · уйдите из поля зрения|Shooter is tracking you · break line of sight
 Шум от броска привлёк врагов|The thrown item drew attention
 Картограф Эйда|Aida the cartographer
 Курьер Рен|Ren the courier

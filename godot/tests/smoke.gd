@@ -530,9 +530,22 @@ func check_living_dungeon() -> void:
 	game.enemies = {caster: {"id": 1, "kind": 1, "hp": 40, "damage": 10, "facing": Vector2i.LEFT, "aimed_shot": true}}
 	var hp: int = game.hp
 	game.turn()
-	verify(game.enemies[caster].get("shot_target") == game.hero and game.hp == hp, "Caster did not telegraph a fixed cell")
+	verify(game.enemies[caster].get("shot_target") == game.hero and game.hp == hp, "Caster did not telegraph the tracking shot")
 	game.step(Vector2i.DOWN)
-	verify(game.hp == hp and not game.enemies[caster].has("shot_target"), "Sidestep did not dodge the shot")
+	verify(hp - game.hp == 7 and not game.enemies[caster].has("shot_target") and game.combat[0].to == game.hero, "Shooter failed to track a moving hero in the open")
+	hp = game.hp
+	game.step(Vector2i.UP)
+	game.step(Vector2i.DOWN)
+	verify(hp - game.hp == 7, "Continuous movement prevented another aimed shot")
+	hp = game.hp
+	game.turn()
+	var cover := Vector2i(7, 6)
+	game.doors[cover] = false
+	game.tiles.erase(Vector2i(7, 5))
+	game.step(Vector2i(0, 1))
+	verify(game.hp == hp and game.combat.is_empty() and not game.enemies[caster].has("shot_target"), "Shooter tracked the hero through a blocked line")
+	game.doors.clear()
+	game.tiles[Vector2i(7, 5)] = true
 	game.turn()
 	game.brace()
 	verify(hp - game.hp == 7 and not game.bracing, "Brace did not reduce a shot for exactly one turn")
