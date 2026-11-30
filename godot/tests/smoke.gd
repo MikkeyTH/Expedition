@@ -202,7 +202,8 @@ func check_expedition_recovery() -> void:
 	game.ground[destination] = {Balance.Item.GREATSWORD: 1}
 	game.loot[destination] = 7
 	game.step(Vector2i.RIGHT)
-	verify(game.equip_item(Balance.Item.GREATSWORD), "Cannot equip collected greatsword")
+	verify(game.ground.has(destination) and game.item_count(Balance.Item.GREATSWORD) == 0, "Walking automatically collected a floor item")
+	verify(game.pick_ground_item() and game.equip_item(Balance.Item.GREATSWORD), "Cannot pick up or equip greatsword")
 	var invalid := SaveStore.read_snapshot(game.save_path)
 	invalid["craft_outputs"] = "invalid"
 	verify(SaveStore.write_snapshot(game.save_path, invalid) == OK, "Cannot stage malformed save")
@@ -1320,7 +1321,7 @@ func check_item_instances_and_staff() -> void:
 	game.doors.erase(adjacent)
 	game.step(Vector2i.RIGHT)
 	game.step(Vector2i.LEFT)
-	verify(game.pack_trait(9, 1).uid == uid and game.use_return_scroll(), "Pickup did not recover the same instance")
+	verify(game.pick_ground_item() and game.pack_trait(9, 1).get("uid") == uid and game.use_return_scroll(), "Pickup did not recover the same instance")
 	game.load_game()
 	verify(game.pack_trait(9, 1).level == 2 and game.staff.has(2), "Final save lost crafting progress")
 	DirAccess.remove_absolute(game.save_path)
@@ -1836,6 +1837,9 @@ func check_scene():
 	DirAccess.remove_absolute(scene.game.save_path)
 	DirAccess.remove_absolute(scene.game.save_path + ".bak")
 	root.add_child(scene)
+	for item in Balance.ITEM_POWER:
+		verify(scene.weapon_sprite_index(item) >= 0, "Missing weapon sprite for %d" % item)
+	verify(scene.weapon_sprite_index(1) >= 0 and scene.WEAPON_ART.get_size() == Vector2(240, 144), "Weapon atlas omitted the throwing knife")
 	var long_label := "Острова · победите дозорного"
 	var fitted: String = scene.fit_label(long_label, 15, 195)
 	verify(fitted.ends_with("…") and scene.font.get_string_size(fitted, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x <= 195, "Long labels escaped their card")
@@ -2385,6 +2389,15 @@ func check_scene():
 	trace.enabled = true
 	trace.begin_session()
 	verify("этаж 1 | Сбор из сундука | Ход завершён" in trace.report(), "Restart did not recover the chest checkpoint")
+	scene.game.ground[scene.game.hero] = {Balance.Item.POTION: 2, Balance.Item.KNIFE: 1}
+	var potion_before := int(scene.game.item_count(Balance.Item.POTION))
+	scene.refresh()
+	verify(scene.buttons[KEY_Q].visible, "Pickup control not visible over floor loot")
+	scene.buttons[KEY_Q].pressed.emit()
+	verify(scene.game.item_count(Balance.Item.POTION) == potion_before + 1 and scene.game.ground[scene.game.hero][Balance.Item.POTION] == 1 and scene.game.ground[scene.game.hero][Balance.Item.KNIFE] == 1, "Pickup button did not take exactly one item")
+	scene.game.ground.erase(scene.game.hero)
+	scene.refresh()
+	verify(not scene.buttons[KEY_Q].visible, "Pickup button remained after the floor was cleared")
 	var trace_system = preload("res://systems/session_trace.gd")
 	var exit_system = preload("res://systems/android_exit_report.gd")
 	var native_exit: String = exit_system.format_exit(1700000000000, 5, 11, 32768)

@@ -20,11 +20,16 @@ const Hunts = preload("res://systems/hunts.gd")
 const Encounters = preload("res://systems/encounters.gd")
 const Depths = preload("res://systems/depths.gd")
 const ITEM_ART = preload("res://art/retro_items_48.png")
-const RANGED_ART = preload("res://art/ranged_weapons_48.png")
 const REN_ART = preload("res://art/ren_48.png")
 const POTION_ART = preload("res://art/potions_48.png")
 const ARTISAN_RECIPES := ["research", "potion", "seal", "scroll"]
-const HELD_ART = preload("res://art/retro_held_48.png")
+const WEAPON_ART = preload("res://art/weapons_48.png")
+const WEAPON_SPRITES := [1, 2, 4, 13, 14, 15, 16, 33, 34, 52, 53, 54, 55, 56, 57]
+const WEAPON_GRIPS := [
+	Vector2(13, 36), Vector2(14, 35), Vector2(13, 36), Vector2(15, 35), Vector2(16, 34),
+	Vector2(14, 35), Vector2(13, 35), Vector2(16, 34), Vector2(16, 34), Vector2(29, 26),
+	Vector2(29, 26), Vector2(21, 30), Vector2(21, 30), Vector2(20, 31), Vector2(20, 31),
+]
 const MATERIAL_ART = preload("res://art/ashen_materials_96.png")
 const WARDROBE_LAYER_NAMES := ["mail", "helmet", "gloves", "greaves", "boots", "cloak", "pendant", "ring_left", "ring_right", "talisman"]
 var wardrobe_layers: Dictionary = {}
@@ -272,8 +277,8 @@ var save_notice := ""
 var perk_focus := 0
 var practice_focus := 0
 const QUICK_KEYS := [KEY_1, KEY_2, KEY_3]
-const HUD_KEYS := [KEY_ENTER, KEY_M, KEY_H, KEY_SPACE, KEY_I, KEY_P, KEY_B, KEY_ESCAPE, KEY_F, KEY_T, KEY_J, KEY_PERIOD] + QUICK_KEYS
-const HUD_NAMES := ["Новая вылазка", "Продолжить данж", "Выпить зелье", "Защита на ход", "Рюкзак", "Продолжить маршрут", "Планировка", "Главное меню", "Способности", "Повтор атаки", "Бестиарий", "Пропустить ход", "Быстрый слот 1", "Быстрый слот 2", "Быстрый слот 3"]
+const HUD_KEYS := [KEY_ENTER, KEY_M, KEY_H, KEY_SPACE, KEY_I, KEY_P, KEY_B, KEY_ESCAPE, KEY_F, KEY_T, KEY_J, KEY_PERIOD] + QUICK_KEYS + [KEY_Q]
+const HUD_NAMES := ["Новая вылазка", "Продолжить данж", "Выпить зелье", "Защита на ход", "Рюкзак", "Продолжить маршрут", "Планировка", "Главное меню", "Способности", "Повтор атаки", "Бестиарий", "Пропустить ход", "Быстрый слот 1", "Быстрый слот 2", "Быстрый слот 3", "Подобрать"]
 
 func _ready():
 	configure_campaign(game)
@@ -343,6 +348,7 @@ func refresh():
 	buttons[KEY_ENTER].visible = false
 	buttons[KEY_P].visible = not game.base and (route_paused or camera_panned)
 	buttons[KEY_PERIOD].visible = not game.base
+	buttons[KEY_Q].visible = not game.base and game.ground_pickup_item(game.hero) >= 0
 	buttons[KEY_F].visible = true
 	buttons[KEY_T].visible = not game.base
 	buttons[KEY_J].visible = game.hero_class >= 0
@@ -440,6 +446,7 @@ func place_hud():
 		KEY_SPACE: Vector2(10, bottom),
 		KEY_P: Vector2(10 + spacing, bottom - 116),
 		KEY_PERIOD: Vector2(10, bottom - 116),
+		KEY_Q: Vector2(viewport.x - 78, bottom - 116),
 		KEY_ENTER: Vector2(10, bottom),
 		KEY_M: Vector2(84, bottom),
 		KEY_B: Vector2(158, bottom),
@@ -654,6 +661,14 @@ func command(key):
 		refresh()
 		return
 	if inventory_open:
+		return
+	if key == KEY_Q and not game.base:
+		if game.ground_pickup_item(game.hero) >= 0:
+			route.clear()
+			route_paused = false
+			if game.pick_ground_item():
+				play_sound("loot")
+			refresh()
 		return
 	if key in QUICK_KEYS:
 		if not game.base:
@@ -1368,16 +1383,13 @@ func item_sprite(point: Vector2, item: int, size := Vector2(32, 32), tint := Col
 		var index := 0 if item == Balance.Item.POTION else item - 40
 		draw_texture_rect_region(POTION_ART, Rect2(point.round(), size), Rect2(index * ART_TILE, 0, ART_TILE, ART_TILE), tint)
 		return
-	if has_large_ranged_sprite(item):
-		draw_ranged_weapon(point + size * 0.02, size * 0.96, item, tint, -1 if mirror else 1)
+	var weapon_index := weapon_sprite_index(item)
+	if weapon_index >= 0:
+		draw_weapon_sprite(point, size, weapon_index, tint, -1 if mirror else 1)
 		return
-	if Equipment.RANGED_WEAPONS.has(item):
-		var inset := size * 0.18
-		draw_ranged_weapon(point + inset, size * 0.64, item, tint, -1 if mirror else 1)
-		return
-	var variants := {33: 13, 34: 14, 35: 20, 36: 21, 37: 19, 38: 24, 39: 27, 40: 29}
+	var variants := {35: 20, 36: 21, 37: 19, 38: 24, 39: 27, 40: 29}
 	if variants.has(item):
-		tint *= Color("9bd0d3") if item in [33, 36, 39, 40] else Color("ccad87")
+		tint *= Color("9bd0d3") if item in [36, 39, 40] else Color("ccad87")
 		item = variants[item]
 	var sprite := item - 100 if item >= 100 else (item + 11 if Equipment.NEW_ITEMS.has(item) else item)
 	var source := Rect2((sprite % 8) * ART_TILE, (sprite / 8) * ART_TILE, ART_TILE, ART_TILE)
@@ -1724,47 +1736,31 @@ func wardrobe_icon(point: Vector2, item: int, size: float) -> void:
 	if item != GearMark.EMPTY:
 		item_sprite(point, icons.get(item, item), Vector2.ONE * size)
 
-func has_large_ranged_sprite(item: int) -> bool:
-	return item in [54, 55, 56, 57, GearMark.STAFF, 114]
+func weapon_sprite_index(item: int) -> int:
+	if item in [GearMark.BOW, 113]:
+		item = 52
+	elif item in [GearMark.STAFF, 114]:
+		item = 56
+	return WEAPON_SPRITES.find(item)
 
-func draw_ranged_weapon(at: Vector2, size: Vector2, item: int, tint: Color, facing: int) -> void:
-	if has_large_ranged_sprite(item):
-		var column := 4 if item in [GearMark.STAFF, 114] else item - 54
-		draw_texture_rect_region(RANGED_ART, Rect2(at, Vector2(size.x * facing, size.y)), Rect2(column * ART_TILE, 0, ART_TILE, ART_TILE), tint)
-		return
-	var center := at + size * 0.5
-	var u := size.x / 24
-	var bright := Color("ebc87e") if item % 2 == 1 else Color("bd8154")
-	var string_x := -4 * facing
-	draw_arc(center, 10 * u, -1.95 if facing > 0 else 1.19, 1.95 if facing > 0 else 5.09, 9, bright * tint, 3 * u)
-	draw_line(center + Vector2(string_x, -9) * u, center + Vector2(string_x, 9) * u, Color("d9e5e7") * tint, u)
+func draw_weapon_sprite(at: Vector2, size: Vector2, index: int, tint: Color, facing: int) -> void:
+	var source := Rect2(index % 5 * ART_TILE, (index / 5) * ART_TILE, ART_TILE, ART_TILE)
+	draw_texture_rect_region(WEAPON_ART, Rect2(at.round(), Vector2(size.x * facing, size.y)), source, tint)
 
 func held_gear(point: Vector2, item: int, size: float, tint: Color, frame: int, facing: int) -> void:
-	var columns := {Balance.Item.BLADE: 0, Balance.Item.GREATSWORD: 1, GearMark.BOW: 2, GearMark.STAFF: 3, 13: 4, 14: 5, 15: 6, 16: 7}
-	if Equipment.RANGED_WEAPONS.has(item) and not has_large_ranged_sprite(item):
-		draw_ranged_weapon(point + Vector2(0.30 if facing < 0 else 0.57, 0.34) * size, Vector2.ONE * size * 0.42, item, tint, facing)
-		return
-	if not columns.has(item) and not has_large_ranged_sprite(item):
+	var index := weapon_sprite_index(item)
+	if index < 0:
 		return
 	var grip_x: float = [0.72, 0.75, 0.70, 0.73, 0.75, 0.74][maxi(0, game.hero_class)]
 	var pivot := Vector2(grip_x, 0.61)
 	if frame >= 9 and frame <= 16:
 		pivot.x += sin(float(frame - 9) / 7.0 * PI - 0.7) * 0.045
+	var image_size := size * (0.86 if item in [4, 52, 53, 54, 55, 56, 57, GearMark.BOW, GearMark.STAFF] else 0.70)
+	var grip: Vector2 = WEAPON_GRIPS[index] / ART_TILE
 	if facing < 0:
 		pivot.x = 1.0 - pivot.x
-	if has_large_ranged_sprite(item):
-		var crossbow := item in [54, 55]
-		var large_size := size * (0.78 if crossbow else 0.88)
-		var handle := Vector2(16, 29) / ART_TILE if crossbow else Vector2(24, 26) / ART_TILE
-		if facing < 0:
-			handle.x = 1.0 - handle.x
-		draw_ranged_weapon(point + pivot * size - handle * large_size, Vector2.ONE * large_size, item, tint, facing)
-		return
-	var image_size := size * (0.73 if item == Balance.Item.GREATSWORD else 0.61)
-	var grip := Vector2(0.75 if facing < 0 else 0.25, 28.0 / ART_TILE)
-	var at := point + pivot * size - grip * image_size
-	var source := Rect2(int(columns[item]) * ART_TILE, 0, ART_TILE, ART_TILE)
-	draw_texture_rect_region(HELD_ART, Rect2(at.round(), Vector2(image_size * facing, image_size)), source, tint)
+		grip.x = 1.0 - grip.x
+	draw_weapon_sprite(point + pivot * size - grip * image_size, Vector2.ONE * image_size, index, tint, facing)
 
 func draw_equipped_hero(point: Vector2, size: float, frame: int, tint := Color.WHITE, facing := 1) -> void:
 	var kind := maxi(0, game.hero_class)
@@ -2547,6 +2543,11 @@ func draw_hud():
 			draw_colored_polygon(PackedVector2Array([shield + Vector2(-8, -7), shield + Vector2(8, -7), shield + Vector2(6, 5), shield + Vector2(0, 10), shield + Vector2(-6, 5)]), Color("3b3938"))
 		elif key in QUICK_KEYS:
 			draw_quick_slot(key, at)
+		elif key == KEY_Q:
+			var item: int = game.ground_pickup_item(game.hero)
+			if item >= 0:
+				item_sprite(at + Vector2(16, 1), item, Vector2(31, 31))
+				label_at(at + Vector2(5, 44), "Взять", 14, buttons[key].size.x - 9, Color("f1d19b"))
 		elif key == KEY_PERIOD or key == KEY_P:
 			var center := at + Vector2(buttons[key].size.x / 2.0, 30)
 			if key == KEY_PERIOD:
@@ -4355,7 +4356,7 @@ func draw_dungeon():
 				var drop = game.loot[pos]
 				resource_sprite(at + Vector2(4, 4), 0 if drop is int else drop.kind, Vector2(24, 24))
 			if game.ground.has(pos) and not game.ground[pos].is_empty():
-				var item: int = game.ground[pos].keys()[0]
+				var item: int = game.ground_pickup_item(pos)
 				item_sprite(at + Vector2(4, 5), item, Vector2(24, 24))
 	for pos in lamps:
 		var at := tile_position(pos)

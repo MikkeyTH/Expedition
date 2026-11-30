@@ -1149,26 +1149,7 @@ func step(d:Vector2i):
 				2: pending_stone += count
 			obtained.append("%s ×%d" % [["Золото", "Дерево", "Камень"][kind], count])
 			loot.erase(p)
-		if ground.has(p):
-			for item in ground[p].keys():
-				var picked := 0
-				while ground[p][item] > 0:
-					var profiles: Array = ground_traits.get(p, {}).get(item, [])
-					var incoming: Dictionary = profiles[0] if profiles.size() == ground[p][item] else {}
-					if not can_take_item(item, incoming):
-						break
-					give_pack_item(item, take_trait(ground_traits.get(p, {}), item, ground[p][item], 0))
-					ground[p][item] -= 1
-					picked += 1
-				if ground[p][item] == 0:
-					ground[p].erase(item)
-				if picked > 0:
-					obtained.append("%s ×%d" % [Balance.ITEM_NAMES[item], picked])
-			if ground[p].is_empty():
-				ground.erase(p)
-				ground_traits.erase(p)
-			else:
-				message = "Рюкзак заполнен · часть добычи на полу"
+
 		if not inspect_chests:
 			obtained.append_array(open_floor_chest(p))
 		elif chests.has(p) and not chests[p].opened:
@@ -1176,6 +1157,39 @@ func step(d:Vector2i):
 		if not obtained.is_empty():
 			message = "Подобрано: " + ", ".join(obtained)
 	turn()
+func ground_pickup_item(cell: Vector2i) -> int:
+	var stack: Dictionary = ground.get(cell, {})
+	return -1 if stack.is_empty() else int(stack.keys()[0])
+
+func pick_ground_item() -> bool:
+	if base:
+		return false
+	var item := ground_pickup_item(hero)
+	if item < 0:
+		return false
+	var stack: Dictionary = ground[hero]
+	var count: int = stack[item]
+	var profiles: Dictionary = ground_traits.get(hero, {})
+	var copies: Array = profiles.get(item, [])
+	var incoming: Dictionary = copies[0] if copies.size() == count else {}
+	if not can_take_item(item, incoming):
+		message = "Рюкзак заполнен · предмет остался на полу"
+		return false
+	give_pack_item(item, take_trait(profiles, item, count, 0))
+	if count == 1:
+		stack.erase(item)
+		profiles.erase(item)
+	else:
+		stack[item] = count - 1
+	if stack.is_empty():
+		ground.erase(hero)
+		ground_traits.erase(hero)
+	if profiles.is_empty():
+		ground_traits.erase(hero)
+	message = "Подобрано: " + Balance.ITEM_NAMES[item]
+	save_game()
+	return true
+
 func open_floor_chest(cell: Vector2i, take_item := true, take_gold := true) -> Array[String]:
 	if not chests.has(cell) or chests[cell].opened:
 		return []

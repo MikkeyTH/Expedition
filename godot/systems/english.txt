@@ -603,3 +603,6 @@ HP %d/%d · ур. %d|HP %d/%d · Lv. %d
 Внезапный удар в ближнем бою оглушает обычного врага на следующее действие.|A surprise melee hit stuns a regular enemy for its next action.
 Выстрел по замёрзшей цели: +50% урона (минимум 3). Снимает заморозку.|A regular shot against a frozen target deals 50% extra damage (at least 3) and ends the freeze.
 Урон указан для обычной атаки. Защита врага, внезапные удары и особые эффекты меняют результат.|Damage is shown for regular attacks. Enemy defense, surprise hits and other effects change the result.
+
+Подобрать|Pick up
+Взять|Take
