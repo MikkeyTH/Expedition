@@ -581,3 +581,25 @@ HP %d/%d · ур. %d|HP %d/%d · Lv. %d
 На складе|In storage
 Перенос недоступен|Transfer unavailable
 Коснитесь лестницы, чтобы начать вылазку.|Tap the stairs to begin an expedition.
+‹ Назад|‹ Back
+Сравнить с надетым|Compare equipped
+Сравнение оружия|Weapon comparison
+Удар вблизи|Melee hit
+Выстрел|Shot
+Бонус оружия|Weapon bonus
+Свойства|Details
+Особые свойства|Special effects
+Без улучшений|No upgrades
+Двуручный меч|Greatsword
+Рапира|Rapier
+Топор|Axe
+Серп|Sickle
+Арбалет|Crossbow
+Магический посох|Magic staff
+Магический выстрел по видимой цели. Соседнего врага можно ударить вблизи.|Fire a magic bolt at a visible target or strike an adjacent enemy in melee.
+Выстрел по видимой цели. Соседнего врага можно атаковать вблизи.|Shoot a visible target or strike an adjacent enemy in melee.
+Удар по соседней клетке, в том числе по диагонали.|Strike an adjacent tile, including diagonally.
+Выстрел пробивает второго врага на той же линии и наносит ему половину урона.|The shot pierces a second enemy behind the target for half damage.
+Внезапный удар в ближнем бою оглушает обычного врага на следующее действие.|A surprise melee hit stuns a regular enemy for its next action.
+Выстрел по замёрзшей цели: +50% урона (минимум 3). Снимает заморозку.|A regular shot against a frozen target deals 50% extra damage (at least 3) and ends the freeze.
+Урон указан для обычной атаки. Защита врага, внезапные удары и особые эффекты меняют результат.|Damage is shown for regular attacks. Enemy defense, surprise hits and other effects change the result.

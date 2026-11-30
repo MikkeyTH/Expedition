@@ -137,6 +137,10 @@ var throw_copy := 0
 var upgrade_tab := false
 var quickbar_edit := false
 var compare_open := false
+var weapon_inspect := false
+const WEAPON_BACK := Rect2(47, 108, 136, 44)
+const WEAPON_PRIMARY := Rect2(47, 546, 180, 54)
+const WEAPON_COMPARE := Rect2(239, 546, 225, 54)
 const COMPARE := Rect2(319, 491, 145, 38)
 const Traits = preload("res://systems/item_traits.gd")
 var pack_filter := 0
@@ -390,7 +394,7 @@ func overlay_offset() -> Vector2:
 
 func inventory_transform() -> Transform2D:
 	var viewport := get_viewport_rect().size
-	var scale := Vector2(1.19, 1.19) if is_portrait() else Vector2(1.48, 1.045)
+	var scale := Vector2(1.19, 1.19) if is_portrait() else (Vector2(1.045, 1.045) if weapon_inspect else Vector2(1.48, 1.045))
 	return Transform2D(0.0, scale, 0.0, viewport / 2.0 - INVENTORY_PANEL.get_center() * scale)
 
 func is_portrait() -> bool:
@@ -552,6 +556,10 @@ func command(key):
 		compare_open = false
 		refresh()
 		return
+	if key == KEY_ESCAPE and weapon_inspect:
+		weapon_inspect = false
+		refresh()
+		return
 	if key == KEY_ESCAPE and quickbar_edit:
 		quickbar_edit = false
 		refresh()
@@ -631,6 +639,7 @@ func command(key):
 		route.clear()
 		quickbar_edit = false
 		compare_open = false
+		weapon_inspect = false
 		inventory_open = not inventory_open
 		if inventory_open and game.tutorial_step == 2:
 			inventory_page = InventoryPage.PACK
@@ -1219,8 +1228,21 @@ func visible_pack_slots() -> Array[int]:
 
 func inventory_tap(at: Vector2):
 	if compare_open:
-		if INVENTORY_CLOSE.has_point(at) or Rect2(47, 147, 151, 43).has_point(at) or not INVENTORY_PANEL.has_point(at):
+		var back := WEAPON_BACK if weapon_inspect else Rect2(47, 147, 151, 43)
+		if INVENTORY_CLOSE.has_point(at) or back.has_point(at) or not INVENTORY_PANEL.has_point(at):
 			compare_open = false
+		return
+	if weapon_inspect:
+		if INVENTORY_CLOSE.has_point(at) or WEAPON_BACK.has_point(at) or not INVENTORY_PANEL.has_point(at):
+			weapon_inspect = false
+		elif not gear_selected and WEAPON_COMPARE.has_point(at):
+			compare_open = true
+		elif WEAPON_PRIMARY.has_point(at):
+			weapon_inspect = false
+			if gear_selected:
+				wardrobe_tap(GEAR_REMOVE.get_center())
+			else:
+				inventory_tap(pack_action_bounds(0).get_center())
 		return
 	if INVENTORY_CLOSE.has_point(at) or not INVENTORY_PANEL.has_point(at):
 		inventory_open = false
@@ -1265,6 +1287,7 @@ func inventory_tap(at: Vector2):
 		if wardrobe_bounds(slot).has_point(at):
 			gear_focus = slot
 			gear_selected = true
+			weapon_inspect = slot == 0 and Balance.ITEM_POWER.has(wardrobe_item(0))
 			return
 	if gear_selected and GEAR_REMOVE.has_point(at):
 		wardrobe_tap(at)
@@ -1289,11 +1312,15 @@ func inventory_tap(at: Vector2):
 			gear_selected = false
 			chosen_item = slots[i]
 			chosen_copy = visible_pack_entries()[i][1] if chosen_item >= 2 else 0
+			weapon_inspect = Balance.ITEM_POWER.has(chosen_item)
 			if game.tutorial_step == 3:
 				set_tutorial_step(4)
 			return
 	if not gear_selected and not Equipment.is_supply(chosen_item) and chosen_item in slots and COMPARE.has_point(at):
-		compare_open = true
+		if Balance.ITEM_POWER.has(chosen_item):
+			weapon_inspect = true
+		else:
+			compare_open = true
 		return
 	if not gear_selected and chosen_item in slots and pack_action_bounds(3).has_point(at):
 		quickbar_edit = true
@@ -1425,6 +1452,12 @@ func draw_storage() -> void:
 
 func draw_inventory():
 	panel(INVENTORY_PANEL)
+	if weapon_inspect:
+		if compare_open:
+			draw_weapon_comparison()
+		else:
+			draw_weapon_inspect()
+		return
 	if compare_open:
 		draw_equipment_comparison()
 		return
@@ -1502,10 +1535,14 @@ func draw_inventory():
 		label_at(Vector2(49, 601), "Коснись предмета, чтобы увидеть действия", 15, 416)
 
 func draw_pack_details() -> void:
-	label_at(Vector2(47, 507), locale.text(Balance.ITEM_NAMES[chosen_item]) + " · " + locale.text(Balance.rarity(chosen_item)), 17, 266 if not Equipment.is_supply(chosen_item) else 414)
+	var weapon_item := Balance.ITEM_POWER.has(chosen_item)
+	var title := locale.text(Balance.ITEM_NAMES[chosen_item])
+	if not weapon_item:
+		title += " · " + locale.text(Balance.rarity(chosen_item))
+	label_at(Vector2(47, 507), title, 17, 266 if not Equipment.is_supply(chosen_item) else 414)
 	if not Equipment.is_supply(chosen_item):
 		panel(COMPARE)
-		label_at(COMPARE.position + Vector2(11, 25), "Сравнить", 15, 123)
+		label_at(COMPARE.position + Vector2(11, 25), "Свойства" if weapon_item else "Сравнить", 15, 123)
 	var details: String = "Восстанавливает до %d HP." % game.potion_healing() if chosen_item == Balance.Item.POTION else (Equipment.item_detail(chosen_item) if Equipment.NEW_ITEMS.has(chosen_item) else Balance.ITEM_DETAILS[chosen_item])
 	if chosen_item == Balance.Item.KNIFE:
 		details = "Урон при броске: %d" % (game.throwing_damage() + game.specialization_bonus("knife") + game.practice_bonus(Progression.Practice.THROWING))
@@ -1524,8 +1561,92 @@ func draw_pack_details() -> void:
 			continue
 		var bounds := pack_action_bounds(index)
 		panel(bounds)
-		var caption: String = ["Надеть" if not Equipment.is_supply(chosen_item) else "Применить", "Выбросить", "Улучшить" if game.base else "Кинуть", "В быстрый слот"][index]
+		var caption: String = ["Надеть" if not Equipment.is_supply(chosen_item) else "Применить", "Выбросить", "Улучшить" if game.base else "Кинуть", "Быстрый слот"][index]
 		label_at(bounds.position + Vector2(6, 25), caption, 13, 89)
+
+func draw_weapon_header(title: String) -> void:
+	panel(WEAPON_BACK)
+	label_at(WEAPON_BACK.position + Vector2(13, 29), "‹ Назад", 17, 114)
+	label_at(Vector2(196, 135), title, 19, 210, Color("d6b889"))
+	draw_inventory_close()
+
+func draw_weapon_inspect() -> void:
+	var item := wardrobe_item(0) if gear_selected else chosen_item
+	var profile: Dictionary = game.worn_traits().get(0, {}) if gear_selected else game.pack_trait(item, chosen_copy)
+	var weapon: Dictionary = game.weapon_preview(item, profile)
+	draw_weapon_header("Оружие")
+	panel(Rect2(47, 164, 75, 76))
+	item_sprite(Vector2(50, 168), item, Vector2(69, 69))
+	draw_wrapped(Vector2(134, 178), Balance.ITEM_NAMES[item], 24, 324)
+	var rarity: String = Balance.rarity(item)
+	var rarity_color := Color("8bcbf0") if rarity == "Редкое" else Color("b7d99a") if rarity == "Необычное" else Color("d1c1a8")
+	label_at(Vector2(134, 233), "%s · %s" % [locale.text(Equipment.WEAPON_TYPES[item]), locale.text(rarity)], 15, 328, rarity_color)
+	draw_wrapped(Vector2(49, 259), Equipment.weapon_description(item), 16, 414, Color("e5d6bc"))
+
+	var captions := ["Удар вблизи", "Выстрел", "Дальность"]
+	var cross := "—" if weapon.ranged == 0 else "%d" % weapon.ranged
+	var values := [str(weapon.melee), cross, "%d кл." % weapon.range]
+	for index in range(3):
+		var card := Rect2(47 + index * 140, 307, 137, 67)
+		panel(card)
+		label_at(card.position + Vector2(11, 22), captions[index], 14, 114, Color("cfb899"))
+		label_at(card.position + Vector2(11, 52), values[index], 25, 114, Color("f5d494"))
+	var base_power: int = Balance.ITEM_POWER[item]
+	var bonuses := PackedStringArray(["Урон оружия +%d" % base_power])
+	if weapon.power > base_power:
+		bonuses.append("улучшения +%d" % (weapon.power - base_power))
+	for stat in [[weapon.guard, "защита"], [weapon.mana, "мана"], [weapon.hp, "здоровье"], [weapon.sight, "обзор"]]:
+		if stat[0] > 0:
+			bonuses.append("%s +%d" % [stat[1], stat[0]])
+	draw_wrapped(Vector2(49, 395), " · ".join(bonuses), 16, 411)
+	var effects := PackedStringArray()
+	var inherent: String = Equipment.SPECIAL_EFFECTS.get(item, "")
+	var unique: String = Equipment.WEAPON_EFFECTS.get(profile.get("expedition", ""), "")
+	for effect in [inherent, unique]:
+		if not effect.is_empty():
+			effects.append(effect)
+	if not effects.is_empty():
+		label_at(Vector2(49, 428), "Особые свойства", 17, 412, Color("f1cd8f"))
+		draw_wrapped(Vector2(49, 453), " ".join(effects), 16, 412)
+	var upgrade := "Без улучшений" if profile.is_empty() else "Ур. %d · заточка +%d%s" % [profile.level, profile.temper, " · зачаровано" if profile.enchanted else ""]
+	label_at(Vector2(49, 525), upgrade, 15, 412, Color("d5bd9c"))
+	var can_remove := gear_selected and wardrobe_can_remove(0, item)
+	if not gear_selected or can_remove:
+		panel(WEAPON_PRIMARY)
+		label_at(WEAPON_PRIMARY.position + Vector2(14, 34), "Снять" if gear_selected else "Надеть", 18, 149)
+	elif gear_selected:
+		label_at(Vector2(49, 580), "Рюкзак заполнен", 17, 400)
+	if not gear_selected:
+		panel(WEAPON_COMPARE)
+		label_at(WEAPON_COMPARE.position + Vector2(14, 34), "Сравнить с надетым", 17, 202)
+
+func draw_weapon_comparison() -> void:
+	draw_weapon_header("Сравнение оружия")
+	var current := wardrobe_item(0)
+	var worn_item := current if Balance.ITEM_POWER.has(current) else -1
+	var old: Dictionary = game.weapon_preview(worn_item, game.worn_traits().get(0, {}))
+	var incoming: Dictionary = game.weapon_preview(chosen_item, game.pack_trait(chosen_item, chosen_copy))
+	var items := [current, chosen_item]
+	for index in range(2):
+		var column := Rect2(47 + index * 211, 165, 205, 139)
+		panel(column)
+		label_at(column.position + Vector2(11, 24), "Надето" if index == 0 else "В рюкзаке", 15, 180, Color("cfb899"))
+		wardrobe_icon(column.position + Vector2(78, 30), items[index], 49)
+		draw_wrapped(column.position + Vector2(11, 95), "Без оружия" if items[index] == GearMark.EMPTY else wardrobe_name(items[index]), 18, 183)
+	var stats := ["melee", "ranged", "range", "power", "guard", "mana", "hp", "sight"]
+	var captions := ["Удар вблизи", "Выстрел", "Дальность", "Бонус оружия", "Защита", "Мана", "Здоровье", "Обзор"]
+	for index in range(stats.size()):
+		var key: String = stats[index]
+		var row := Rect2(47, 312 + index * 25, 416, 23)
+		if index % 2 == 0:
+			draw_rect(row, Color("503b32"))
+		var delta: int = incoming[key] - old[key]
+		var old_text := "—" if key == "ranged" and old[key] == 0 else str(old[key])
+		var new_text := "—" if key == "ranged" and incoming[key] == 0 else str(incoming[key])
+		label_at(row.position + Vector2(9, 17), captions[index], 15, 160)
+		label_at(row.position + Vector2(175, 17), "%s  →  %s" % [old_text, new_text], 16, 129)
+		label_at(row.position + Vector2(337, 17), "%+d" % delta if delta != 0 else "=", 16, 67, Color("a8d598") if delta > 0 else (Color("efa798") if delta < 0 else Color("d8bd9c")))
+	draw_wrapped(Vector2(49, 540), "Урон указан для обычной атаки. Защита врага, внезапные удары и особые эффекты меняют результат.", 15, 414, Color("d7c1a6"))
 
 func draw_equipment_comparison() -> void:
 	var back := Rect2(47, 147, 151, 43)

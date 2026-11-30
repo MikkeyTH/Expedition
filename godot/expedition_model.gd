@@ -1776,6 +1776,34 @@ func skip_chilled_action() -> bool:
 	turn()
 	return true
 
+func normal_attack_damage(power: int, style: int) -> int:
+	var damage := Balance.attack_damage(power, style != 0, hero_class, 0)
+	damage += specialization_bonus(["melee", "arrow", "staff"][style])
+	damage += int(attributes[style if style < 2 else 3])
+	if not relic.is_empty() and relic.equipped and ((style == 1 and relic.affix == 1) or (style == 2 and relic.affix == 2)):
+		damage += int(relic.roll)
+	return maxi(1, damage - int(weakened_turns > 0))
+
+func weapon_preview(item: int, profile: Dictionary) -> Dictionary:
+	var equipped: Array = banked_hands if base else hands
+	var current: int = equipped[0]
+	var before := Equipment.bonuses(current, worn_traits().get(0, {}), true)
+	var after := Equipment.bonuses(item, profile, true)
+	var power := attack_power() - int(before[0]) + int(after[0])
+	var style := int(Equipment.RANGED_WEAPONS.get(item, [0])[0])
+	var reach := int(Equipment.RANGED_WEAPONS.get(item, [0, 1])[1])
+	if item < 0:
+		style = ranged_style if ranged_style != 0 else hero_class
+		if style == 1:
+			reach = Balance.ATTACK_RANGE[style] + practice_bonus(Progression.Practice.BOW) + specialization_bonus("arrow_range")
+		elif style == 2:
+			reach = Balance.ATTACK_RANGE[style]
+		else:
+			style = 0
+	return {"power": after[0], "melee": normal_attack_damage(power, 0),
+		"ranged": normal_attack_damage(power, style) if style != 0 else 0, "range": reach,
+		"guard": after[1], "mana": after[2], "hp": after[3], "sight": after[4]}
+
 func attack(target: Vector2i, ranged := false, thrown := 0) -> void:
 	if not enemies.has(target) or (thrown == 0 and (not can_shoot(target) if ranged else not legal(hero, target))):
 		return
@@ -1785,13 +1813,7 @@ func attack(target: Vector2i, ranged := false, thrown := 0) -> void:
 	var style := shot_style() if ranged else 0
 	if thrown == 0:
 		train(style)
-	var damage: int = thrown if thrown else Balance.attack_damage(attack_power(), ranged, hero_class, 0)
-	if thrown == 0:
-		damage += specialization_bonus(["melee", "arrow", "staff"][style])
-		damage += int(attributes[style if style < 2 else 3])
-		if not relic.is_empty() and relic.equipped and ((style == 1 and relic.affix == 1) or (style == 2 and relic.affix == 2)):
-			damage += int(relic.roll)
-		damage = maxi(1, damage - int(weakened_turns > 0))
+	var damage := thrown if thrown else normal_attack_damage(attack_power(), style)
 	resolve_attack(target, damage, 1 if thrown else style, false, thrown > 0, hands[0] if ranged and not thrown else -1)
 
 func resolve_attack(target: Vector2i, damage: int, style: int, interrupts := false, thrown := false, source_item := -1) -> void:

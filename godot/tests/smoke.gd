@@ -795,6 +795,27 @@ func check_first_descent() -> void:
 	loaded.trigger_enemy_plate(trap)
 	verify(not loaded.traps[trap] and loaded.enemies[trap].hp < 100, "Plates did not damage enemy occupants")
 
+func check_weapon_preview() -> void:
+	var game := Model.new()
+	game.save_path = "user://weapon-preview.dat"
+	game.campaign_mode = true
+	game.choose_class(1)
+	game.level = 8
+	game.attributes[1] = 2
+	game.attributes[3] = 4
+	game.give_pack_item(55, {})
+	verify(game.equip_item(55), "Could not equip comparison weapon")
+	var trait_data := game.Traits.create(game.rng)
+	trait_data.affix = 0
+	trait_data.rank = 2
+	trait_data.temper = 1
+	game.give_pack_item(57, trait_data)
+	var weapon := game.weapon_preview(57, trait_data)
+	verify(weapon.range == 6 and weapon.power == 8, "Preview did not include range and instance bonuses")
+	verify(game.banked_hands[0] == 55, "Preview mutated the equipped weapon")
+	verify(game.equip_item(57), "Could not equip selected weapon")
+	verify(weapon.melee == game.normal_attack_damage(game.attack_power(), 0) and weapon.ranged == game.normal_attack_damage(game.attack_power(), 2), "Preview diverged from equipped attack damage")
+
 func check_descent_weapon_effects() -> void:
 	var game := Model.new()
 	game.save_path = "user://descent-weapons.dat"
@@ -1006,6 +1027,7 @@ func _initialize():
 	check_campaign()
 	check_first_descent()
 	check_descent_weapon_effects()
+	check_weapon_preview()
 	check_boss_telegraphs()
 	check_campaign_floor_variety()
 	check_hud_safe_area()
@@ -2252,6 +2274,30 @@ func check_scene():
 		scene.inventory_tap(scene.storage_cell(1, 0).get_center())
 		scene.inventory_tap(scene.STORAGE_ACTION.get_center())
 		verify(scene.game.storage.get(0, 0) == 0 and scene.game.item_count(0) == 1, "Warehouse button did not withdraw the item")
+		for item in Balance.ITEM_POWER:
+			var title: String = Balance.ITEM_NAMES[item]
+			verify(scene.wrapped_height(title, 24, 324) <= 60, "Weapon name overflowed: " + title)
+			verify(scene.wrapped_height(scene.Equipment.weapon_description(item), 16, 414) <= 47, "Weapon usage text overflowed")
+		for key in scene.Equipment.WEAPON_EFFECTS:
+			var bottom: float = 453 - scene.font.get_ascent(16) + scene.wrapped_height(scene.Equipment.WEAPON_EFFECTS[key], 16, 412)
+			verify(bottom <= 510, "Weapon effect text overflowed: " + key)
+		scene.weapon_inspect = true
+		var weapon_transform: Transform2D = scene.inventory_transform()
+		verify(is_equal_approx(weapon_transform.x.length(), weapon_transform.y.length()), "Weapon text was stretched")
+		var inventory_bounds: Rect2 = weapon_transform * scene.INVENTORY_PANEL
+		scene.weapon_inspect = false
+		verify(scene.get_viewport_rect().encloses(inventory_bounds), "Weapon card is clipped on screen")
+	scene.storage_tab = false
+	scene.game.give_pack_item(57, {})
+	var pack: Array = scene.visible_pack_slots()
+	scene.inventory_tap(scene.pack_bounds(pack.find(57)).get_center())
+	verify(scene.weapon_inspect and scene.chosen_item == 57, "Long weapon name could not open its full card")
+	scene.inventory_tap(scene.WEAPON_COMPARE.get_center())
+	verify(scene.compare_open, "Weapon comparison could not be opened")
+	scene.inventory_tap(scene.WEAPON_BACK.get_center())
+	verify(scene.weapon_inspect and not scene.compare_open, "Comparison did not return to the selected weapon")
+	scene.inventory_tap(scene.WEAPON_PRIMARY.get_center())
+	verify(scene.inventory_open and not scene.weapon_inspect and scene.game.banked_hands[0] == 57, "Equipping from a weapon card closed the backpack")
 	root.size = original_size
 	scene.main_menu = false
 	scene.slots_open = false
