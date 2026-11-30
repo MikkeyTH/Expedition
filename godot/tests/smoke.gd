@@ -407,6 +407,41 @@ func check_settlement_redesign() -> void:
 	DirAccess.remove_absolute(game.save_path)
 	DirAccess.remove_absolute(game.save_path + ".bak")
 
+func check_campaign_loot_quality() -> void:
+	var quality := Model.LootQuality
+	for source in [quality.Source.FLOOR, quality.Source.CHEST, quality.Source.VAULT, quality.Source.ELITE]:
+		var previous_rare := -1
+		var previous_rank := -1
+		var previous_level := 0
+		for depth in [1, 50, 150]:
+			var rng := RandomNumberGenerator.new()
+			rng.seed = 1136
+			var rare := 0
+			var rank := 0
+			var item_level := 0
+			for sample in range(500):
+				var item: int = quality.roll_item(rng, depth, source)
+				rare += int(not Model.Equipment.is_supply(item) and Balance.rarity(item) == "Редкое")
+				var profile: Dictionary = quality.roll_profile(rng, 2, depth, source, str(sample))
+				rank += int(profile.rank)
+				item_level = profile.level
+			verify(rare > previous_rare and rank > previous_rank and item_level > previous_level, "Loot progression regressed at depth %d for source %d" % [depth, source])
+			previous_rare = rare
+			previous_rank = rank
+			previous_level = item_level
+	var game := Model.new()
+	game.campaign_mode = true
+	game.save_path = "user://loot-quality.dat"
+	game.base = false
+	game.floor_no = 100
+	game.chests[game.hero] = {"opened": false, "item": 2, "gold": 0, "vault_reward": true}
+	verify(game.open_floor_chest(game.hero).size() > 0 and game.pack_trait(2, 0).get("level", 0) == 7, "Deep vault did not grant a pre-improved weapon")
+	var boss := Vector2i(3, 2)
+	game.enemies[boss] = {"kind": 3, "hp": 1, "id": 10}
+	game.defeat_enemy(boss)
+	var reward: int = game.ground[boss].keys()[0]
+	verify(Balance.rarity(reward) == "Редкое" and game.ground_traits[boss][reward][0].level == 7, "Boss did not drop rare gear improved for the floor depth")
+
 func check_deep_loot() -> void:
 	var game := Model.new()
 	game.save_path = "user://deep-loot-smoke.dat"
@@ -1093,6 +1128,7 @@ func _initialize():
 	check_hud_safe_area()
 	check_living_dungeon()
 	check_deep_loot()
+	check_campaign_loot_quality()
 	check_fifty_floors()
 	check_settlement_redesign()
 	check_stealth_combat()

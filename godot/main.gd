@@ -1575,6 +1575,10 @@ func draw_pack_details() -> void:
 			var current := wardrobe_item(0)
 			var difference: int = Balance.ITEM_POWER[chosen_item] - int(Balance.ITEM_POWER.get(current, 0))
 			details = locale.text("Смена оружия: %+d урона") % difference
+	if Equipment.NEW_ITEMS.has(chosen_item) and not Equipment.is_supply(chosen_item):
+		var item_level: int = game.pack_trait(chosen_item, chosen_copy).get("level", 1)
+		if item_level > 1:
+			details = "Ур. %d · %s" % [item_level, details]
 	label_at(Vector2(47, 527), details, 14, 265 if not Equipment.is_supply(chosen_item) else 414)
 	for index in range(4):
 		if index == 2 and game.base and (Equipment.is_supply(chosen_item) or not game.plots.values().has(3)):

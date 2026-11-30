@@ -1,5 +1,6 @@
 extends RefCounted
 const Balance = preload("res://systems/balance.gd")
+const LootQuality = preload("res://systems/loot_quality.gd")
 const Dungeon = preload("res://systems/dungeon.gd")
 const SaveStore = preload("res://systems/save_store.gd")
 const ClassTalents = preload("res://systems/class_talents.gd")
@@ -1207,10 +1208,16 @@ func open_floor_chest(cell: Vector2i, take_item := true, take_gold := true) -> A
 	take_gold = take_gold and not chest.get("gold_taken", false)
 	var loot: Array[String] = []
 	if take_item:
-		if not chest.has("item_trait"):
-			var profile := Traits.create(rng) if not Equipment.is_supply(item) else {}
+		var generated_profile := not chest.has("item_trait")
+		if generated_profile:
+			var source := LootQuality.Source.VAULT if chest.get("sealed", false) or chest.get("vault_reward", false) else LootQuality.Source.CHEST
+			var profile := {}
+			if campaign_mode:
+				profile = LootQuality.roll_profile(rng, item, floor_no, source)
+			elif not Equipment.is_supply(item):
+				profile = Traits.create(rng)
 			if not profile.is_empty() and attributes[6] > 0 and rng.randi_range(1, 100) <= mini(30, 5 * attributes[6]):
-				profile.rank += 1
+				profile.rank = mini(3, profile.rank + 1)
 			chest.item_trait = profile
 		if can_take_item(item, chest.item_trait):
 			give_pack_item(item, chest.item_trait)
@@ -1218,6 +1225,8 @@ func open_floor_chest(cell: Vector2i, take_item := true, take_gold := true) -> A
 			loot.append(Balance.ITEM_NAMES[item])
 		else:
 			message = "Рюкзак заполнен · предмет остался в сундуке"
+			if generated_profile and not take_gold:
+				save_game()
 	if take_gold:
 		pending += int(chest.gold)
 		chest.gold_taken = true
@@ -1926,17 +1935,16 @@ func defeat_enemy(target: Vector2i, style := -1) -> void:
 	if is_elite or (campaign_mode and kind == 3):
 		if is_elite:
 			pending += 4
-		var reward := 5 + rng.randi_range(0, 7)
-		if campaign_mode:
-			var pool := Equipment.BOSS_LOOT if kind == 3 else (Equipment.EARLY_LOOT if floor_no < 6 else Equipment.DEEP_LOOT)
-			reward = pool[rng.randi_range(0, pool.size() - 1)]
+		var source := LootQuality.Source.BOSS if kind == 3 else LootQuality.Source.ELITE
+		var reward := LootQuality.roll_item(rng, floor_no, source) if campaign_mode else 5 + rng.randi_range(0, 7)
 		var stack: Dictionary = ground.get(target, {})
 		stack[reward] = stack.get(reward, 0) + 1
 		ground[target] = stack
 		if not ground_traits.has(target):
 			ground_traits[target] = {}
 		if not Equipment.is_supply(reward):
-			append_trait(ground_traits[target], reward, Traits.create(rng))
+			var profile := LootQuality.roll_profile(rng, reward, floor_no, source) if campaign_mode else Traits.create(rng)
+			append_trait(ground_traits[target], reward, profile)
 	enemies.erase(target)
 	advance_contract(Contracts.Kind.HUNT)
 	if style == 2:
@@ -2186,7 +2194,7 @@ func resolve_hunt(option: int) -> bool:
 				return true
 			var item: int = hunt_rewards()[option]
 			var prize := 10 + int(floor_no) / 4
-			var profile := Traits.create(rng, "%s/hunt/%d/%d" % [run_id, floor_no, item])
+			var profile := LootQuality.roll_profile(rng, item, floor_no, LootQuality.Source.HUNT, "%s/hunt/%d/%d" % [run_id, floor_no, item])
 			pending += prize
 			record_experience(6 + int(floor_no) / 15)
 			if can_take_item(item, profile):

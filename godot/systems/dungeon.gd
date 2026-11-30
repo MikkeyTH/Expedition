@@ -1,5 +1,6 @@
 extends RefCounted
 
+const LootQuality = preload("res://systems/loot_quality.gd")
 const FirstDescent = preload("res://systems/first_descent.gd")
 const Hunts = preload("res://systems/hunts.gd")
 const Campaign = preload("res://systems/campaign.gd")
@@ -212,16 +213,14 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 	var chests := {chest_pos: {"gold": Balance.CHEST_GOLD[tier - 1] + (8 if branch else 0), "item": roll_item(rng, chest_pool(tier, branch)), "opened": false}}
 	var traps := {}
 	if campaign:
-		var chest_items := Equipment.EARLY_LOOT if floor_no < 6 else Equipment.EARLY_LOOT + Equipment.DEEP_LOOT
-		if rng.randf() < 0.75:
-			chests[chest_pos].item = roll_item(rng, chest_items)
+		chests[chest_pos].item = LootQuality.roll_item(rng, floor_no, LootQuality.Source.CHEST)
 	if campaign and branch and floor_no == 6:
 		chests[chest_pos].item = 56
 		chests[chest_pos].item_trait = Traits.create(rng)
 		chests[chest_pos].item_trait.expedition = "shatter"
 	if reliquary and not (campaign and (Campaign.is_boss(floor_no) or (branch and floor_no == 6))):
 		chests[chest_pos].sealed = true
-		chests[chest_pos].item = roll_item(rng, Equipment.DEEP_LOOT if campaign else [4, 9, 11, 12])
+		chests[chest_pos].item = LootQuality.roll_item(rng, floor_no, LootQuality.Source.VAULT) if campaign else roll_item(rng, [4, 9, 11, 12])
 		var sentry: Vector2i = special.get_center() + Vector2i(-1, 1)
 		var guardian_species := zone * 2 + 1
 		add_enemy(enemies, sentry, Depths.role(guardian_species), floor_no, level, run_id)
@@ -287,18 +286,16 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 			loot[pos] = {"kind": loot.size() % 3, "count": rng.randi_range(3, 9) * tier}
 		elif ground.size() < 5 + int(branch):
 			var pool := [0, 1, 2, 3, 5, 6, 7, 8] if ground.is_empty() else [0, 1, 4, 5, 6, 7, 8, 9, 10, 11, 12]
-			if campaign:
-				pool.append_array(Equipment.EARLY_LOOT)
-				if floor_no >= 6:
-					pool.append_array(Equipment.DEEP_LOOT)
-			var item := roll_item(rng, pool)
+			var item := LootQuality.roll_item(rng, floor_no, LootQuality.Source.FLOOR) if campaign else roll_item(rng, pool)
 			if campaign and ground.is_empty():
 				item = Balance.Item.POTION
 			elif campaign and ground.size() == 1 and floor_no % 2 == 0:
 				item = 41
 			ground[pos] = {item: rng.randi_range(1, 3) if item == Balance.Item.KNIFE else 1}
 			if not Equipment.is_supply(item):
-				ground_traits[pos] = {item: [Traits.create(rng, "%s:%d:%d:%d" % [run_id, floor_no, pos.x, pos.y])]}
+				var uid := "%s:%d:%d:%d" % [run_id, floor_no, pos.x, pos.y]
+				var profile := LootQuality.roll_profile(rng, item, floor_no, LootQuality.Source.FLOOR, uid) if campaign else Traits.create(rng, uid)
+				ground_traits[pos] = {item: [profile]}
 	for pos in tiles:
 		if pos.distance_to(exit_pos) < 4 or pos.distance_to(stairs) < 2 or enemies.has(pos) or loot.has(pos) or ground.has(pos) or chests.has(pos) or traps.has(pos) or features.has(pos):
 			continue
@@ -317,8 +314,7 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 					tiles[vault.door] = true
 					features[vault.door] = "vault_lock"
 					features[key] = "vault_key"
-					var loot_pool := Equipment.EARLY_LOOT if floor_no < 6 else Equipment.DEEP_LOOT
-					chests[vault.center] = {"gold": 8 + tier * 4, "item": roll_item(rng, loot_pool), "opened": false}
+					chests[vault.center] = {"gold": 8 + tier * 4, "item": LootQuality.roll_item(rng, floor_no, LootQuality.Source.VAULT), "opened": false, "vault_reward": true}
 		if floor_no % 3 == 0 or floor_no % 5 == 2:
 			var key := key_location(cells, reserved, exit_pos, stairs, chest_pos)
 			if key != exit_pos:
