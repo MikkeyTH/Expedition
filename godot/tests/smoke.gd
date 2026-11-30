@@ -1041,11 +1041,29 @@ func check_optional_hunts() -> void:
 	restored.defeat_enemy(site)
 	verify(restored.features[giver] == "hunt_done", "Target death did not complete the hunt")
 	var before: int = restored.pending
+	var rewards := restored.hunt_rewards()
+	var armor_before := restored.item_count(rewards[0])
+	var weapon_before := restored.item_count(rewards[1])
+	verify(restored.resolve_encounter(Hunts.ENCOUNTER, 2) and restored.features[giver] == "hunt_done" and restored.pending == before, "Postponing claimed the reward")
+	restored.save_game()
 	restored.resolve_encounter(Hunts.ENCOUNTER, 0)
 	verify(restored.pending > before and restored.features[giver] == "hunt_paid", "Hunt reward was not paid")
+	verify(restored.item_count(rewards[0]) == armor_before + 1 and restored.item_count(rewards[1]) == weapon_before, "Armor reward also granted the weapon")
 	before = restored.pending
-	restored.resolve_encounter(Hunts.ENCOUNTER, 0)
-	verify(restored.pending == before, "Hunt reward can be claimed twice")
+	restored.resolve_encounter(Hunts.ENCOUNTER, 1)
+	verify(restored.pending == before and restored.item_count(rewards[1]) == weapon_before, "Hunt reward can be claimed twice")
+	var alternative := Model.new()
+	alternative.campaign_mode = true
+	alternative.save_path = game.save_path
+	alternative.load_game()
+	verify(alternative.features[giver] == "hunt_paid", "Chosen reward did not survive reload")
+	alternative.features[giver] = "hunt_done"
+	for item in [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]:
+		alternative.give_pack_item(item, {})
+	var chosen: int = alternative.hunt_rewards()[1]
+	alternative.resolve_encounter(Hunts.ENCOUNTER, 1)
+	verify(alternative.features[giver] == "hunt_paid" and alternative.ground.get(giver, {}).get(chosen, 0) == 1, "Weapon reward was lost with a full backpack")
+	verify(alternative.ground_traits[giver][chosen].size() == 1, "Dropped weapon reward lost its affix")
 	DirAccess.remove_absolute(game.save_path)
 	DirAccess.remove_absolute(game.save_path + ".bak")
 
@@ -1840,6 +1858,8 @@ func check_scene():
 	for item in Balance.ITEM_POWER:
 		verify(scene.weapon_sprite_index(item) >= 0, "Missing weapon sprite for %d" % item)
 	verify(scene.weapon_sprite_index(1) >= 0 and scene.WEAPON_ART.get_size() == Vector2(240, 144), "Weapon atlas omitted the throwing knife")
+	verify(scene.cloud_opacity(10.0, -1, 10.0) == 0.0 and scene.cloud_opacity(10.0, -1, 10.2) > 0.0 and scene.cloud_opacity(10.0, -1, 11.0) == 1.0, "Potion cloud had no growth phase")
+	verify(scene.cloud_opacity(10.0, 12.0, 12.0) == 1.0 and scene.cloud_opacity(10.0, 12.0, 12.4) < 1.0 and scene.cloud_opacity(10.0, 12.0, 13.0) == 0.0, "Potion cloud had no fade phase")
 	var long_label := "Острова · победите дозорного"
 	var fitted: String = scene.fit_label(long_label, 15, 195)
 	verify(fitted.ends_with("…") and scene.font.get_string_size(fitted, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x <= 195, "Long labels escaped their card")

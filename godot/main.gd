@@ -181,6 +181,11 @@ const BUILD_ACTION := ["Работает сам", "Работает сам", "О
 var main_menu := true
 var from_menu := false
 var clock := 0.0
+const CLOUD_GROW_TIME := 0.49
+const CLOUD_FADE_TIME := 0.86
+var cloud_vfx := {}
+var cloud_floor := []
+
 var impact_at := Vector2i.ZERO
 var impact_time := -1.0
 var impact_color := Color.WHITE
@@ -329,6 +334,7 @@ func _ready():
 	refresh()
 
 func refresh():
+	sync_cloud_vfx()
 	if observed_level >= 0 and game.level > observed_level:
 		level_notice_until = clock + 4.0
 	observed_level = game.level
@@ -2168,6 +2174,10 @@ func advance_attack() -> void:
 
 func _process(delta):
 	clock += delta
+	for center in cloud_vfx.keys():
+		var fading: float = cloud_vfx[center].fading
+		if fading >= 0 and clock >= fading + CLOUD_FADE_TIME:
+			cloud_vfx.erase(center)
 	if sliding:
 		var phase := clampf((clock - step_started) / step_duration, 0.0, 1.0)
 		show_hero(slide_from.lerp(slide_to, phase))
@@ -2792,10 +2802,17 @@ func draw_encounter() -> void:
 		draw_wrapped(Vector2(161, 216), dialogue[0], 17, 303)
 	else:
 		draw_wrapped(Vector2(48, 242), dialogue[0], 18, 414)
+	var reward_choice: bool = hunt and game.features.get(game.hero) == "hunt_done"
 	for option in game.encounter_options(index):
 		var bounds := encounter_option_bounds(option)
 		panel(bounds)
-		label_at(bounds.position + Vector2(13, 32), dialogue[1][option], 17, 388)
+		if reward_choice and option < 2:
+			var item: int = game.hunt_rewards()[option]
+			item_sprite(bounds.position + Vector2(9, 4), item, Vector2(40, 40))
+			label_at(bounds.position + Vector2(56, 17), dialogue[1][option], 13, 345, Color("d8b289"))
+			draw_wrapped(bounds.position + Vector2(56, 37), Balance.ITEM_NAMES[item], 17, 345)
+		else:
+			label_at(bounds.position + Vector2(13, 32), dialogue[1][option], 17, 388)
 	label_at(Vector2(47, 534), game.message, 15, 412)
 
 func draw_hunt_npc(at: Vector2, size: float) -> void:
@@ -3701,6 +3718,12 @@ func play_combat():
 		item.start = clock + delay
 		item.flight = [0.0, 0.24, 0.34][clampi(event.style, 0, 2)]
 		item.impact = item.start + (0.10 if event.style == 0 else item.flight)
+		if event.has("potion") and game.potion_clouds.has(event.to):
+			sync_cloud_vfx()
+			if cloud_vfx.has(event.to) and cloud_vfx[event.to].item == event.potion:
+				var previous: Dictionary = cloud_vfx[event.to]
+				if is_equal_approx(previous.started, clock):
+					previous.started = item.impact
 		var boss_defeated: bool = item.get("defeated", false) and not item.get("boss_name", "").is_empty()
 		if boss_defeated:
 			boss_victory_name = item.boss_name
@@ -4189,6 +4212,45 @@ func draw_dungeon_prop(at: Vector2, cell: Vector2i, theme: int) -> void:
 	var source := Rect2(index % 8 * ART_TILE, (index / 8) * ART_TILE, ART_TILE, ART_TILE)
 	draw_texture_rect_region(DUNGEON_PROPS, Rect2(at, Vector2.ONE * TILE), source)
 
+func sync_cloud_vfx() -> void:
+	var floor_key := [game.run_id, game.floor_no, game.base]
+	if floor_key != cloud_floor:
+		cloud_vfx.clear()
+		cloud_floor = floor_key
+	if game.base:
+		return
+	for center in game.potion_clouds:
+		var state: Dictionary = game.potion_clouds[center]
+		if not cloud_vfx.has(center) or cloud_vfx[center].item != state.item or cloud_vfx[center].fading >= 0:
+			cloud_vfx[center] = {"item": state.item, "started": clock, "fading": -1.0}
+	for center in cloud_vfx:
+		if not game.potion_clouds.has(center) and cloud_vfx[center].fading < 0:
+			cloud_vfx[center].fading = clock
+
+func cloud_opacity(started: float, fading: float, now: float, delay := 0.0) -> float:
+	var grow := smoothstep(0.0, CLOUD_GROW_TIME, now - started - delay)
+	var fade := 1.0 if fading < 0 else 1.0 - smoothstep(0.0, CLOUD_FADE_TIME, now - fading)
+	return grow * fade
+
+func draw_potion_mist(at: Vector2, cell: Vector2i, terrain_hash: int) -> void:
+	for center: Vector2i in cloud_vfx:
+		var range_steps := center.distance_squared_to(cell)
+		if range_steps > 2 or not game.clear_sight(center, cell):
+			continue
+		var state: Dictionary = cloud_vfx[center]
+		var presence := cloud_opacity(state.started, state.fading, clock, sqrt(range_steps) * 0.08)
+		if presence <= 0:
+			continue
+		var color := Color(Equipment.POTIONS[state.item][0])
+		var heat: bool = state.item == 51
+		var age: float = clock - state.started
+		for mote in 5:
+			var phase := age * (2.2 if heat else 1.5) + mote * 1.7 + terrain_hash * 0.1
+			var drift := Vector2(7 + posmod(terrain_hash + mote * 13, 19), 8 + posmod(terrain_hash + mote * 7, 15))
+			drift += Vector2(sin(phase) * 3, -fposmod(phase, TAU) * 1.25) if heat else Vector2(sin(phase) * 3, cos(phase) * 3)
+			var radius := lerpf(3.0, 9.0, presence) + mote % 3
+			draw_texture_rect(SOFT_LIGHT, Rect2(at + drift - Vector2.ONE * radius, Vector2.ONE * radius * 2), false, Color(color, presence * 0.48))
+
 func draw_dungeon():
 	draw_set_transform(map_origin() * (1.0 - dungeon_scale), 0, Vector2.ONE * dungeon_scale)
 	draw_rect(Rect2(map_origin(), view_cells() * TILE), DungeonLighting.SHADE)
@@ -4289,13 +4351,7 @@ func draw_dungeon():
 					draw_rect(Rect2(at + point, Vector2(2, 2)), Color("938686"))
 			if game.is_water(pos):
 				draw_water(at, pos, terrain_hash)
-			for cloud_center in game.potion_clouds:
-				if cloud_center.distance_squared_to(pos) <= 2 and game.clear_sight(cloud_center, pos):
-					var cloud_color := Color(Equipment.POTIONS[game.potion_clouds[cloud_center].item][0])
-					for mote in 6:
-						var drift := Vector2(7 + posmod(terrain_hash + mote * 13, 19), 7 + posmod(terrain_hash + mote * 7, 18))
-						drift += Vector2(sin(clock * 2 + mote), cos(clock * 2 + mote)) * 4
-						draw_circle(at + drift, 3.5 + mote % 3, Color(cloud_color, 0.39))
+			draw_potion_mist(at, pos, terrain_hash)
 			if game.locked_door(pos):
 				draw_lock_marker(at + Vector2(16, 16))
 			if game.chests.has(pos) and not game.chests[pos].opened:

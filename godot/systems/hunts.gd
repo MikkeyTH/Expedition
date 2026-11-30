@@ -12,6 +12,21 @@ const ORDERS := [
 	["Рудокоп Орн", "Сумеречный бегун", "Первый удар бегуна после перемещения сильнее. Встречай его из укрытия.", 2, 5, 30, 15],
 ]
 
+const ARMOR_REWARDS := [[3, 17, 21, 23], [18, 22, 24, 25, 26]]
+const WEAPON_REWARDS := [[2, 13, 14, 15, 34], [4, 16, 33, 34]]
+const RANGED_REWARDS := [[52, 54], [53, 55]]
+const STAFF_REWARDS := [56, 57]
+
+static func reward_choices(depth: int, hero_class: int, run_id: String) -> Array[int]:
+	var tier := int(depth >= 12)
+	var roll := (run_id + "/hunt/" + str(depth)).hash()
+	var armor: Array = ARMOR_REWARDS[tier]
+	var weapons: Array = WEAPON_REWARDS[tier]
+	if hero_class == 1:
+		weapons = RANGED_REWARDS[tier]
+	var weapon: int = STAFF_REWARDS[tier] if hero_class == 2 else weapons[posmod(roll >> 7, weapons.size())]
+	return [armor[posmod(roll, armor.size())], weapon]
+
 static func on_floor(depth: int) -> bool:
 	return depth >= 2 and depth % 2 == 0
 

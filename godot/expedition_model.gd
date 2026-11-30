@@ -2140,23 +2140,26 @@ func encounter_index(cell: Vector2i) -> int:
 func encounter_at_hero() -> int:
 	return encounter_index(hero)
 
+func hunt_rewards() -> Array[int]:
+	return Hunts.reward_choices(floor_no, hero_class, run_id)
+
 func hunt_dialogue() -> Array:
 	var order := Hunts.order(floor_no)
 	match features.get(hero, ""):
 		"hunt_active":
 			return ["Цель: %s. Она где-то на этом этаже. %s" % [order[1], order[2]], ["Закрыть"]]
 		"hunt_done":
-			return ["Цель повержена. Получи зелье, золото и опыт.", ["Забрать награду", "Позже"]]
+			return ["Цель повержена. Выберите броню или оружие. Золото и опыт входят в обе награды.", ["Броня", "Оружие", "Позже"]]
 		"hunt_paid":
 			return ["Спасибо за помощь. Заказ выполнен.", ["Закрыть"]]
 		_:
 			return ["На этом этаже появился %s. %s" % [order[1], order[2]], ["Взять заказ", "Позже"]]
 
 func resolve_hunt(option: int) -> bool:
-	if option != 0:
-		return true
 	match features.get(hero, ""):
 		"hunt_offer":
+			if option != 0:
+				return true
 			var site := Hunts.npc_cell(features, "hunt_site")
 			if site.x >= 0 and Campaign.is_boss(floor_no) and special_room.has_point(site):
 				for candidate: Vector2i in tiles:
@@ -2179,17 +2182,24 @@ func resolve_hunt(option: int) -> bool:
 			message = "Заказ принят · %s" % order[1]
 			save_game()
 		"hunt_done":
+			if option not in [0, 1]:
+				return true
+			var item: int = hunt_rewards()[option]
 			var prize := 10 + int(floor_no) / 4
+			var profile := Traits.create(rng, "%s/hunt/%d/%d" % [run_id, floor_no, item])
 			pending += prize
 			record_experience(6 + int(floor_no) / 15)
-			if can_take_item(Balance.Item.POTION):
-				change_item_count(Balance.Item.POTION, 1)
-				message = "Награда: %d золота, зелье и опыт" % prize
+			if can_take_item(item, profile):
+				give_pack_item(item, profile)
+				message = "Награда получена: " + Balance.ITEM_NAMES[item]
 			else:
 				var stack: Dictionary = ground.get(hero, {})
-				stack[Balance.Item.POTION] = int(stack.get(Balance.Item.POTION, 0)) + 1
+				stack[item] = int(stack.get(item, 0)) + 1
 				ground[hero] = stack
-				message = "Награда: %d золота и опыт. Зелье на полу." % prize
+				if not ground_traits.has(hero):
+					ground_traits[hero] = {}
+				append_trait(ground_traits[hero], item, profile)
+				message = "Рюкзак заполнен · награда лежит рядом"
 			features[hero] = "hunt_paid"
 			save_game()
 	return true
