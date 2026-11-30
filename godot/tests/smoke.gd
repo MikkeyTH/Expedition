@@ -712,6 +712,9 @@ func check_campaign() -> void:
 		if not bosses.is_empty():
 			found_bosses[bosses[0].boss_name] = true
 			verify(game.features.values().count("boss_portal") == 1, "Boss floor missing its portal")
+			verify(bosses[0].max_hp >= 95 and bosses[0].has("boss_profile"), "Boss lacks the revised combat profile")
+			for cell in game.enemies:
+				verify(game.special_room.has_point(cell) == (game.enemies[cell].kind == 3), "Non-boss appeared in the boss arena")
 	verify(found_bosses.size() == 15, "Campaign bosses reused names")
 	verify(layouts.size() == 10, "Campaign did not exercise all ten layouts")
 	verify(vault_floors > 75 and keyed_chest_floors > 40, "Locks were absent from most scheduled floors")
@@ -742,6 +745,42 @@ func check_campaign() -> void:
 	verify(not restored.base and restored.floor_no == 149 and restored.run_experience == 17 and restored.attributes[0] == 1, "Active deep campaign failed to reload")
 	DirAccess.remove_absolute(game.save_path)
 	DirAccess.remove_absolute(game.save_path + ".bak")
+
+func check_boss_telegraphs() -> void:
+	var game := Model.new()
+	game.campaign_mode = true
+	game.base = false
+	game.floor_no = 10
+	game.special_room = Rect2i(3, 3, 11, 11)
+	for y in range(2, 15):
+		for x in range(2, 15):
+			game.tiles[Vector2i(x, y)] = true
+	var origin := Vector2i(8, 8)
+	var boss := {"kind": 3, "hp": 95, "max_hp": 95, "damage": 7, "id": 1}
+	game.enemies = {origin: boss}
+	game.hero = Vector2i(8, 11)
+	verify(not game.enemy_arena_allows(Vector2i(2, 8), boss), "Boss can leave its arena")
+	verify(not game.enemy_arena_allows(Vector2i(3, 8), {"kind": 0}), "Ordinary enemies can enter boss arenas")
+	var footprints := {}
+	for profile in range(5):
+		boss.boss_profile = profile
+		boss.erase("boss_recovery")
+		verify(game.Turns.resolve_boss_attack(game, origin, boss, true, 0), "Boss did not telegraph a special attack")
+		verify(game.hero in boss.get("boss_warning", []), "Boss failed to mark the targeted cell")
+		footprints[hash(boss.get("boss_warning", []))] = true
+		var safe := Vector2i(2, 2)
+		game.hero = safe
+		game.hp = 30
+		game.Turns.resolve_boss_attack(game, origin, boss, true, 0)
+		verify(game.hp == 30 and not boss.has("boss_warning"), "Dodge failed after leaving the telegraphed area")
+		game.hero = Vector2i(8, 11)
+	verify(footprints.size() == 5, "Boss attacks used duplicate patterns")
+	boss.boss_profile = 0
+	boss.hp = 30
+	boss.erase("boss_recovery")
+	game.Turns.resolve_boss_attack(game, origin, boss, true, 0)
+	game.Turns.resolve_boss_attack(game, origin, boss, true, 0)
+	verify(game.hp < 30 and boss.boss_recovery == 1, "Standing in the enraged boss attack did not cause damage")
 
 func check_campaign_floor_variety() -> void:
 	var dungeon = Model.Dungeon
@@ -878,6 +917,7 @@ func _initialize():
 	verify(frames.size() == 8, "Hero gait did not use all eight frames")
 
 	check_campaign()
+	check_boss_telegraphs()
 	check_campaign_floor_variety()
 	check_hud_safe_area()
 	check_living_dungeon()

@@ -107,12 +107,12 @@ static func campaign_incoming_damage(power: int, floor_no: int, armor: int, bloc
 
 
 # Campaign enemies scale with depth so gaining levels still makes a floor easier.
-const CAMPAIGN_BALANCE_REVISION := 1
+const CAMPAIGN_BALANCE_REVISION := 2
 const CAMPAIGN_PROC_CAPS := {"dodge": 32, "leech": 38, "stun": 25, "freeze": 26}
 
 static func campaign_enemy_stats(kind: int, floor_no: int, elite: bool, vault_guard: bool) -> Vector2i:
 	if kind == 3:
-		return Vector2i(48 + 3 * floor_no, 5 + floor_no / 7)
+		return Vector2i(55 + 4 * floor_no, 6 + floor_no / 6)
 	var health := 13 + floor_no * 6 / 5 + kind * 2
 	var damage := 2 + floor_no / 7 + int(kind != 1)
 	if elite:

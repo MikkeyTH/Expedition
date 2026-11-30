@@ -1,6 +1,7 @@
 extends RefCounted
 
 const Stealth = preload("res://systems/stealth.gd")
+const Campaign = preload("res://systems/campaign.gd")
 const Balance = preload("res://systems/balance.gd")
 const CHASE_DIRS := [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT, Vector2i(1, 1), Vector2i(1, -1), Vector2i(-1, 1), Vector2i(-1, -1)]
 
@@ -42,7 +43,7 @@ static func resolve(game) -> bool:
 		e.hp -= game.status_damage(e)
 		if e.hp <= 0:
 			game.combat.append({"from": p, "to": p, "damage": 0, "style": 0, "hero_hit": false, "defeated": true,
-				"target_kind": e.kind, "target_species": e.get("boss_art", e.get("species", -1))})
+				"target_kind": e.kind, "boss_name": e.get("boss_name", ""), "target_species": e.get("boss_art", e.get("species", -1))})
 			game.defeat_enemy(p)
 			continue
 		if chilled:
@@ -55,14 +56,17 @@ static func resolve(game) -> bool:
 			e.frozen_turns -= 1
 			e.erase("shot_target")
 			e.erase("windup")
+			e.erase("boss_warning")
 			e.erase("staggered")
 			continue
 		if e.erase("staggered"):
+			e.erase("boss_warning")
 			continue
 		var dist: float = game.hero.distance_to(p)
 		# Only the target of a surprise hit spends this response turning around.
 		if not game.combat.is_empty() and (game.combat[0].get("surprise", false) or game.combat[0].get("interrupts", false)) and game.combat[0].target_id == ids[p]:
 			e.erase("shot_target")
+			e.erase("boss_warning")
 			continue
 		var detected := Stealth.detects(game, p, e)
 		if detected:
@@ -77,6 +81,10 @@ static func resolve(game) -> bool:
 			if e.unseen_turns > Stealth.MAX_UNSEEN_TURNS:
 				Stealth.abandon(e)
 				continue
+		if e.has("boss_profile") and resolve_boss_attack(game, p, e, detected, attack_modifier):
+			if game.hp <= 0:
+				return false
+			continue
 		if e.has("shot_target"):
 			var aimed_cell: Vector2i = e.shot_target
 			e.erase("shot_target")
@@ -100,11 +108,11 @@ static func resolve(game) -> bool:
 				if game.hp <= 0:
 					return false
 			continue
-		if (e.kind == 3 or e.get("behavior", -1) == 2 or (e.get("hunt_target", false) and e.get("behavior", -1) == 3)) and not e.get("storm", false) and detected and dist <= (2.5 if e.get("boss_style", 0) == 2 else 1.5):
+		if ((e.kind == 3 and not e.has("boss_profile")) or e.get("behavior", -1) == 2 or (e.get("hunt_target", false) and e.get("behavior", -1) == 3)) and not e.get("storm", false) and detected and dist <= (2.5 if e.get("boss_style", 0) == 2 else 1.5):
 			e.windup = true
 			game.message = "Босс готовит круговой удар · отойдите" if e.get("boss_style", 0) == 2 else "Враг замахивается · отойдите"
 			continue
-		var caster: bool = e.kind == 1 or e.get("storm", false)
+		var caster: bool = e.kind == 1 or (e.get("storm", false) and not e.has("boss_profile"))
 		var ranged: bool = caster and dist <= Balance.CASTER_RANGE + int(e.get("behavior", -1) == 1) and detected
 		var retreat: Vector2i = p + (p - Vector2i(game.hero)).sign()
 		if ranged and dist <= 2 and game.enemy_can_step(p, retreat) and not game.enemies.has(retreat) and game.doors.get(retreat, true):
@@ -130,13 +138,41 @@ static func resolve(game) -> bool:
 			if not detected and (e.has("search_turn") or p == destination):
 				search_near_last_position(game, p, e, destination)
 			else:
-				var q := chase_step(p, destination, game.enemies, game.enemy_can_step)
+				var q := chase_step(p, destination, game.enemies, func(from, to):
+					return game.enemy_can_step(from, to) and game.enemy_arena_allows(to, e))
 				if q != p and q != game.hero:
 					move_investigating(game, p, q, e)
 				elif not detected:
 					search_near_last_position(game, p, e, destination)
 		if game.hp <= 0:
 			return false
+	return true
+
+static func resolve_boss_attack(game, pos: Vector2i, enemy: Dictionary, detected: bool, attack_modifier: int) -> bool:
+	var profile: int = enemy.boss_profile
+	var enraged: bool = enemy.hp * 2 <= enemy.max_hp
+	if enemy.has("boss_warning"):
+		var marked: Array = enemy.boss_warning
+		enemy.erase("boss_warning")
+		enemy.boss_recovery = 1 if enraged else 2
+		if game.hero in marked and game.clear_sight(pos, game.hero):
+			var power: int = enemy.damage + attack_modifier + 4 + int(enraged) * 3 + game.floor_no / 25
+			var damage := incoming(game, power)
+			game.hp -= damage
+			game.train(5)
+			game.combat.append({"from": pos, "to": game.hero, "damage": damage, "style": 2 if profile in [0, 1, 4] else 0,
+				"hero_hit": true, "proc": Campaign.BOSS_ATTACKS[profile]})
+		return true
+	if enemy.get("boss_recovery", 0) > 0:
+		enemy.boss_recovery -= 1
+		return false
+	if not detected or pos.distance_squared_to(game.hero) > 49:
+		return false
+	var marked := Campaign.boss_attack_cells(game, pos, game.hero, profile)
+	if game.hero not in marked:
+		return false
+	enemy.boss_warning = marked
+	game.message = Campaign.BOSS_ATTACKS[profile] + " · уйдите с отмеченных клеток"
 	return true
 
 static func search_near_last_position(game, cell: Vector2i, enemy: Dictionary, anchor: Vector2i) -> void:

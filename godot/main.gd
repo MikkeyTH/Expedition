@@ -7,6 +7,7 @@ const TOWN_ART = preload("res://art/town_48.png")
 const STEALTH = preload("res://systems/stealth.gd")
 const GRASS_ART = preload("res://art/tall_grass_48.png")
 const CRYPT_ART = preload("res://art/crypt_48.png")
+const CAMPAIGN_BOSS_ART = preload("res://art/campaign_bosses_64.png")
 const DUNGEON_BIOME_ART = preload("res://art/dungeon_biomes_48.png")
 const DUNGEON_BIOMES := ["Мшистые своды", "Подземные воды", "Старая шахта", "Грибные сады", "Мозаичный храм", "Пепельные склепы", "Расколотый базальт", "Ледяные гроты", "Кирпичные руины", "Хрустальная жила", "Корневые пещеры", "Мраморные дворы"]
 const DungeonLighting = preload("res://systems/dungeon_lighting.gd")
@@ -89,6 +90,10 @@ var hero_facing := 1
 var slide_from := Vector2.ZERO
 var slide_to := Vector2.ZERO
 var sliding := false
+var boss_victory_at := -10.0
+var boss_victory_name := ""
+var boss_victory_floor := -1
+var boss_victory_run := ""
 var observed_level := -1
 var level_notice_until := 0.0
 var dungeon_scale := 1.5
@@ -1972,6 +1977,11 @@ func enemy_at_pointer(cell: Vector2i, world_pixels: Vector2) -> Vector2i:
 		var drawn := Vector2(trace[0]).lerp(Vector2(destination_cell), enemy_motion_progress(trace)) * TILE
 		if Rect2(drawn, Vector2.ONE * TILE).has_point(world_pixels):
 			return destination_cell
+	if not game.enemies.has(cell):
+		for boss_cell: Vector2i in game.enemies:
+			var boss: Dictionary = game.enemies[boss_cell]
+			if boss.has("boss_profile") and game.visible(boss_cell) and Rect2(Vector2(boss_cell) * TILE + Vector2(-10, -25), Vector2(52, 57)).has_point(world_pixels):
+				return boss_cell
 	return cell
 
 func repeat_attack() -> void:
@@ -2054,11 +2064,13 @@ func _process(delta):
 			play_sound("crossbow" if event.get("source_item", -1) in [54, 55] else ["strike", "arrow", "spell"][event.style])
 		if clock >= event.impact and not event.get("played_impact", false):
 			event.played_impact = true
-			if event.has("potion"):
+			if event.get("defeated", false) and not event.get("boss_name", "").is_empty():
+				play_sound("transition")
+			elif event.has("potion"):
 				play_sound("bottle")
 			elif event.damage > 0 or event.hero_hit:
 				play_sound("impact" if event.damage > 0 else "dodge")
-	effects = effects.filter(func(event): return clock < event.impact + 0.48)
+	effects = effects.filter(func(event): return clock < event.impact + (1.1 if event.get("defeated", false) and not event.get("boss_name", "").is_empty() else 0.48))
 	if redraw_elapsed >= 1.0 / frame_limit:
 		redraw_elapsed = fmod(redraw_elapsed, 1.0 / frame_limit)
 		queue_redraw()
@@ -2230,6 +2242,7 @@ func _draw():
 	draw_rect(Rect2(0, 0, viewport.x, bounds.position.y), HUD_INK)
 	draw_rect(Rect2(0, bounds.end.y, viewport.x, viewport.y - bounds.end.y), HUD_INK)
 	draw_hud()
+	draw_boss_hud()
 	if inventory_open or choosing or main_menu or ability_open or subclass_open or bestiary_open or encounter_open >= 0 or chest_open:
 		if main_menu or choosing:
 			var art_size := DUSK_ART.get_size()
@@ -2668,6 +2681,36 @@ func draw_retro_cast(bounds: Rect2, index: int, pose: int, tint := Color.WHITE) 
 	var tile := pose * 43 + index
 	var source := Rect2((tile % 32) * ART_TILE, (tile / 32) * ART_TILE, ART_TILE, ART_TILE)
 	draw_texture_rect_region(RETRO_CAST, bounds, source, tint)
+
+func boss_sprite(bounds: Rect2, tint: Color, facing: int, frame: int) -> void:
+	var index := Campaign.boss_index(game.floor_no)
+	var sprite_bounds := Rect2(bounds.position, Vector2(bounds.size.x * facing, bounds.size.y))
+	draw_texture_rect_region(CAMPAIGN_BOSS_ART, sprite_bounds, Rect2(frame * 64, index * 64, 64, 64), tint)
+
+func draw_boss_hud() -> void:
+	if game.base or not game.campaign_mode or not Campaign.is_boss(game.floor_no):
+		return
+	var bounds := world_rect()
+	var width := minf(bounds.size.x - 24, 383)
+	var frame := Rect2(bounds.get_center().x - width / 2, bounds.position.y + 9, width, 57)
+	var left := frame.position + Vector2(12, 0)
+	if boss_victory_floor == game.floor_no and boss_victory_run == game.run_id and clock >= boss_victory_at and clock < boss_victory_at + 4.0:
+		panel(frame)
+		label_at(left + Vector2(0, 22), "Победа над боссом", 19, width - 24, Color("f5d284"))
+		label_at(left + Vector2(0, 44), boss_victory_name + " · телепорт открыт", 14, width - 24)
+		return
+	for cell in game.enemies:
+		var boss: Dictionary = game.enemies[cell]
+		if not boss.has("boss_profile") or not (game.visible(cell) or game.special_room.has_point(game.hero)):
+			continue
+		var enraged: bool = boss.hp * 2 <= boss.max_hp
+		var text: String = Campaign.BOSS_ATTACKS[boss.boss_profile] + " · уклонитесь" if boss.has("boss_warning") else ("Ярость" if enraged else "Босс")
+		panel(frame)
+		label_at(left + Vector2(0, 19), boss.boss_name, 17, width - 24)
+		hud_meter(Rect2(left + Vector2(0, 25), Vector2(width - 24, 9)), boss.hp, boss.max_hp, Color("db6158") if enraged else Color("b45462"))
+		label_at(left + Vector2(0, 50), text, 13, width - 105, Color(Campaign.BOSS_COLORS[boss.boss_profile]))
+		label_at(left + Vector2(width - 101, 50), "%d/%d" % [boss.hp, boss.max_hp], 13, 77)
+		return
 
 func enemy_sprite(bounds: Rect2, kind: int, species := -1, tint := Color.WHITE, facing := 1, pose := 0) -> void:
 	bounds.size.x *= facing
@@ -3511,12 +3554,19 @@ func play_combat():
 	var impacts := {}
 	var turn_end := clock
 	for event in game.combat:
-		if not event.hero_hit and not game.visible(event.from):
+		if not event.hero_hit and not game.visible(event.from) and not (event.get("defeated", false) and not event.get("boss_name", "").is_empty()):
 			continue
 		var item: Dictionary = event.duplicate()
 		item.start = clock + delay
 		item.flight = [0.0, 0.24, 0.34][clampi(event.style, 0, 2)]
 		item.impact = item.start + (0.10 if event.style == 0 else item.flight)
+		var boss_defeated: bool = item.get("defeated", false) and not item.get("boss_name", "").is_empty()
+		if boss_defeated:
+			boss_victory_name = item.boss_name
+			boss_victory_at = item.impact
+			boss_victory_floor = game.floor_no
+			boss_victory_run = game.run_id
+			turn_end = maxf(turn_end, item.impact + 0.78)
 		if event.has("target_id"):
 			impacts[event.target_id] = item.impact
 		effects.append(item)
@@ -3572,6 +3622,14 @@ func draw_enemy_deaths() -> void:
 		var dissolve := smoothstep(0.10, 0.46, since_hit)
 		var at := tile_position(event.to)
 		var species: int = event.get("target_species", -1)
+		if not event.get("boss_name", "").is_empty():
+			var collapse := smoothstep(0.0, 0.92, since_hit)
+			var boss_size := Vector2(63 + collapse * 9, 68 - collapse * 19)
+			boss_sprite(Rect2(at + Vector2((32 - boss_size.x) / 2, 36 - boss_size.y), boss_size), Color(1, 0.85, 0.80, 1 - collapse), 1, 3)
+			for i in 24:
+				var scatter := Vector2.from_angle(i * TAU / 24.0) * (10 + 38 * collapse)
+				draw_rect(Rect2(at + Vector2(16, 17) + scatter, Vector2.ONE * (2 + i % 2)), Color(0.98, 0.71, 0.37, 1 - collapse))
+			continue
 		var spores := species in [2, 3]
 		var fall := smoothstep(0.0, 0.12, since_hit)
 		var size := Vector2(32.0 + dissolve * 4, 32.0 - fall * 4.0)
@@ -4070,7 +4128,13 @@ func draw_dungeon():
 				world_sprite(at, 0 if pos == game.exit_pos else 1, 6)
 			if has_zone_tint and theme < 0:
 				draw_rect(Rect2(at, Vector2.ONE * TILE), zone_tint)
-			if theme < 0 and game.special_room.has_point(pos):
+			if game.campaign_mode and Campaign.is_boss(game.floor_no) and game.special_room.has_point(pos):
+				var accent := Color("c5a97f55")
+				if pos.x == game.special_room.position.x or pos.x == game.special_room.end.x - 1:
+					draw_line(at + Vector2(16, 0), at + Vector2(16, TILE), accent, 2)
+				if pos.y == game.special_room.position.y or pos.y == game.special_room.end.y - 1:
+					draw_line(at + Vector2(0, 16), at + Vector2(TILE, 16), accent, 2)
+			elif theme < 0 and game.special_room.has_point(pos):
 				draw_rect(Rect2(at, Vector2(32, 32)), Color("386c7840") if game.floor_no == 2 else Color("c19c6026"))
 			if game.traps.has(pos):
 				var plate := Rect2(at + Vector2(8, 9), Vector2(16, 14))
@@ -4109,9 +4173,14 @@ func draw_dungeon():
 					draw_rect(Rect2(flame, Vector2(2, 3)), Color("c5edaa"))
 				"zone_portal", "boss_portal":
 					var center := at + Vector2(16, 15)
-					draw_circle(center, 11, Color("34625790"))
-					draw_arc(center, 10, 0, TAU, 24, Color("a6eed0"), 2)
-					draw_arc(center, 6, clock * 1.9, clock * 1.9 + PI * 1.4, 14, Color("d1eb9e"), 1.5)
+					var locked: bool = game.features[pos] == "boss_portal" and game.enemies.values().any(func(enemy): return enemy.kind == 3)
+					draw_circle(center, 11, Color("392c44") if locked else Color("34625790"))
+					draw_arc(center, 10, 0, TAU, 24, Color("8c657c") if locked else Color("a6eed0"), 2)
+					if locked:
+						draw_line(center - Vector2(5, 5), center + Vector2(5, 5), Color("d18a9b"), 2)
+						draw_line(center - Vector2(5, -5), center + Vector2(5, -5), Color("d18a9b"), 2)
+					else:
+						draw_arc(center, 6, clock * 1.9, clock * 1.9 + PI * 1.4, 14, Color("d1eb9e"), 1.5)
 					draw_rect(Rect2(at + Vector2(7, 25), Vector2(18, 4)), Color("5f827a"))
 				"portal":
 					draw_arc(at + Vector2(16, 15), 10, 0, TAU, 20, Color("75bfc4"), 3)
@@ -4147,6 +4216,15 @@ func draw_dungeon():
 	dungeon_lighting.update(game)
 	draw_texture_rect(dungeon_lighting.texture, Rect2(tile_position(Vector2i(-1, -1)), Vector2(Model.W + 2, Model.H + 2) * TILE), false)
 	draw_enemy_deaths()
+	for boss in game.enemies.values():
+		if not boss.has("boss_warning"):
+			continue
+		var danger := Color(Campaign.BOSS_COLORS[boss.boss_profile])
+		for cell in boss.boss_warning:
+			if game.visible(cell):
+				var marker := Rect2(tile_position(cell) + Vector2.ONE * 2, Vector2.ONE * (TILE - 4))
+				draw_rect(marker, Color(danger, 0.24 + 0.07 * sin(clock * 10)))
+				draw_rect(marker, Color(danger, 0.86), false, 1.5)
 	for pos in game.enemies:
 		var at := tile_position(pos)
 		var sprite_at := at
@@ -4157,6 +4235,16 @@ func draw_dungeon():
 			sprite_at = at + (Vector2(trace[0]) - Vector2(pos)) * TILE * (1.0 - progress)
 			lit = lit or (progress < 1.0 and game.visible(Vector2i(Vector2(trace[0]).round())))
 		if not lit or game.enemies[pos].get("invisible", 0) > 0:
+			continue
+		var arena_boss: Dictionary = game.enemies[pos]
+		if arena_boss.has("boss_profile"):
+			var id = arena_boss.get("uid", arena_boss.id)
+			var pose := combat_pose(pos, false, id)
+			var frame := 2 if arena_boss.has("boss_warning") or pose == 3 else 1 if int(clock * 3.8) % 3 == 0 else 0
+			var tint := Color("ffaf99") if pose == 4 else Color.WHITE
+			var facing: Vector2i = arena_boss.facing
+			soft_mask(Rect2(sprite_at + Vector2(-13, 24), Vector2(58, 14)))
+			boss_sprite(Rect2(sprite_at + Vector2(-16, -32), Vector2(64, 68)), tint, -1 if facing.x < 0 else 1, frame)
 			continue
 		var kind: int = game.enemies[pos].kind
 		var enemy_id = game.enemies[pos].get("uid", game.enemies[pos].id)

@@ -764,6 +764,11 @@ func read_floor_features(record: Dictionary) -> void:
 	tall_grass = record.get("tall_grass", {})
 	for cell in record.get("enemies", {}):
 		var enemy: Dictionary = record.enemies[cell]
+		if campaign_mode and enemy.has("boss_name"):
+			enemy.boss_profile = Campaign.BOSS_PATTERNS[Campaign.boss_index(int(record.get("floor_no", floor_no)))]
+			if enemy.get("balance_revision", 0) < Balance.CAMPAIGN_BALANCE_REVISION:
+				enemy.erase("windup")
+				enemy.erase("shot_target")
 		if not enemy.has("facing"):
 			enemy.facing = Stealth.initial_facing(enemy.id, cell)
 		if not enemy.has("max_hp"):
@@ -786,9 +791,33 @@ func read_floor_features(record: Dictionary) -> void:
 	special_room = record.get("special_room", Rect2i()) if record.get("special_room") is Rect2i else Rect2i()
 	room_kind = str(record.get("room_kind", ""))
 	if campaign_mode:
+		var arena := {}
+		if Campaign.is_boss(int(record.get("floor_no", floor_no))):
+			var floor_tiles: Dictionary = record.get("tiles", {})
+			var floor_enemies: Dictionary = record.get("enemies", {})
+			for cell in floor_tiles:
+				if special_room.has_point(cell):
+					arena[cell] = true
+			for cell in floor_enemies.keys():
+				var enemy: Dictionary = floor_enemies[cell]
+				if arena.has(cell) == (enemy.kind == 3):
+					continue
+				var destination: Vector2i = cell
+				var nearest := INF
+				for option: Vector2i in floor_tiles:
+					if arena.has(option) != (enemy.kind == 3) or option in [record.get("hero", hero), stairs, exit_pos] or floor_enemies.has(option) or features.has(option) or chests.has(option) or traps.has(option):
+						continue
+					var distance := option.distance_squared_to(cell)
+					if distance < nearest:
+						nearest = distance
+						destination = option
+				if destination != cell:
+					floor_enemies.erase(cell)
+					floor_enemies[destination] = enemy
+
 		Hunts.place(int(record.get("floor_no", floor_no)), record.get("tiles", {}), features, exit_pos, stairs,
 			[record.get("enemies", {}), record.get("loot", {}), record.get("ground", {}), traps,
-				record.get("doors", {}), chests, tall_grass])
+				record.get("doors", {}), chests, tall_grass, arena])
 	if campaign_mode and features.values().has("clean_water") and not features.values().has("water_stream") and not features.values().has("water_pool"):
 		var old_pools := features.keys().filter(func(cell): return features[cell] == "clean_water")
 		Dungeon.add_water(record.get("tiles", {}), features, old_pools,
@@ -1044,8 +1073,13 @@ func has_floor_key(kind: String) -> bool:
 func consume_floor_key(kind: String) -> void:
 	features.erase(features.find_key(kind + "_key_taken"))
 
+func enemy_arena_allows(to: Vector2i, enemy: Dictionary) -> bool:
+	if not campaign_mode or not Campaign.is_boss(floor_no):
+		return true
+	return special_room.has_point(to) == (enemy.kind == 3)
+
 func enemy_can_step(from: Vector2i, to: Vector2i) -> bool:
-	return not locked_door(to) and legal(from, to)
+	return not locked_door(to) and legal(from, to) and (not enemies.has(from) or enemy_arena_allows(to, enemies[from]))
 
 func step(d:Vector2i):
 	var p=hero+d
@@ -1783,7 +1817,7 @@ func resolve_attack(target: Vector2i, damage: int, style: int, interrupts := fal
 			mana = mini(max_mana(), mana + 1)
 		message = "Внезапный удар · цель застигнута врасплох"
 	combat.append({"from": hero, "to": target, "damage": damage, "style": style, "hero_hit": false, "thrown": thrown, "source_item": source_item, "surprise": surprise, "interrupts": interrupts,
-		"target_id": enemy.get("uid", enemy.id), "target_kind": enemy.kind, "target_species": enemy.get("boss_art", enemy.get("species", -1)), "target_facing": enemy.get("facing", Vector2i.RIGHT).x, "defeated": enemy.hp <= damage})
+		"target_id": enemy.get("uid", enemy.id), "target_kind": enemy.kind, "target_species": enemy.get("boss_art", enemy.get("species", -1)), "target_facing": enemy.get("facing", Vector2i.RIGHT).x, "boss_name": enemy.get("boss_name", ""), "defeated": enemy.hp <= damage})
 	if not thrown:
 		if hp < max_hp() and roll_equipment_effect("leech"):
 			var restored := mini(max_hp() - hp, maxi(1, mini(damage, int(enemy.hp)) / 3))
@@ -1977,7 +2011,13 @@ func resolve_hunt(option: int) -> bool:
 	match features.get(hero, ""):
 		"hunt_offer":
 			var site := Hunts.npc_cell(features, "hunt_site")
-			if site.x < 0 or enemies.has(site):
+			if site.x >= 0 and Campaign.is_boss(floor_no) and special_room.has_point(site):
+				for candidate: Vector2i in tiles:
+					if candidate not in [hero, stairs, exit_pos] and not special_room.has_point(candidate) and not enemies.has(candidate) and not features.has(candidate) and not doors.has(candidate) and not chests.has(candidate) and not traps.has(candidate):
+						features.erase(site)
+						site = candidate
+						break
+			if site.x < 0 or enemies.has(site) or (Campaign.is_boss(floor_no) and special_room.has_point(site)):
 				message = "Цель пока недоступна. Попробуйте чуть позже."
 				return false
 			var order := Hunts.order(floor_no)
