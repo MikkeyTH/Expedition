@@ -2065,8 +2065,6 @@ func lure_enemies(target: Vector2i, radius: float) -> void:
 			Stealth.remember(enemy, target)
 			enemy.heard_noise = true
 
-const BELL_RANGE := 12
-
 func ring_resonance_bell() -> void:
 	var distance := {hero: 0}
 	var wave: Array[Vector2i] = [hero]
@@ -2074,27 +2072,25 @@ func ring_resonance_bell() -> void:
 	while index < wave.size():
 		var cell: Vector2i = wave[index]
 		index += 1
-		if distance[cell] >= BELL_RANGE:
-			continue
 		for direction in Dungeon.CARDINAL:
 			var next: Vector2i = cell + direction
-			if tiles.has(next) and not locked_door(next) and not distance.has(next):
+			if tiles.has(next) and not distance.has(next):
 				distance[next] = distance[cell] + 1
 				wave.append(next)
 	var listeners := 0
 	for pos in enemies:
 		var enemy: Dictionary = enemies[pos]
-		if enemy.kind == 3 or not distance.has(pos) or not enemy_arena_allows(hero, enemy):
+		if enemy.kind == 3:
 			continue
 		enemy.bell_target = hero
-		enemy.bell_turns = BELL_RANGE + 2
+		enemy.bell_turns = 2 * int(distance.get(pos, 0)) + 8
 		enemy.erase("shot_target")
 		enemy.erase("windup")
 		listeners += 1
 	features[hero] = "bell_rung"
 	turn()
 	if not base:
-		message = "На звон идут враги: %d" % listeners if listeners > 0 else "Колокол прозвенел · поблизости никто не отозвался"
+		message = "На звон идут враги: %d" % listeners if listeners > 0 else "Колокол прозвенел · никто на этаже не отозвался"
 
 func live_feature(pos: Vector2i) -> String:
 	var feature: String = features.get(pos, "")

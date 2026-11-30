@@ -612,21 +612,35 @@ func check_resonance_bell() -> void:
 	game.base = false
 	game.hero = Vector2i(3, 3)
 	game.features[game.hero] = "resonance_bell"
-	for x in range(3, 11):
+	for x in range(3, 31):
 		game.tiles[Vector2i(x, 3)] = true
 	for y in range(3, 8):
-		game.tiles[Vector2i(10, y)] = true
-	var guard := Vector2i(10, 7)
-	var door := Vector2i(10, 6)
+		game.tiles[Vector2i(30, y)] = true
+	var guard := Vector2i(30, 7)
+	var door := Vector2i(30, 6)
 	game.doors[door] = false
 	game.enemies[guard] = {"id": 1, "kind": 0, "hp": 40, "damage": 2, "facing": Vector2i.DOWN}
 	verify(not game.clear_sight(guard, game.hero), "Bell scenario did not use a bend and a closed door")
 	verify(game.resolve_encounter(3, 1) and game.features[game.hero] == "resonance_bell", "Leaving the bell spent it")
 	verify(game.resolve_encounter(3, 0) and game.features[game.hero] == "bell_rung" and game.doors[door], "Ringing failed to lure the guard to the door")
-	verify(game.message.contains("1") and game.enemies[guard].bell_target == game.hero, "Bell did not report the guard")
+	verify(game.message.contains("1") and game.enemies[guard].bell_target == game.hero and game.enemies[guard].bell_turns > 30, "Distant guard did not hear the bell or could not reach it in time")
 	game.turn()
 	verify(game.enemies.has(door), "Guard did not investigate through the door")
 	verify(not game.resolve_encounter(3, 0), "Bell could be rung twice")
+
+func check_bell_does_not_unlock_vaults() -> void:
+	var game := Model.new()
+	game.save_path = "user://bell-vault.dat"
+	game.base = false
+	game.hero = Vector2i(3, 3)
+	var door := Vector2i(4, 3)
+	var guard := Vector2i(5, 3)
+	game.tiles = {game.hero: true, door: true, guard: true}
+	game.features = {game.hero: "resonance_bell", door: "vault_lock"}
+	game.doors = {door: false}
+	game.enemies[guard] = {"id": 1, "kind": 0, "hp": 20, "damage": 2}
+	game.resolve_encounter(3, 0)
+	verify(game.enemies[guard].bell_target == game.hero and not game.doors[door] and game.locked_door(door), "Locked vault prevented hearing or was opened by the bell")
 
 func check_hud_safe_area() -> void:
 	var hud = preload("res://main.gd")
@@ -1174,6 +1188,7 @@ func _initialize():
 	check_hud_safe_area()
 	check_living_dungeon()
 	check_resonance_bell()
+	check_bell_does_not_unlock_vaults()
 	check_deep_loot()
 	check_campaign_loot_quality()
 	check_fifty_floors()

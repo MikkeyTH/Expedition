@@ -610,5 +610,5 @@ HP %d/%d · ур. %d|HP %d/%d · Lv. %d
 Рюкзак заполнен · награда лежит рядом|Backpack full · reward dropped nearby
 Ясное видение|Clear sight
 Видны ловушки · −3 урона от плит|Reveals traps · −3 damage from pressure plates
-Колокол прозвенел · поблизости никто не отозвался|The bell rang · nothing nearby answered
-Звон разойдётся по коридорам и привлечёт ближайших врагов. Колокол можно ударить один раз.|The bell draws nearby enemies through the corridors. It can only be rung once.
+Колокол прозвенел · никто на этаже не отозвался|The bell rang · nothing on this floor answered
+Звон услышат обычные враги на всём этаже. Колокол можно ударить один раз.|Regular enemies across the floor will hear the bell. It can only be rung once.
