@@ -606,6 +606,28 @@ func check_living_dungeon() -> void:
 	DirAccess.remove_absolute(game.save_path)
 	DirAccess.remove_absolute(game.save_path + ".bak")
 
+func check_resonance_bell() -> void:
+	var game := Model.new()
+	game.save_path = "user://bell-test.dat"
+	game.base = false
+	game.hero = Vector2i(3, 3)
+	game.features[game.hero] = "resonance_bell"
+	for x in range(3, 11):
+		game.tiles[Vector2i(x, 3)] = true
+	for y in range(3, 8):
+		game.tiles[Vector2i(10, y)] = true
+	var guard := Vector2i(10, 7)
+	var door := Vector2i(10, 6)
+	game.doors[door] = false
+	game.enemies[guard] = {"id": 1, "kind": 0, "hp": 40, "damage": 2, "facing": Vector2i.DOWN}
+	verify(not game.clear_sight(guard, game.hero), "Bell scenario did not use a bend and a closed door")
+	verify(game.resolve_encounter(3, 1) and game.features[game.hero] == "resonance_bell", "Leaving the bell spent it")
+	verify(game.resolve_encounter(3, 0) and game.features[game.hero] == "bell_rung" and game.doors[door], "Ringing failed to lure the guard to the door")
+	verify(game.message.contains("1") and game.enemies[guard].bell_target == game.hero, "Bell did not report the guard")
+	game.turn()
+	verify(game.enemies.has(door), "Guard did not investigate through the door")
+	verify(not game.resolve_encounter(3, 0), "Bell could be rung twice")
+
 func check_hud_safe_area() -> void:
 	var hud = preload("res://main.gd")
 	verify(hud.hud_safe_insets(Rect2i(0, 80, 1080, 2200), Rect2i(0, 0, 1080, 2340), Vector2(560, 1213.33)) == Vector4(0, 42, 0, 32), "Portrait cutout did not scale to logical HUD coordinates")
@@ -1151,6 +1173,7 @@ func _initialize():
 	check_campaign_trap_placement()
 	check_hud_safe_area()
 	check_living_dungeon()
+	check_resonance_bell()
 	check_deep_loot()
 	check_campaign_loot_quality()
 	check_fifty_floors()

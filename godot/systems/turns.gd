@@ -69,6 +69,8 @@ static func resolve(game) -> bool:
 			e.erase("shot_target")
 			e.erase("boss_warning")
 			continue
+		if e.has("bell_target") and follow_bell(game, p, e):
+			continue
 		var detected := Stealth.detects(game, p, e)
 		if detected:
 			Stealth.remember(e, game.hero)
@@ -157,6 +159,19 @@ static func resolve(game) -> bool:
 					search_near_last_position(game, p, e, destination)
 		if game.hp <= 0:
 			return false
+	return true
+
+static func follow_bell(game, pos: Vector2i, enemy: Dictionary) -> bool:
+	var target: Vector2i = enemy.bell_target
+	enemy.bell_turns -= 1
+	if enemy.bell_turns <= 0 or pos == target or (pos.distance_squared_to(game.hero) <= 2 and game.clear_sight(pos, game.hero)):
+		enemy.erase("bell_target")
+		enemy.erase("bell_turns")
+		return false
+	var next := chase_step(pos, target, game.enemies, func(from, to):
+		return game.enemy_can_step(from, to) and game.enemy_arena_allows(to, enemy))
+	if next != pos and next != game.hero:
+		move_investigating(game, pos, next, enemy)
 	return true
 
 static func resolve_boss_attack(game, pos: Vector2i, enemy: Dictionary, detected: bool, attack_modifier: int) -> bool:

@@ -46,6 +46,7 @@ const ATLAS = preload("res://art/expedition_atlas.png")
 const SOFT_LIGHT = preload("res://art/soft_light.png")
 const LANDSCAPE_SIZE := Vector2i(1008, 560)
 const PORTRAIT_SIZE := Vector2i(560, 1008)
+const BELL_ART = preload("res://art/resonance_bell_48.png")
 const GameSound = preload("res://systems/sound.gd")
 const TILE := 32
 const MAP_ORIGIN := Vector2i(0, 89)
@@ -180,6 +181,10 @@ const BUILD_INFO := [
 const BUILD_ACTION := ["Работает сам", "Работает сам", "Открыть ремесло", "Улучшить оружие", "Сделать клинок", "Открыть склад"]
 var main_menu := true
 var from_menu := false
+var bell_at := -10.0
+var bell_cell := Vector2i.ZERO
+var bell_floor := -1
+var bell_run := ""
 var clock := 0.0
 const CLOUD_GROW_TIME := 0.49
 const CLOUD_FADE_TIME := 0.86
@@ -2768,7 +2773,14 @@ func encounter_tap(at: Vector2) -> void:
 	for index in game.encounter_options(encounter_open):
 		if encounter_option_bounds(index).has_point(at):
 			var floor_before: int = game.floor_no
+			var ringing: bool = index == 0 and game.features.get(game.hero) == "resonance_bell"
 			if game.resolve_encounter(encounter_open, index):
+				if ringing:
+					bell_cell = game.hero
+					bell_floor = floor_before
+					bell_run = game.run_id
+					bell_at = clock
+					play_sound("bell")
 				encounter_open = -1
 				if game.floor_no != floor_before:
 					route.clear()
@@ -2801,6 +2813,9 @@ func draw_encounter() -> void:
 	elif descent:
 		item_sprite(Vector2(56, 221), {2: 54, 5: 56, 8: 47}[game.floor_no], Vector2(70, 70))
 		draw_wrapped(Vector2(143, 211), dialogue[0], 16, 312)
+	elif index == 3:
+		draw_texture_rect(BELL_ART, Rect2(48, 212, 93, 93), false)
+		draw_wrapped(Vector2(150, 215), dialogue[0], 17, 310)
 	elif index < 3:
 		encounter_sprite(Vector2(46, 205), index, 112)
 		draw_wrapped(Vector2(161, 216), dialogue[0], 17, 303)
@@ -4394,9 +4409,17 @@ func draw_dungeon():
 					if person >= 0:
 						encounter_sprite(at + Vector2(-7, -15), person, 46)
 						draw_circle(at + Vector2(16, 1), 3, Color("e9d4a2"))
-				"resonance_bell":
-					draw_rect(Rect2(at + Vector2(12, 9), Vector2(8, 15)), Color("a1744e"))
-					draw_rect(Rect2(at + Vector2(9, 21), Vector2(14, 4)), Color("d6aa67"))
+				"resonance_bell", "bell_rung":
+					var rung: bool = game.features[pos] == "bell_rung"
+					var elapsed := clock - bell_at
+					var ringing: bool = rung and pos == bell_cell and bell_floor == game.floor_no and bell_run == game.run_id and elapsed < 1.25
+					var shake := sin(elapsed * 27) * (1.0 - elapsed / 1.25) * 2.0 if ringing else 0.0
+					draw_texture_rect(BELL_ART, Rect2(at + Vector2(-2 + shake, -4), Vector2(36, 36)), false, Color("aaa195") if rung and not ringing else Color.WHITE)
+					if ringing:
+						for pulse in 2:
+							var phase := clampf((elapsed - pulse * 0.17) / 1.0, 0.0, 1.0)
+							if phase > 0 and phase < 1:
+								draw_arc(at + Vector2(16, 14), 8 + phase * 40, 0, TAU, 36, Color(0.96, 0.79, 0.48, (1.0 - phase) * 0.72), 1.4)
 				"descent_cache", "descent_fork", "descent_spores":
 					var event_icon: int = {2: 54, 5: 56, 8: 47}[game.floor_no]
 					draw_rect(Rect2(at + Vector2(5, 5), Vector2(22, 22)), Color("30253a"))
@@ -4478,7 +4501,7 @@ func draw_dungeon():
 		if enemy_frame == 0 and motion_phase < 1.0:
 			enemy_frame = walk_frame(motion_phase, int(hash(enemy_id) % 2) if enemy_id is String else posmod(enemy_id, 2))
 		enemy_sprite(Rect2(sprite_at + body_offset + recoil, size), kind, species, tint, -1 if facing.x < 0 else 1, enemy_frame)
-		draw_enemy_facing(sprite_at, facing, game.enemies[pos].get("alert", false), game.enemies[pos].get("unseen_turns", 0) > 0 or game.enemies[pos].get("heard_noise", false))
+		draw_enemy_facing(sprite_at, facing, game.enemies[pos].get("alert", false), game.enemies[pos].get("unseen_turns", 0) > 0 or game.enemies[pos].get("heard_noise", false) or game.enemies[pos].has("bell_target"))
 		if game.enemies[pos].get("marked", false):
 			var mark := sprite_at + Vector2(26, 26)
 			draw_colored_polygon(PackedVector2Array([mark + Vector2(0, -3), mark + Vector2(3, 0), mark + Vector2(0, 3), mark + Vector2(-3, 0)]), Color("a6cf88"))

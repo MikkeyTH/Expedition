@@ -1,6 +1,7 @@
 extends RefCounted
 
 const VOICES := {
+	"bell": preload("res://audio/bell.ogg"),
 	"arrow": preload("res://audio/arrow.ogg"),
 	"bottle": preload("res://audio/bottle.ogg"),
 	"crossbow": preload("res://audio/crossbow.ogg"),
