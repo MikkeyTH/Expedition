@@ -13,6 +13,7 @@ const Contracts = preload("res://systems/contracts.gd")
 const Encounters = preload("res://systems/encounters.gd")
 const Depths = preload("res://systems/depths.gd")
 const ITEM_ART = preload("res://art/retro_items_48.png")
+const RANGED_ART = preload("res://art/ranged_weapons_48.png")
 const COURIER_AND_RANGED = preload("res://art/courier_and_ranged.png")
 const HELD_ART = preload("res://art/retro_held_48.png")
 const MATERIAL_ART = preload("res://art/ashen_materials_96.png")
@@ -1317,6 +1318,9 @@ func item_sprite(point: Vector2, item: int, size := Vector2(32, 32), tint := Col
 	if Equipment.POTIONS.has(item):
 		tint *= Color(Equipment.POTIONS[item][0])
 		item = Balance.Item.POTION
+	if has_large_ranged_sprite(item):
+		draw_ranged_weapon(point + size * 0.02, size * 0.96, item, tint, -1 if mirror else 1)
+		return
 	if Equipment.RANGED_WEAPONS.has(item):
 		var inset := size * 0.18
 		draw_ranged_weapon(point + inset, size * 0.64, item, tint, -1 if mirror else 1)
@@ -1578,9 +1582,13 @@ func wardrobe_icon(point: Vector2, item: int, size: float) -> void:
 	if item != GearMark.EMPTY:
 		item_sprite(point, icons.get(item, item), Vector2.ONE * size)
 
+func has_large_ranged_sprite(item: int) -> bool:
+	return item in [54, 55, 56, 57, GearMark.STAFF, 114]
+
 func draw_ranged_weapon(at: Vector2, size: Vector2, item: int, tint: Color, facing: int) -> void:
-	if item >= 54:
-		draw_texture_rect_region(COURIER_AND_RANGED, Rect2(at, Vector2(size.x * facing, size.y)), Rect2((item - 46) * ART_TILE, 0, ART_TILE, ART_TILE), tint)
+	if has_large_ranged_sprite(item):
+		var column := 4 if item in [GearMark.STAFF, 114] else item - 54
+		draw_texture_rect_region(RANGED_ART, Rect2(at, Vector2(size.x * facing, size.y)), Rect2(column * ART_TILE, 0, ART_TILE, ART_TILE), tint)
 		return
 	var center := at + size * 0.5
 	var u := size.x / 24
@@ -1591,10 +1599,10 @@ func draw_ranged_weapon(at: Vector2, size: Vector2, item: int, tint: Color, faci
 
 func held_gear(point: Vector2, item: int, size: float, tint: Color, frame: int, facing: int) -> void:
 	var columns := {Balance.Item.BLADE: 0, Balance.Item.GREATSWORD: 1, GearMark.BOW: 2, GearMark.STAFF: 3, 13: 4, 14: 5, 15: 6, 16: 7}
-	if Equipment.RANGED_WEAPONS.has(item):
+	if Equipment.RANGED_WEAPONS.has(item) and not has_large_ranged_sprite(item):
 		draw_ranged_weapon(point + Vector2(0.30 if facing < 0 else 0.57, 0.34) * size, Vector2.ONE * size * 0.42, item, tint, facing)
 		return
-	if not columns.has(item):
+	if not columns.has(item) and not has_large_ranged_sprite(item):
 		return
 	var grip_x: float = [0.72, 0.75, 0.70, 0.73, 0.75, 0.74][maxi(0, game.hero_class)]
 	var pivot := Vector2(grip_x, 0.61)
@@ -1602,6 +1610,14 @@ func held_gear(point: Vector2, item: int, size: float, tint: Color, frame: int, 
 		pivot.x += sin(float(frame - 9) / 7.0 * PI - 0.7) * 0.045
 	if facing < 0:
 		pivot.x = 1.0 - pivot.x
+	if has_large_ranged_sprite(item):
+		var crossbow := item in [54, 55]
+		var large_size := size * (0.78 if crossbow else 0.88)
+		var handle := Vector2(16, 29) / ART_TILE if crossbow else Vector2(24, 26) / ART_TILE
+		if facing < 0:
+			handle.x = 1.0 - handle.x
+		draw_ranged_weapon(point + pivot * size - handle * large_size, Vector2.ONE * large_size, item, tint, facing)
+		return
 	var image_size := size * (0.73 if item == Balance.Item.GREATSWORD else 0.61)
 	var grip := Vector2(0.75 if facing < 0 else 0.25, 28.0 / ART_TILE)
 	var at := point + pivot * size - grip * image_size
