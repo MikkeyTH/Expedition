@@ -12,6 +12,34 @@ func verify(condition: bool, description: String):
 		failures += 1
 		push_error(description)
 
+func check_dungeon_decor() -> void:
+	var decor := preload("res://systems/dungeon_decor.gd")
+	var dungeon = Model.Dungeon
+	var floor_art := preload("res://art/dungeon_biomes_48.png").get_image()
+	for biome in dungeon.MATERIAL_COUNT:
+		var darkest := 1.0
+		var brightest := 0.0
+		for y in range(biome * 96, biome * 96 + 48):
+			for x in range(floor_art.get_width()):
+				var luminance := floor_art.get_pixel(x, y).get_luminance()
+				darkest = minf(darkest, luminance)
+				brightest = maxf(brightest, luminance)
+		verify(brightest - darkest <= 0.055, "Dungeon floor palette regained high contrast")
+	for depth in [1, 3, 6, 9, 12]:
+		var rng := RandomNumberGenerator.new()
+		rng.seed = depth
+		var entry := Vector2i(2, 2)
+		var stairs := Vector2i(34, 24)
+		var floor_data: Dictionary = dungeon.generate(rng, entry, stairs, depth, 1, "decor-smoke", 0, false, true)
+		var tiles: Dictionary = floor_data.tiles
+		var decor_cells := decor.plan(tiles, "decor-smoke", depth, entry, stairs)
+		verify(decor_cells == decor.plan(tiles, "decor-smoke", depth, entry, stairs), "Decor moved without a floor change")
+		verify(decor_cells.size() >= 8 and decor_cells.size() <= decor.MAX_PROPS, "Decor count is out of bounds")
+		for cell: Vector2i in decor_cells:
+			verify(tiles.has(cell) and cell.distance_squared_to(entry) > 2 and cell.distance_squared_to(stairs) > 2, "Decor obscured a stair")
+			for other in decor_cells:
+				verify(other == cell or cell.distance_squared_to(other) >= 9, "Props crowded the same space")
+
 func check_dungeon_lighting() -> void:
 	var model := Model.new()
 	model.hero = Vector2i(4, 4)
@@ -1044,6 +1072,7 @@ func _initialize():
 	check_contracts()
 	check_patrol_and_doors()
 	check_dungeon_lighting()
+	check_dungeon_decor()
 	check_save_upgrade()
 	check_dungeon_features()
 	check_inventory_and_town()
