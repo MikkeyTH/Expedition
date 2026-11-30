@@ -1024,6 +1024,8 @@ func _unhandled_input(event):
 	route = find_path(target)
 	if not route.is_empty():
 		camera_panned = false
+	elif not game.base:
+		game.message = "Нет безопасного маршрута"
 
 func find_path(target: Vector2i) -> Array[Vector2i]:
 	var start: Vector2i = town_hero if game.base else game.hero
@@ -1053,6 +1055,8 @@ func find_path(target: Vector2i) -> Array[Vector2i]:
 					continue
 			elif not game.legal(at, next) or (game.seen.has(target) and not game.seen.has(next)) or (game.enemies.has(next) and next != target) or (game.locked_door(next) and next != target and not game.has_floor_key("vault")):
 				continue
+			if not game.base and next != target and known_armed_trap(next):
+				continue
 			var cost: int = costs[at] + (14 if direction.x and direction.y else 10)
 			if cost >= costs.get(next, 2147483647):
 				continue
@@ -1061,6 +1065,9 @@ func find_path(target: Vector2i) -> Array[Vector2i]:
 			if not open.has(next):
 				open.append(next)
 	return []
+
+func known_armed_trap(cell: Vector2i) -> bool:
+	return game.seen.has(cell) and game.traps.get(cell, false)
 
 func attribute_bounds(index: int) -> Rect2:
 	return Rect2(49, 265 + index * 30, 414, 28)
@@ -2045,6 +2052,13 @@ func _process(delta):
 	var known := visible_enemy_ids()
 	var before: Vector2i = game.hero
 	var next: Vector2i = route.front()
+	if next != destination and known_armed_trap(next):
+		route = find_path(destination)
+		if route.is_empty():
+			game.message = "Путь перекрыт ловушкой"
+			refresh()
+			return
+		next = route.front()
 	if game.enemies.has(next):
 		route_paused = true
 		refresh()
@@ -3824,12 +3838,38 @@ func draw_lock_marker(center: Vector2) -> void:
 	draw_rect(Rect2(center - Vector2(4, 3), Vector2(8, 7)), Color("e8c279"), false, 1)
 	draw_rect(Rect2(center - Vector2(1, 0), Vector2(2, 2)), Color("ecc877"))
 
-func draw_ellipse_water(at: Vector2, seed_value: int) -> void:
-	draw_colored_polygon(PackedVector2Array([at + Vector2(3, 19), at + Vector2(8, 11), at + Vector2(22, 9), at + Vector2(29, 17), at + Vector2(25, 25), at + Vector2(9, 26)]), Color("3a858b"))
+func draw_water(at: Vector2, cell: Vector2i, seed_value: int) -> void:
+	var is_stream: bool = game.features[cell] == "water_stream"
+	var center := at + Vector2.ONE * 16
+	var radius := 11.0 if is_stream else 15.0
+	var joins: Array[Vector2i] = []
+	for side in [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]:
+		if game.is_water(cell + side) and game.seen.has(cell + side):
+			joins.append(side)
+	var full_corners: Array[Vector2] = []
+	if not is_stream:
+		for horizontal in [Vector2i.LEFT, Vector2i.RIGHT]:
+			for vertical in [Vector2i.UP, Vector2i.DOWN]:
+				var corner: Vector2i = horizontal + vertical
+				if horizontal in joins and vertical in joins and game.is_water(cell + corner) and game.seen.has(cell + corner):
+					full_corners.append(Vector2(corner))
+	var shades := [Color("152a36"), Color("48787b"), Color("255357"), Color("2c6269")]
+	for layer in shades.size():
+		var width := radius - layer * 1.8
+		draw_circle(center, width, shades[layer])
+		for corner in full_corners:
+			var outer := center + corner * 16
+			draw_rect(Rect2(center.min(outer), Vector2.ONE * 16), shades[layer])
+		for side in joins:
+			var arm := Vector2(side)
+			var cross := arm.orthogonal().abs() * width
+			var tip := center + arm * 16
+			draw_rect(Rect2(center.min(tip) - cross, (tip - center).abs() + 2 * cross), shades[layer])
 	for ripple in 3:
-		var start := at + Vector2(8 + ripple * 3, 14 + ripple * 3)
-		var wave := 0.45 + sin(clock * 3.6 + seed_value * 0.2 + ripple) * 0.26
-		draw_line(start, start + Vector2(8, 0), Color(0.60, 0.91, 0.94, wave), 1.2)
+		var drift := fposmod(clock * (8 if is_stream else 3) + seed_value + ripple * 7, 19.0)
+		var line := center + Vector2(drift - 9, (ripple - 1) * 5)
+		var shimmer := 0.18 + sin(drift / 19.0 * PI) * 0.35
+		draw_line(line, line + Vector2(4 + ripple, 0), Color(0.62, 0.87, 0.85, shimmer), 1)
 
 func draw_dungeon():
 	draw_set_transform(map_origin() * (1.0 - dungeon_scale), 0, Vector2.ONE * dungeon_scale)
@@ -3928,8 +3968,8 @@ func draw_dungeon():
 				draw_rect(plate, Color("ce926a") if game.traps[pos] else Color("696468"), false, 1)
 				for point in [Vector2(11, 12), Vector2(20, 12), Vector2(11, 18), Vector2(20, 18)]:
 					draw_rect(Rect2(at + point, Vector2(2, 2)), Color("938686"))
-			if game.features.get(pos) == "clean_water":
-				draw_ellipse_water(at, terrain_hash)
+			if game.is_water(pos):
+				draw_water(at, pos, terrain_hash)
 			for cloud_center in game.potion_clouds:
 				if cloud_center.distance_squared_to(pos) <= 2 and game.clear_sight(cloud_center, pos):
 					var cloud_color := Color(Equipment.POTIONS[game.potion_clouds[cloud_center].item][0])

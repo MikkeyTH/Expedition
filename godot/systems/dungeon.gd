@@ -19,6 +19,35 @@ const CAMPAIGN_LAYOUTS := [
 	{"name": "Двойные своды", "centers": [Vector2i(5, 5), Vector2i(15, 6), Vector2i(27, 5), Vector2i(31, 12), Vector2i(28, 22), Vector2i(17, 21), Vector2i(6, 22), Vector2i(6, 13), Vector2i(18, 13)], "edges": [[0,1],[1,2],[2,3],[3,4],[4,5],[5,6],[6,7],[7,0],[7,8],[8,3]]},
 ]
 
+const STREAM_SHAPE := [Vector2i(-3, -1), Vector2i(-2, -1), Vector2i(-1, -1), Vector2i(-1, 0),
+	Vector2i(0, 0), Vector2i(1, 0), Vector2i(1, 1), Vector2i(2, 1), Vector2i(3, 1)]
+const POOL_SHAPE := [Vector2i(-1, -1), Vector2i(0, -1), Vector2i(1, -1), Vector2i(-2, 0),
+	Vector2i(-1, 0), Vector2i(0, 0), Vector2i(1, 0), Vector2i(2, 0), Vector2i(-1, 1), Vector2i(0, 1), Vector2i(1, 1)]
+const WATER_KINDS := ["clean_water", "water_pool", "water_stream"]
+
+static func add_water(tiles: Dictionary, features: Dictionary, anchors: Array, reserved: Array, depth: int) -> void:
+	var kinds := ["water_stream", "water_pool"] if depth % 2 == 1 else ["water_pool", "water_stream"]
+	for kind in kinds:
+		var placed := false
+		var shape: Array = STREAM_SHAPE if kind == "water_stream" else POOL_SHAPE
+		for anchor in anchors:
+			for shift in [Vector2i.ZERO, Vector2i(0, 2), Vector2i(2, 0), Vector2i(-1, -2)]:
+				for rotation in 2:
+					var cells: Array[Vector2i] = []
+					var swap_axes := (rotation + depth) % 2 == 0
+					for offset in shape:
+						var cell: Vector2i = anchor + shift + (Vector2i(offset.y, offset.x) if swap_axes else offset)
+						if not tiles.has(cell) or (features.has(cell) and features[cell] != "clean_water") or reserved.any(func(table): return table.has(cell)):
+							break
+						cells.append(cell)
+					if cells.size() == shape.size():
+						for cell in cells:
+							features[cell] = kind
+						placed = true
+						break
+				if placed: break
+			if placed: break
+
 static func enemy_uid(run_id: String, floor_no: int, ordinal: int) -> String:
 	return "%s/%d/%d" % [run_id, floor_no, ordinal]
 
@@ -223,17 +252,7 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 			if tiles.has(cell) and cell not in [exit_pos, stairs] and not chests.has(cell) and not traps.has(cell) and not features.has(cell) and not doors.has(cell):
 				grass[cell] = true
 	if campaign:
-		var pools := 0
-		for center in centers:
-			for offset in [Vector2i(2, 1), Vector2i(1, 2), Vector2i(-2, 1)]:
-				var cell: Vector2i = center + offset
-				if not tiles.has(cell) or cell in [exit_pos, stairs] or doors.has(cell) or chests.has(cell) or traps.has(cell) or features.has(cell) or ground.has(cell) or loot.has(cell) or grass.has(cell):
-					continue
-				features[cell] = "clean_water"
-				pools += 1
-				break
-			if pools >= 3:
-				break
+		add_water(tiles, features, centers, [doors, chests, traps, ground, loot, grass, {exit_pos: true, stairs: true}], floor_no)
 	for enemy in enemies.values():
 		enemy.max_hp = enemy.hp
 	return {

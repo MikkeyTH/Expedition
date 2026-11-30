@@ -2057,6 +2057,20 @@ func check_scene():
 	verify(not scene.game.select_route(1), "Campaign accepted a route selection it would discard")
 	scene.game.campaign_mode = false
 	verify(scene.shop_world_start(3) == 0 and scene.shop_row(4) == scene.shop_grid_row(4), "Legacy world page lost its route controls")
+	scene.game.base = false
+	scene.game.hero = Vector2i(4, 4)
+	var goal := Vector2i(6, 4)
+	var armed := Vector2i(5, 4)
+	scene.game.tiles = {scene.game.hero: true, armed: true, goal: true, Vector2i(5, 5): true}
+	scene.game.seen = scene.game.tiles.duplicate()
+	scene.game.doors.clear()
+	scene.game.enemies.clear()
+	scene.game.traps = {armed: true}
+	var safe_route: Array[Vector2i] = scene.find_path(goal)
+	verify(not safe_route.is_empty() and armed not in safe_route and safe_route.back() == goal, "Path did not detour around a known trap")
+	scene.game.tiles.erase(Vector2i(5, 5))
+	verify(scene.find_path(goal).is_empty(), "Path crossed a known trap when no detour existed")
+	verify(scene.find_path(armed) == [armed], "Intentional trap-cell selection became impossible")
 	DirAccess.remove_absolute(original_path)
 	DirAccess.remove_absolute(original_path + ".bak")
 	for slot in range(1, 3):

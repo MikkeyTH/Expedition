@@ -775,6 +775,11 @@ func read_floor_features(record: Dictionary) -> void:
 	traps = record.get("traps", {}) if record.get("traps") is Dictionary else {}
 	special_room = record.get("special_room", Rect2i()) if record.get("special_room") is Rect2i else Rect2i()
 	room_kind = str(record.get("room_kind", ""))
+	if campaign_mode and features.values().has("clean_water") and not features.values().has("water_stream") and not features.values().has("water_pool"):
+		var old_pools := features.keys().filter(func(cell): return features[cell] == "clean_water")
+		Dungeon.add_water(record.get("tiles", {}), features, old_pools,
+			[record.get("doors", {}), chests, traps, record.get("ground", {}), record.get("loot", {}), tall_grass,
+			{exit_pos: true, stairs: true}], int(record.get("floor_no", floor_no)))
 
 func ensure_zone_portal() -> void:
 	if not campaign_mode and World.cavern_checkpoint(route_kind, floor_no):
@@ -1667,12 +1672,15 @@ func cleanse_status(actor: Dictionary) -> void:
 	for effect in ["poison", "fire", "frost", "frozen_turns"]:
 		actor.erase(effect)
 
+func is_water(cell: Vector2i) -> bool:
+	return features.get(cell, "") in Dungeon.WATER_KINDS
+
 func apply_clouds_at(cell: Vector2i) -> void:
 	for center in potion_clouds:
 		if center.distance_squared_to(cell) <= 2 and clear_sight(center, cell):
 			var potion: Array = Equipment.POTIONS[potion_clouds[center].item]
 			apply_potion_to_cell(potion, cell, 2)
-	if features.get(cell) == "clean_water":
+	if is_water(cell):
 		if cell == hero:
 			if ["poison", "fire", "frost"].any(func(effect): return hero_status.get(effect, 0) > 0) or weakened_turns > 0:
 				message = "Вода смыла яд, огонь и замедление"
