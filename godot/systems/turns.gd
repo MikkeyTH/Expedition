@@ -65,14 +65,17 @@ static func resolve(game) -> bool:
 			continue
 		var detected := Stealth.detects(game, p, e)
 		if detected:
-			e.alert = true
-			e.erase("heard_noise")
-			e.last_seen = game.hero
+			Stealth.remember(e, game.hero)
 			e.facing = (game.hero - p).sign()
 		elif not e.get("alert", false):
 			if e.kind != 3 and not e.get("reliquary_guard", false):
 				patrol(game, p, e)
 			continue
+		else:
+			e.unseen_turns = int(e.get("unseen_turns", 0)) + 1
+			if e.unseen_turns > Stealth.MAX_UNSEEN_TURNS:
+				Stealth.abandon(e)
+				continue
 		if e.has("shot_target"):
 			var aimed_cell: Vector2i = e.shot_target
 			e.erase("shot_target")
@@ -120,21 +123,48 @@ static func resolve(game) -> bool:
 				game.mana -= 1
 		else:
 			var destination: Vector2i = e.get("last_seen", p)
-			var q := chase_step(p, destination, game.enemies, game.enemy_can_step)
-			if q != p and q != game.hero:
-				e.facing = (q - p).sign()
-				if game.doors.has(q) and not game.doors[q]:
-					game.doors[q] = true
-				else:
-					game.enemies.erase(p)
-					game.enemies[q] = e
-			elif not detected:
-				e.alert = false
-				e.erase("heard_noise")
-				e.erase("last_seen")
+			if not detected and (e.has("search_turn") or p == destination):
+				search_near_last_position(game, p, e, destination)
+			else:
+				var q := chase_step(p, destination, game.enemies, game.enemy_can_step)
+				if q != p and q != game.hero:
+					move_investigating(game, p, q, e)
+				elif not detected:
+					search_near_last_position(game, p, e, destination)
 		if game.hp <= 0:
 			return false
 	return true
+
+static func search_near_last_position(game, cell: Vector2i, enemy: Dictionary, anchor: Vector2i) -> void:
+	var searched: int = enemy.get("search_turn", 0)
+	if searched >= Stealth.MAX_SEARCH_TURNS:
+		Stealth.abandon(enemy)
+		return
+	enemy.search_turn = searched + 1
+	var facing: Vector2i = enemy.get("facing", Vector2i.DOWN)
+	var turn_direction := Vector2i(-facing.y, facing.x)
+	if (enemy.id + searched) % 2 == 0:
+		turn_direction = -turn_direction
+	enemy.facing = turn_direction
+	# Look to the side first, then probe nearby cells. Never use the hero position
+	# as a destination once sight is lost.
+	if searched == 0:
+		return
+	for direction in [turn_direction, -turn_direction, -facing, facing]:
+		var next: Vector2i = cell + direction
+		if next.distance_squared_to(anchor) > 4 or next == game.hero or game.enemies.has(next):
+			continue
+		if game.enemy_can_step(cell, next):
+			move_investigating(game, cell, next, enemy)
+			return
+
+static func move_investigating(game, from: Vector2i, to: Vector2i, enemy: Dictionary) -> void:
+	enemy.facing = (to - from).sign()
+	if game.doors.has(to) and not game.doors[to]:
+		game.doors[to] = true
+	else:
+		game.enemies.erase(from)
+		game.enemies[to] = enemy
 
 static func patrol(game, pos: Vector2i, enemy: Dictionary) -> void:
 	var phase: int = enemy.get("patrol_phase", enemy.id)

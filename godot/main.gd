@@ -3792,13 +3792,13 @@ func draw_grass(at: Vector2, cell: Vector2i, foreground: bool) -> void:
 	var source := Rect2(posmod(cell.x - cell.y, 3) * ART_TILE, int(foreground) * ART_TILE, ART_TILE, ART_TILE)
 	draw_texture_rect_region(GRASS_ART, Rect2(at.round(), Vector2.ONE * TILE), source)
 
-func draw_enemy_facing(at: Vector2, facing: Vector2i, alerted: bool) -> void:
+func draw_enemy_facing(at: Vector2, facing: Vector2i, alerted: bool, investigating := false) -> void:
 	var center := at + Vector2(16, 16)
 	var direction := Vector2(facing).normalized()
 	var point := center + direction * 14.0
 	var flank := direction.orthogonal() * 3.0
 	var tail := point - direction * 5.0
-	var color := Color("ed8068") if alerted else Color("b4c6a0")
+	var color := Color("e9c781") if investigating else (Color("ed8068") if alerted else Color("b4c6a0"))
 	draw_colored_polygon(PackedVector2Array([point, tail + flank, tail - flank]), color)
 
 func pixel_a_tile(at: Vector2, col: int, row: int) -> void:
@@ -4065,7 +4065,7 @@ func draw_dungeon():
 		if enemy_frame == 0 and motion_phase < 1.0:
 			enemy_frame = walk_frame(motion_phase, int(hash(enemy_id) % 2) if enemy_id is String else posmod(enemy_id, 2))
 		enemy_sprite(Rect2(sprite_at + body_offset + recoil, size), kind, species, tint, -1 if facing.x < 0 else 1, enemy_frame)
-		draw_enemy_facing(sprite_at, facing, game.enemies[pos].get("alert", false))
+		draw_enemy_facing(sprite_at, facing, game.enemies[pos].get("alert", false), game.enemies[pos].get("unseen_turns", 0) > 0 or game.enemies[pos].get("heard_noise", false))
 		if game.enemies[pos].get("marked", false):
 			var mark := sprite_at + Vector2(26, 26)
 			draw_colored_polygon(PackedVector2Array([mark + Vector2(0, -3), mark + Vector2(3, 0), mark + Vector2(0, 3), mark + Vector2(-3, 0)]), Color("a6cf88"))

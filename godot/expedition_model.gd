@@ -1743,9 +1743,7 @@ func resolve_attack(target: Vector2i, damage: int, style: int, interrupts := fal
 	var enemy: Dictionary = enemies[target]
 	var surprise := style == 0 and Stealth.surprise(self, target, enemy)
 	var was_alert: bool = enemy.get("alert", false)
-	enemy.alert = true
-	enemy.erase("heard_noise")
-	enemy.last_seen = hero
+	Stealth.remember(enemy, hero)
 	if not was_alert:
 		enemy.facing = (hero - target).sign()
 	var entry := Bestiary.key_for(enemy.kind, route_kind)
@@ -1919,9 +1917,8 @@ func lure_enemies(target: Vector2i, radius: float) -> void:
 	for pos in enemies:
 		var enemy: Dictionary = enemies[pos]
 		if pos.distance_to(target) <= radius and clear_sight(pos, target) and not Stealth.detects(self, pos, enemy):
-			enemy.alert = true
+			Stealth.remember(enemy, target)
 			enemy.heard_noise = true
-			enemy.last_seen = target
 
 func live_feature(pos: Vector2i) -> String:
 	var feature: String = features.get(pos, "")

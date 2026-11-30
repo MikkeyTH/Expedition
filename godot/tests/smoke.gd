@@ -290,6 +290,40 @@ func check_stealth_combat() -> void:
 	DirAccess.remove_absolute(game.save_path)
 	DirAccess.remove_absolute(game.save_path + ".bak")
 
+func check_pursuit_memory() -> void:
+	var game := Model.new()
+	game.save_path = "user://pursuit-memory.dat"
+	game.base = false
+	for x in range(2, 20):
+		game.tiles[Vector2i(x, 4)] = true
+	game.tiles[Vector2i(12, 5)] = true
+	var origin := Vector2i(4, 4)
+	var enemy := {"id": 51, "kind": 0, "hp": 30, "damage": 2, "facing": Vector2i.RIGHT}
+	game.enemies = {origin: enemy}
+	game.hero = Vector2i(7, 4)
+	game.turn()
+	verify(enemy.get("last_seen") == game.hero, "Guard did not track a visible runner")
+	var last_seen: Vector2i = game.hero
+	game.hero = Vector2i(12, 5)
+	game.tall_grass[game.hero] = true
+	for step in 6:
+		game.turn()
+		if enemy.has("last_seen"):
+			verify(enemy.last_seen == last_seen, "Search updated the hidden hero position")
+	verify(not enemy.get("alert", false) and not enemy.has("last_seen"), "Guard pursued forever after losing sight in grass")
+	var guard_position: Vector2i = game.enemies.keys()[0]
+	enemy.facing = Vector2i.RIGHT
+	game.hero = guard_position + Vector2i(3, 0)
+	game.turn()
+	verify(enemy.get("last_seen") == game.hero, "Guard did not reacquire an exposed runner")
+	game.hero = Vector2i(19, 4)
+	game.tiles.erase(Vector2i(14, 4))
+	for step in 6:
+		game.turn()
+	verify(not enemy.get("alert", false), "Guard did not disengage when the runner broke line of sight")
+	DirAccess.remove_absolute(game.save_path)
+	DirAccess.remove_absolute(game.save_path + ".bak")
+
 func check_settlement_redesign() -> void:
 	var game := Model.new()
 	game.save_path = "user://settlement-redesign-smoke.dat"
@@ -742,6 +776,7 @@ func _initialize():
 	check_fifty_floors()
 	check_settlement_redesign()
 	check_stealth_combat()
+	check_pursuit_memory()
 	check_distinct_progression()
 	check_expedition_recovery()
 	check_legacy_weapon_slot()
