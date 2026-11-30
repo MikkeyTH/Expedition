@@ -1,5 +1,6 @@
 extends RefCounted
 
+const Hunts = preload("res://systems/hunts.gd")
 const Campaign = preload("res://systems/campaign.gd")
 const Stealth = preload("res://systems/stealth.gd")
 const Equipment = preload("res://systems/equipment.gd")
@@ -256,6 +257,7 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 			if tiles.has(cell) and cell not in [exit_pos, stairs] and not chests.has(cell) and not traps.has(cell) and not features.has(cell) and not doors.has(cell):
 				grass[cell] = true
 	if campaign:
+		Hunts.place(floor_no, tiles, features, exit_pos, stairs, [enemies, loot, ground, traps, doors, chests, grass])
 		add_water(tiles, features, centers, [doors, chests, traps, ground, loot, grass, {exit_pos: true, stairs: true}], floor_no)
 	for enemy in enemies.values():
 		enemy.max_hp = enemy.hp

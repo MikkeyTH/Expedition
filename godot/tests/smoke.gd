@@ -754,7 +754,48 @@ func check_audio_streams() -> void:
 	verify(samples.size() == 8192 and playback.get_loop_count() > 0, "Dungeon music did not play across the loop boundary")
 	playback.stop()
 
+func check_optional_hunts() -> void:
+	var Hunts = preload("res://systems/hunts.gd")
+	var rng := RandomNumberGenerator.new()
+	var dungeon = preload("res://systems/dungeon.gd")
+	for depth in range(1, 151):
+		rng.seed = depth * 13
+		var floor: Dictionary = dungeon.generate(rng, Vector2i(2, 3), Vector2i(34, 24), depth, 2, "hunt-test", 0, false, true)
+		var giver: Vector2i = Hunts.npc_cell(floor.features, "hunt_offer")
+		var site: Vector2i = Hunts.npc_cell(floor.features, "hunt_site")
+		verify((giver.x >= 0) == (depth % 2 == 0), "Hunt missing on scheduled floor or present on odd floor")
+		if giver.x >= 0:
+			var reached := reachable_tiles(floor.tiles, Vector2i(2, 3))
+			verify(site != giver and reached.has(giver) and reached.has(site), "Quest giver or target is unreachable")
+	var game := Model.new()
+	game.campaign_mode = true
+	game.save_path = "user://hunt-test.dat"
+	game.floor_no = 2
+	game.base = false
+	game.generate(35)
+	var giver: Vector2i = Hunts.npc_cell(game.features, "hunt_offer")
+	var site: Vector2i = Hunts.npc_cell(game.features, "hunt_site")
+	game.hero = giver
+	verify(game.resolve_encounter(Hunts.ENCOUNTER, 1) and game.features[giver] == "hunt_offer", "Declining removed a quest")
+	verify(game.resolve_encounter(Hunts.ENCOUNTER, 0) and game.enemies[site].hunt_target, "Hunt acceptance did not spawn a marked target")
+	var restored := Model.new()
+	restored.campaign_mode = true
+	restored.save_path = game.save_path
+	restored.load_game()
+	verify(restored.features.get(giver) == "hunt_active" and restored.enemies[site].hunt_target, "Active hunt did not survive reload")
+	restored.defeat_enemy(site)
+	verify(restored.features[giver] == "hunt_done", "Target death did not complete the hunt")
+	var before: int = restored.pending
+	restored.resolve_encounter(Hunts.ENCOUNTER, 0)
+	verify(restored.pending > before and restored.features[giver] == "hunt_paid", "Hunt reward was not paid")
+	before = restored.pending
+	restored.resolve_encounter(Hunts.ENCOUNTER, 0)
+	verify(restored.pending == before, "Hunt reward can be claimed twice")
+	DirAccess.remove_absolute(game.save_path)
+	DirAccess.remove_absolute(game.save_path + ".bak")
+
 func _initialize():
+	check_optional_hunts()
 	check_audio_streams()
 	check_android_native_stack()
 	check_frost_combat_actions()

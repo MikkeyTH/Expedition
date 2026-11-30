@@ -10,6 +10,7 @@ const CRYPT_ART = preload("res://art/crypt_48.png")
 const DungeonLighting = preload("res://systems/dungeon_lighting.gd")
 var dungeon_lighting := DungeonLighting.new()
 const Contracts = preload("res://systems/contracts.gd")
+const Hunts = preload("res://systems/hunts.gd")
 const Encounters = preload("res://systems/encounters.gd")
 const Depths = preload("res://systems/depths.gd")
 const ITEM_ART = preload("res://art/retro_items_48.png")
@@ -2591,19 +2592,29 @@ func encounter_tap(at: Vector2) -> void:
 func draw_encounter() -> void:
 	panel(Rect2(28, 146, 456, 409))
 	var index := encounter_open
-	label_at(Vector2(47, 189), Encounters.NAMES[index], 23, 360)
+	var hunt := index == Hunts.ENCOUNTER
+	var order := Hunts.order(game.floor_no)
+	var dialogue: Array = game.hunt_dialogue() if hunt else [Encounters.TEXT[index], Encounters.OPTIONS[index]]
+	label_at(Vector2(47, 189), order[0] if hunt else Encounters.NAMES[index], 23, 360)
 	panel(Rect2(414, 154, 52, 49))
 	label_at(Vector2(430, 188), "×", 25)
-	if index < 3:
+	if hunt:
+		draw_hunt_npc(Vector2(53, 212), 88)
+		draw_wrapped(Vector2(156, 216), dialogue[0], 17, 303)
+	elif index < 3:
 		encounter_sprite(Vector2(46, 205), index, 112)
-		draw_wrapped(Vector2(161, 216), Encounters.TEXT[index], 17, 303)
+		draw_wrapped(Vector2(161, 216), dialogue[0], 17, 303)
 	else:
-		draw_wrapped(Vector2(48, 242), Encounters.TEXT[index], 18, 414)
+		draw_wrapped(Vector2(48, 242), dialogue[0], 18, 414)
 	for option in game.encounter_options(index):
 		var bounds := encounter_option_bounds(option)
 		panel(bounds)
-		label_at(bounds.position + Vector2(13, 32), Encounters.OPTIONS[index][option], 17, 388)
+		label_at(bounds.position + Vector2(13, 32), dialogue[1][option], 17, 388)
 	label_at(Vector2(47, 534), game.message, 15, 412)
+
+func draw_hunt_npc(at: Vector2, size: float) -> void:
+	var pose := 1 + int(clock * 4) % 3 if fposmod(clock, 4.0) < 0.75 else 0
+	draw_retro_cast(Rect2(at, Vector2.ONE * size), Hunts.order(game.floor_no)[5], pose, Color("f2d6ab"))
 
 func open_bestiary() -> void:
 	bestiary_open = true
@@ -4033,6 +4044,11 @@ func draw_dungeon():
 				"resonance_bell":
 					draw_rect(Rect2(at + Vector2(12, 9), Vector2(8, 15)), Color("a1744e"))
 					draw_rect(Rect2(at + Vector2(9, 21), Vector2(14, 4)), Color("d6aa67"))
+				"hunt_offer", "hunt_active", "hunt_done", "hunt_paid":
+					draw_hunt_npc(at + Vector2(-7, -13), 44)
+					var state: String = game.features[pos]
+					if state != "hunt_paid":
+						label_at(at + Vector2(13, -5), "✓" if state == "hunt_done" else ("!" if state == "hunt_offer" else "·"), 13, 14, Color("f1ca74"))
 				"spent": draw_rect(Rect2(at + Vector2(12, 17), Vector2(8, 4)), Color("57505b"))
 			if game.loot.has(pos):
 				var drop = game.loot[pos]
@@ -4101,6 +4117,8 @@ func draw_dungeon():
 		if (attack_target != null and attack_target == enemy_id) or (pending_ability >= 0 and game.valid_ability_target(pending_ability, pos)) or (throw_item == Balance.Item.KNIFE and game.can_throw_at(pos)):
 			var marker := sprite_at + Vector2(16, -3)
 			draw_polyline(PackedVector2Array([marker + Vector2(-4, -3), marker, marker + Vector2(4, -3)]), Color("e8cc89"), 2.0)
+		if game.enemies[pos].get("hunt_target", false):
+			label_at(sprite_at + Vector2(-17, -15), Hunts.order(game.floor_no)[1], 11, 110, Color("f1d491"))
 		if game.enemies[pos].has("boss_name"):
 			label_at(sprite_at + Vector2(-20, -15), game.enemies[pos].boss_name, 11, 100)
 		var enemy: Dictionary = game.enemies[pos]

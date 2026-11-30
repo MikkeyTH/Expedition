@@ -112,6 +112,7 @@ var enchant_scrolls := 0
 var inserts := [[0, 0], [0, 0]]
 var forge_mastery := 0
 var auto_tidy := 0
+const Hunts = preload("res://systems/hunts.gd")
 const Campaign = preload("res://systems/campaign.gd")
 var campaign_mode := false
 var campaign_entry := 1
@@ -784,6 +785,10 @@ func read_floor_features(record: Dictionary) -> void:
 	traps = record.get("traps", {}) if record.get("traps") is Dictionary else {}
 	special_room = record.get("special_room", Rect2i()) if record.get("special_room") is Rect2i else Rect2i()
 	room_kind = str(record.get("room_kind", ""))
+	if campaign_mode:
+		Hunts.place(int(record.get("floor_no", floor_no)), record.get("tiles", {}), features, exit_pos, stairs,
+			[record.get("enemies", {}), record.get("loot", {}), record.get("ground", {}), traps,
+				record.get("doors", {}), chests, tall_grass])
 	if campaign_mode and features.values().has("clean_water") and not features.values().has("water_stream") and not features.values().has("water_pool"):
 		var old_pools := features.keys().filter(func(cell): return features[cell] == "clean_water")
 		Dungeon.add_water(record.get("tiles", {}), features, old_pools,
@@ -1062,7 +1067,7 @@ func step(d:Vector2i):
 		return
 	else:
 		var entering_room := not room_kind.is_empty() and not special_room.has_point(hero) and special_room.has_point(p)
-		var meeting := Encounters.index_of(live_feature(p))
+		var meeting := encounter_index(p)
 		var was_in_cover := tall_grass.has(hero)
 		if courier_following:
 			courier_previous = courier_cell
@@ -1074,7 +1079,7 @@ func step(d:Vector2i):
 		elif was_in_cover and not tall_grass.has(p) and message == "Высокая трава скрывает вас на расстоянии":
 			message = "Вы вышли из укрытия"
 		if meeting >= 0:
-			message = Encounters.NAMES[meeting] + " · " + "коснитесь клетки ещё раз"
+			message = (Hunts.order(floor_no)[0] if meeting == Hunts.ENCOUNTER else Encounters.NAMES[meeting]) + " · коснитесь клетки ещё раз"
 		match features.get(p, ""):
 			"altar": message = "Алтарь · коснитесь клетки ещё раз"
 			"portal": message = "Портал · коснитесь клетки ещё раз"
@@ -1825,6 +1830,11 @@ func defeat_enemy(target: Vector2i, style := -1) -> void:
 		message = "%s побеждён" % Depths.name_of(enemy.species)
 	elif first_victory:
 		message += " · новая запись в бестиарии"
+	if enemy.get("hunt_target", false):
+		var giver := Hunts.npc_cell(features, "hunt_active")
+		if giver.x >= 0:
+			features[giver] = "hunt_done"
+		message = "%s повержен · вернитесь за наградой" % Hunts.order(floor_no)[1]
 
 func record_experience(amount: int) -> void:
 	if campaign_mode:
@@ -1926,15 +1936,71 @@ func live_feature(pos: Vector2i) -> String:
 		return ""
 	return feature
 
+func encounter_index(cell: Vector2i) -> int:
+	var feature := live_feature(cell)
+	return Hunts.ENCOUNTER if feature in Hunts.NPC_STATES else Encounters.index_of(feature)
+
 func encounter_at_hero() -> int:
-	return Encounters.index_of(live_feature(hero))
+	return encounter_index(hero)
+
+func hunt_dialogue() -> Array:
+	var order := Hunts.order(floor_no)
+	match features.get(hero, ""):
+		"hunt_active":
+			return ["Цель: %s. Она где-то на этом этаже. %s" % [order[1], order[2]], ["Закрыть"]]
+		"hunt_done":
+			return ["Цель повержена. Получи зелье, золото и опыт.", ["Забрать награду", "Позже"]]
+		"hunt_paid":
+			return ["Спасибо за помощь. Заказ выполнен.", ["Закрыть"]]
+		_:
+			return ["На этом этаже появился %s. %s" % [order[1], order[2]], ["Взять заказ", "Позже"]]
+
+func resolve_hunt(option: int) -> bool:
+	if option != 0:
+		return true
+	match features.get(hero, ""):
+		"hunt_offer":
+			var site := Hunts.npc_cell(features, "hunt_site")
+			if site.x < 0 or enemies.has(site):
+				message = "Цель пока недоступна. Попробуйте чуть позже."
+				return false
+			var order := Hunts.order(floor_no)
+			var stats := Balance.campaign_enemy_stats(order[3], floor_no, true, false)
+			enemies[site] = {"id": 10000, "uid": Dungeon.enemy_uid(run_id, floor_no, 10000),
+				"kind": order[3], "hp": stats.x, "max_hp": stats.x, "damage": stats.y,
+				"facing": Stealth.initial_facing(10000, site), "behavior": order[4], "species": order[6],
+				"hunt_target": true, "elite": true, "aimed_shot": order[3] == 1,
+				"balance_revision": Balance.CAMPAIGN_BALANCE_REVISION}
+			features.erase(site)
+			features[hero] = "hunt_active"
+			message = "Заказ принят · %s" % order[1]
+			save_game()
+		"hunt_done":
+			var prize := 10 + int(floor_no) / 4
+			pending += prize
+			record_experience(6 + int(floor_no) / 15)
+			if can_take_item(Balance.Item.POTION):
+				change_item_count(Balance.Item.POTION, 1)
+				message = "Награда: %d золота, зелье и опыт" % prize
+			else:
+				var stack: Dictionary = ground.get(hero, {})
+				stack[Balance.Item.POTION] = int(stack.get(Balance.Item.POTION, 0)) + 1
+				ground[hero] = stack
+				message = "Награда: %d золота и опыт. Зелье на полу." % prize
+			features[hero] = "hunt_paid"
+			save_game()
+	return true
 
 func encounter_options(index: int) -> int:
+	if index == Hunts.ENCOUNTER:
+		return hunt_dialogue()[1].size()
 	return 2 if index == 1 and (courier_following or courier_home) else Encounters.OPTIONS[index].size()
 
 func resolve_encounter(index: int, option: int) -> bool:
 	if base or index < 0 or index != encounter_at_hero() or option < 0 or option >= encounter_options(index):
 		return false
+	if index == Hunts.ENCOUNTER:
+		return resolve_hunt(option)
 	if index == 3 and option == 1:
 		return true
 	match index:

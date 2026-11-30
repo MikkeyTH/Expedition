@@ -99,7 +99,7 @@ static func resolve(game) -> bool:
 				if game.hp <= 0:
 					return false
 			continue
-		if (e.kind == 3 or e.get("behavior", -1) == 2) and not e.get("storm", false) and detected and dist <= (2.5 if e.get("boss_style", 0) == 2 else 1.5):
+		if (e.kind == 3 or e.get("behavior", -1) == 2 or (e.get("hunt_target", false) and e.get("behavior", -1) == 3)) and not e.get("storm", false) and detected and dist <= (2.5 if e.get("boss_style", 0) == 2 else 1.5):
 			e.windup = true
 			game.message = "Босс готовит круговой удар · отойдите" if e.get("boss_style", 0) == 2 else "Враг замахивается · отойдите"
 			continue
@@ -113,7 +113,10 @@ static func resolve(game) -> bool:
 			e.shot_target = game.hero
 			game.message = "Заклинатель целится · покиньте отмеченную клетку"
 		elif ranged or (detected and not caster and dist <= 1.5 and game.legal(p, game.hero)):
-			var damage := incoming(game, e.damage + int(e.get("experience", 0) / 6) + int(e.erase("focus")))
+			var bonus := 0
+			if e.get("hunt_target", false) and e.get("behavior", -1) == 5 and e.erase("hunt_momentum"):
+				bonus = 2 + int(game.floor_no) / 20
+			var damage := incoming(game, e.damage + bonus + int(e.get("experience", 0) / 6) + int(e.erase("focus")))
 			game.train(5)
 			if caster and damage > 0:
 				game.weakened_turns = maxi(0, 3 - int(game.attributes[2]))
@@ -165,6 +168,8 @@ static func move_investigating(game, from: Vector2i, to: Vector2i, enemy: Dictio
 	else:
 		game.enemies.erase(from)
 		game.enemies[to] = enemy
+		if enemy.get("hunt_target", false) and enemy.get("behavior", -1) == 5:
+			enemy.hunt_momentum = true
 
 static func patrol(game, pos: Vector2i, enemy: Dictionary) -> void:
 	var phase: int = enemy.get("patrol_phase", enemy.id)
