@@ -15,7 +15,9 @@ const Encounters = preload("res://systems/encounters.gd")
 const Depths = preload("res://systems/depths.gd")
 const ITEM_ART = preload("res://art/retro_items_48.png")
 const RANGED_ART = preload("res://art/ranged_weapons_48.png")
-const COURIER_AND_RANGED = preload("res://art/courier_and_ranged.png")
+const REN_ART = preload("res://art/ren_48.png")
+const POTION_ART = preload("res://art/potions_48.png")
+const ARTISAN_RECIPES := ["research", "potion", "seal", "scroll"]
 const HELD_ART = preload("res://art/retro_held_48.png")
 const MATERIAL_ART = preload("res://art/ashen_materials_96.png")
 const WARDROBE_LAYER_NAMES := ["mail", "helmet", "gloves", "greaves", "boots", "cloak", "pendant", "ring_left", "ring_right", "talisman"]
@@ -35,7 +37,7 @@ const LANDSCAPE_SIZE := Vector2i(1008, 560)
 const PORTRAIT_SIZE := Vector2i(560, 1008)
 const GameSound = preload("res://systems/sound.gd")
 const TILE := 32
-const MAP_ORIGIN := Vector2i(0, 76)
+const MAP_ORIGIN := Vector2i(0, 89)
 var safe_insets := Vector4.ZERO
 var safe_area_elapsed := 0.0
 const MERCHANT_BOUNDS := Rect2(392, 315, 46, 46)
@@ -82,7 +84,11 @@ var next_step := 0.0
 
 var hero_display := Vector2.ZERO
 var hero_facing := 1
-var movement: Tween
+var slide_from := Vector2.ZERO
+var slide_to := Vector2.ZERO
+var sliding := false
+var observed_level := -1
+var level_notice_until := 0.0
 var dungeon_scale := 1.5
 var town_scale := 1.0
 var town_pan := Vector2.ZERO
@@ -304,6 +310,9 @@ func _ready():
 	refresh()
 
 func refresh():
+	if observed_level >= 0 and game.level > observed_level:
+		level_notice_until = clock + 4.0
+	observed_level = game.level
 	game.prepare_campaign_home()
 	place_hud()
 	enemy_last.clear()
@@ -682,8 +691,7 @@ func command(key):
 		camera_cell = Vector2.ZERO
 		route_paused = false
 		throw_item = -1
-		if movement:
-			movement.kill()
+		sliding = false
 		town_hero = TOWN_START
 		selected = NO_PLOT
 		hero_display = Vector2(town_hero if game.base else game.hero)
@@ -725,11 +733,10 @@ func slide(from_cell: Vector2i):
 	step_started = clock
 	step_foot = 1 - step_foot
 	play_sound("grass" if game.base or (game.route_kind == World.Route.FRONTIER and game.floor_no == 1) else "stone")
-	if movement:
-		movement.kill()
-	movement = create_tween()
-	var segment := movement.tween_method(show_hero, hero_display, destination_cell, step_duration)
-	segment.set_trans(Tween.TRANS_LINEAR)
+	sliding = false
+	slide_from = hero_display
+	slide_to = destination_cell
+	sliding = true
 
 func show_hero(pos: Vector2):
 	hero_display = pos
@@ -842,14 +849,18 @@ func _unhandled_input(event):
 		return
 	var overlay_point: Vector2 = event.position - overlay_offset()
 	if chest_open:
-		if Rect2(56, 391, 244, 47).has_point(overlay_point):
-			var loot: Array[String] = game.open_floor_chest(game.hero)
+		var take_all := Rect2(56, 391, 244, 47).has_point(overlay_point)
+		var take_item := take_all or Rect2(56, 290, 398, 39).has_point(overlay_point)
+		var take_gold := take_all or Rect2(56, 333, 398, 39).has_point(overlay_point)
+		if take_item or take_gold:
+			var loot: Array[String] = game.open_floor_chest(game.hero, take_item, take_gold)
 			if not loot.is_empty():
-				chest_open = false
+				chest_open = not game.chests[game.hero].opened
 				game.message = "Подобрано: " + ", ".join(loot)
 				game.turn()
 				play_combat()
 				if game.base:
+					chest_open = false
 					reset_town_after_route()
 		elif Rect2(318, 391, 136, 47).has_point(overlay_point) or not Rect2(40, 248, 432, 206).has_point(overlay_point):
 			chest_open = false
@@ -1317,8 +1328,9 @@ func resource_sprite(point: Vector2, kind: int, size: Vector2) -> void:
 
 func item_sprite(point: Vector2, item: int, size := Vector2(32, 32), tint := Color.WHITE, mirror := false) -> void:
 	if Equipment.POTIONS.has(item):
-		tint *= Color(Equipment.POTIONS[item][0])
-		item = Balance.Item.POTION
+		var index := 0 if item == Balance.Item.POTION else item - 40
+		draw_texture_rect_region(POTION_ART, Rect2(point.round(), size), Rect2(index * ART_TILE, 0, ART_TILE, ART_TILE), tint)
+		return
 	if has_large_ranged_sprite(item):
 		draw_ranged_weapon(point + size * 0.02, size * 0.96, item, tint, -1 if mirror else 1)
 		return
@@ -1566,8 +1578,6 @@ func wardrobe_item(slot: int) -> int:
 	if slot == 2:
 		var armor: Array = game.equipment if game.base and not death_replay() else game.worn
 		return Balance.Item.MAIL if armor[1] else GearMark.EMPTY
-	if slot == 11 and not game.relic.is_empty() and game.relic.equipped:
-		return GearMark.SEAL
 	return game.extra_loadout().get(slot - 3, GearMark.EMPTY)
 
 func wardrobe_name(item: int) -> String:
@@ -2024,6 +2034,10 @@ func advance_attack() -> void:
 
 func _process(delta):
 	clock += delta
+	if sliding:
+		var phase := clampf((clock - step_started) / step_duration, 0.0, 1.0)
+		show_hero(slide_from.lerp(slide_to, phase))
+		sliding = phase < 1.0
 	if OS.has_feature("android"):
 		safe_area_elapsed += delta
 		if safe_area_elapsed >= 0.5:
@@ -2122,8 +2136,7 @@ func visible_enemy_ids() -> Dictionary:
 
 func reset_town_after_route() -> void:
 	home_focus = Vector2i(-1, -1)
-	if movement:
-		movement.kill()
+	sliding = false
 	town_hero = TOWN_START
 	hero_display = Vector2(town_hero)
 	route.clear()
@@ -2230,16 +2243,24 @@ func _draw():
 			panel(Rect2(40, 248, 432, 206))
 			label_at(Vector2(57, 279), "Сундук", 22, 388)
 			if not chest.is_empty():
-				var locked: bool = chest.get("keyed", false) and not game.has_floor_key("chest")
+				var locked: bool = chest.get("keyed", false) and not chest.get("unlocked", false) and not game.has_floor_key("chest")
 				var sealed: bool = chest.get("sealed", false) and game.enemies.values().any(func(enemy): return enemy.get("reliquary_guard", false))
 				if locked or sealed:
 					label_at(Vector2(57, 334), "Нужен ключ" if locked else "Сначала победите стража", 18, 388)
 				else:
-					item_sprite(Vector2(57, 296), chest.item)
-					label_at(Vector2(99, 320), Balance.ITEM_NAMES[chest.item], 17, 347)
-					label_at(Vector2(99, 348), "Золото ×%d" % chest.gold, 16, 347)
+					for row in range(2):
+						var taken: bool = chest.get("item_taken" if row == 0 else "gold_taken", false)
+						var entry_bounds := Rect2(56, 290 + row * 43, 398, 39)
+						panel(entry_bounds)
+						if row == 0:
+							item_sprite(entry_bounds.position + Vector2(5, 3), chest.item)
+						else:
+							label_at(entry_bounds.position + Vector2(12, 25), "●", 18, 25, Color("e9bf58"))
+						var item_name: String = Balance.ITEM_NAMES[chest.item] if row == 0 else "Золото ×%d" % chest.gold
+						label_at(entry_bounds.position + Vector2(43, 25), item_name, 16, 230)
+						label_at(entry_bounds.position + Vector2(280, 25), "Забрано" if taken else "Забрать", 15, 110, Color("a9adae") if taken else Color("f1d491"))
 				if game.message.begins_with("Рюкзак"):
-					label_at(Vector2(57, 376), game.message, 14, 388)
+					label_at(Vector2(57, 386), game.message, 13, 388)
 			panel(Rect2(56, 391, 244, 47))
 			label_at(Vector2(69, 421), "Забрать всё", 17, 210)
 			panel(Rect2(318, 391, 136, 47))
@@ -2287,13 +2308,19 @@ func draw_hud():
 	var brass := Color("ae926a")
 	hud_frame(Rect2(10, 9, 56, 58), brass)
 	hero_sprite(Vector2(16, 12), maxi(0, game.hero_class), 0, Vector2(44, 44))
-	hud_meter(Rect2(14, 60, 48, 3), game.xp, game.xp_goal(), brass)
 	label_at(Vector2(20, 57), "Ур. %d" % game.level, 13, 42)
 	var health_width := minf(218, viewport.x - 400)
 	hud_meter(Rect2(76, 11, health_width, 25), game.hp, game.max_hp(), Color("a44956"))
 	label_at(Vector2(84, 30), "Здоровье %d / %d" % [game.hp, game.max_hp()], 17, health_width - 14)
 	hud_meter(Rect2(76, 42, 158, 20), game.mana, game.max_mana(), Color("2a677c"))
 	label_at(Vector2(84, 57), "Мана %d / %d" % [game.mana, game.max_mana()], 14, 142)
+
+	var xp_color := Color("c49951") if clock >= level_notice_until else Color("f6db81")
+	hud_meter(Rect2(76, 66, 158, 18), game.xp, game.xp_goal(), xp_color)
+	var xp_text := "Опыт %d / %d" % [game.xp, game.xp_goal()]
+	if clock < level_notice_until:
+		xp_text = "Новый уровень · %d" % game.level
+	label_at(Vector2(84, 80), xp_text, 13, 147, Color("fff0a8") if clock < level_notice_until else Color("f4e6c3"))
 
 	var location_x := 246.0 if is_portrait() else maxf(310, viewport.x - 455)
 	var location_width := viewport.x - location_x - 132
@@ -2474,7 +2501,7 @@ func shop_tap(at: Vector2) -> void:
 					return
 			1:
 				if index < 4:
-					changed = game.queue_artisan(["research", "potion", "seal", "scroll"][index])
+					changed = game.queue_artisan(ARTISAN_RECIPES[index])
 				elif index == 4:
 					changed = game.claim_potion()
 				elif index in [5, 6, 7, 8]:
@@ -2535,12 +2562,14 @@ func shop_tap(at: Vector2) -> void:
 func shop_block(page: int, index: int) -> String:
 	match page:
 		1:
+			if index < 4:
+				return game.artisan_block(ARTISAN_RECIPES[index])
 			if index == 4:
-				return "Готовых зелий нет или рюкзак заполнен"
+				return "Рюкзак заполнен" if game.finished_potions > 0 else "Готовых зелий пока нет"
 			if not game.studied or not game.plots.values().has(3):
-				return "Нужны кузница и изученные рецепты"
+				return "Для вставок нужны кузница и изученные рецепты"
 			if index >= 7:
-				return "Для объединения нужны две вставки I"
+				return "Нужно ещё %d вставок I" % (2 - game.inserts[(index - 5) % 2][0])
 			return game.material_block(0, 1, 3, 1)
 		3:
 			if index == 2: return "Победите хранителя Северной тропы"
@@ -2569,7 +2598,7 @@ func encounter_sprite(at: Vector2, index: int, size: float) -> void:
 		draw_rect(Rect2(lantern - Vector2(1, 2), Vector2(3, 4)), Color("ffd79a"))
 
 func draw_courier(at: Vector2, size: float, facing: float, pose: int) -> void:
-	draw_texture_rect_region(COURIER_AND_RANGED, Rect2(at, Vector2(size * facing, size)), Rect2(posmod(pose, 8) * ART_TILE, 0, ART_TILE, ART_TILE))
+	draw_texture_rect_region(REN_ART, Rect2(at, Vector2(size * facing, size)), Rect2(posmod(pose, 8) * ART_TILE, 0, ART_TILE, ART_TILE))
 
 func encounter_option_bounds(index: int) -> Rect2:
 	return Rect2(47, 332 + index * 57, 415, 49)
@@ -2724,8 +2753,8 @@ func draw_shop() -> void:
 			draw_merchant()
 			return
 		1:
-			rows = ["Исследовать · 4д 3к 8з", "2 зелья · 2д 2з", "Печать · 4д 6к 12з", "Свиток · 2д 2к 6з", "Забрать зелье ×%d" % game.finished_potions, "Создать руну", "Создать камень", "Объединить руны", "Объединить камни"]
-			status = "Мастерская %s · чертёж %s · очередь %d" % ["есть" if game.workshop else "нужна", "есть" if game.relic_blueprint else "у хранителя", game.artisan_tasks.size()]
+			rows = ["Открыть рецепты", "Сварить 2 зелья лечения", "Создать печать хранителя", "Свиток зачарования", "Забрать зелье ×%d" % game.finished_potions, "Руна I · урон +1", "Камень I · защита +1", "Руна II · урон +2", "Камень II · защита +2"]
+			status = "В наличии  %d дер.  %d кам.  %d зол.  %d руды" % [game.wood, game.stone, game.gold, game.ore]
 		2:
 			rows = Forge.ACTIONS.duplicate()
 			rows[0] = "Уровень · +1 урон"
@@ -2769,10 +2798,36 @@ func draw_shop() -> void:
 		var icon: int = icons[shop_page][index]
 		item_sprite(bounds.position + Vector2(5, 6), icon, Vector2(25, 25))
 		var text_x := 34
-		label_at(bounds.position + Vector2(text_x, 26), rows[index], 15, bounds.size.x - text_x - 6, Color("a9adae") if highlighted else Color("f4e6c3"))
+		if shop_page == 1:
+			label_at(bounds.position + Vector2(text_x, 15), rows[index], 13, bounds.size.x - text_x - 5)
+			label_at(bounds.position + Vector2(text_x, 31), artisan_price(index), 11, bounds.size.x - text_x - 5, Color("e1b77a"))
+		else:
+			label_at(bounds.position + Vector2(text_x, 26), rows[index], 15, bounds.size.x - text_x - 6, Color("a9adae") if highlighted else Color("f4e6c3"))
+	if shop_page == 1:
+		var work := "Очередь пуста"
+		if not game.artisan_tasks.is_empty():
+			var task: Dictionary = game.artisan_tasks[0]
+			work = "Заказов %d · до первого %d сек." % [game.artisan_tasks.size(), maxi(0, int(task.end) - int(Time.get_unix_time_from_system()))]
+		label_at(Vector2(45, 459), work, 15, 390, Color("f1d491"))
+		label_at(Vector2(45, 480), "Коснитесь рецепта, чтобы заказать.", 14, 390)
 	label_at(Vector2(45, 510), status, 14, 374)
 	draw_fitted_note(Vector2(45, 530), game.message, 14, 365, 29)
 	draw_shop_close()
+
+func artisan_price(index: int) -> String:
+	if index < 4:
+		var recipe: Dictionary = Economy.ORDERS[ARTISAN_RECIPES[index]]
+		var cost: Vector3i = recipe.cost
+		var parts := PackedStringArray()
+		for material in [[cost.x, "дер."], [cost.y, "кам."], [cost.z, "зол."]]:
+			if material[0] > 0:
+				parts.append("%d %s" % material)
+		return " · ".join(parts) + " · %dс" % recipe.seconds
+	if index == 4:
+		return "Бесплатно · в рюкзак"
+	if index < 7:
+		return "1 кам. · 1 руда · 3 зол."
+	return "2 руны I" if index == 7 else "2 камня I"
 
 func draw_shop_close() -> void:
 	var bounds := merchant_close_bounds()
@@ -3128,12 +3183,13 @@ func activate_hero(loaded: Model, index: int, save_previous := true) -> void:
 	if save_previous and not leave_active_hero(index):
 		save_notice = "Не удалось сохранить текущего героя"
 		return
-	if movement and movement.is_running():
-		movement.kill()
+	sliding = false
 	attack_target = null
 	bestiary_open = false
 	encounter_open = -1
 	game = loaded
+	observed_level = -1
+	level_notice_until = 0.0
 	replacing_hero = false
 	managed_slot = -1
 	confirm_slot_delete = false
@@ -3446,7 +3502,8 @@ func play_combat():
 	elif game.message != previous_sound_notice and game.message.begins_with("Подобрано"):
 		play_sound("loot")
 	previous_sound_notice = game.message
-	enemy_motion.clear()
+	var previous_motion := enemy_motion
+	enemy_motion = {}
 	var delay := 0.0
 	var impacts := {}
 	var turn_end := clock
@@ -3471,7 +3528,13 @@ func play_combat():
 			if impacts.has(id):
 				start = float(impacts[id]) + 0.15
 				turn_end = maxf(turn_end, start + duration)
-			enemy_motion[pos] = [enemy_last[id], start, duration]
+			var origin := Vector2(enemy_last[id])
+			if previous_motion.has(enemy_last[id]):
+				var prior: Array = previous_motion[enemy_last[id]]
+				origin = Vector2(prior[0]).lerp(origin, enemy_motion_progress(prior))
+			enemy_motion[pos] = [origin, start, duration]
+		elif previous_motion.has(pos) and enemy_motion_progress(previous_motion[pos]) < 1.0:
+			enemy_motion[pos] = previous_motion[pos]
 	effects_until = maxf(effects_until, turn_end)
 
 func combat_pose(cell: Vector2i, is_hero: bool, enemy_id = null) -> int:
@@ -3634,7 +3697,7 @@ func draw_cave_home() -> void:
 		draw_texture_rect_region(HOME_ART, Rect2(at, Vector2.ONE * TILE), Rect2(index * ART_TILE, 0, ART_TILE, ART_TILE))
 	torch(Vector2(OLD_TOWN_ORIGIN + Vector2i(5, 4) * TILE), 0.0)
 	torch(Vector2(OLD_TOWN_ORIGIN + Vector2i(9, 4) * TILE), 2.0)
-	pixel_sprite(Vector2(OLD_TOWN_ORIGIN) + hero_display * TILE, 4, movement != null and movement.is_running())
+	pixel_sprite(Vector2(OLD_TOWN_ORIGIN) + hero_display * TILE, 4, sliding)
 	draw_set_transform(Vector2.ZERO)
 
 func draw_town():
@@ -3701,7 +3764,7 @@ func draw_town():
 		var role: int = game.plots[cell]
 		if role in [0, 1, 4]:
 			draw_worker(building_bounds(cell).position + Vector2(51, 53), role)
-	pixel_sprite(Vector2(OLD_TOWN_ORIGIN) + hero_display * TILE, 4, movement != null and movement.is_running())
+	pixel_sprite(Vector2(OLD_TOWN_ORIGIN) + hero_display * TILE, 4, sliding)
 	var mira := merchant_position()
 	pixel_sprite(mira, 2, true)
 	npc_marker(mira + Vector2(12, -14), "Мира", true)
@@ -4012,7 +4075,7 @@ func draw_dungeon():
 				draw_lock_marker(at + Vector2(16, 16))
 			if game.chests.has(pos) and not game.chests[pos].opened:
 				world_sprite(at, 2, 6)
-				if game.chests[pos].get("keyed", false):
+				if game.chests[pos].get("keyed", false) and not game.chests[pos].get("unlocked", false):
 					draw_lock_marker(at + Vector2(16, 17))
 				elif game.chests[pos].get("sealed", false):
 					draw_rect(Rect2(at + Vector2(14, 13), Vector2(6, 7)), Color("e6c171"))
@@ -4075,8 +4138,8 @@ func draw_dungeon():
 		if enemy_motion.has(pos):
 			var trace: Array = enemy_motion[pos]
 			var progress := enemy_motion_progress(trace)
-			sprite_at = tile_position(trace[0]).lerp(at, progress)
-			lit = lit or (progress < 1.0 and game.visible(trace[0]))
+			sprite_at = at + (Vector2(trace[0]) - Vector2(pos)) * TILE * (1.0 - progress)
+			lit = lit or (progress < 1.0 and game.visible(Vector2i(Vector2(trace[0]).round())))
 		if not lit or game.enemies[pos].get("invisible", 0) > 0:
 			continue
 		var kind: int = game.enemies[pos].kind
@@ -4146,14 +4209,14 @@ func draw_dungeon():
 	elif in_cover:
 		tint.a *= 0.55
 	if not game.base and game.courier_following:
-		var trailing := game.courier_previous != game.courier_cell and movement != null and movement.is_running()
+		var trailing := game.courier_previous != game.courier_cell and sliding
 		var phase := clampf((clock - step_started) / step_duration, 0.0, 1.0) if trailing else 1.0
 		var ren := Vector2(game.courier_previous).lerp(Vector2(game.courier_cell), phase)
 		var ren_at := map_origin() + (ren - camera_cell) * TILE
 		var facing := -1.0 if game.courier_cell.x < game.courier_previous.x else 1.0
 		if ren.distance_to(hero_render) > 0.05:
-			draw_courier(ren_at + Vector2(1, -2 + sin(clock * 4) * 0.4), 33, facing, walk_frame(phase, 1 - step_foot) if trailing else 2)
-	pixel_sprite(hero_at, 4, movement != null and movement.is_running(), hero_pose, tint)
+			draw_courier(ren_at + Vector2(1, -2 + sin(clock * 4) * 0.4), 36, facing, walk_frame(phase, 1 - step_foot) if trailing else 0)
+	pixel_sprite(hero_at, 4, sliding, hero_pose, tint)
 	if not game.base:
 		draw_class_feedback(hero_at, hero_pose)
 	if in_cover:

@@ -38,6 +38,7 @@ static func resolve(game) -> bool:
 		var e: Dictionary = game.enemies[p]
 		game.apply_clouds_at(p)
 		var chilled: bool = e.get("frost", 0) > 0
+		var attack_modifier := 3 * int(e.get("might", 0) > 0) - 2 * int(e.get("dull", 0) > 0)
 		e.hp -= game.status_damage(e)
 		if e.hp <= 0:
 			game.combat.append({"from": p, "to": p, "damage": 0, "style": 0, "hero_hit": false, "defeated": true,
@@ -80,7 +81,7 @@ static func resolve(game) -> bool:
 			var aimed_cell: Vector2i = e.shot_target
 			e.erase("shot_target")
 			if aimed_cell == game.hero and game.clear_sight(p, aimed_cell):
-				var shot := incoming(game, e.damage + int(e.get("experience", 0) / 6) + int(e.erase("focus")))
+				var shot := incoming(game, e.damage + attack_modifier + int(e.get("experience", 0) / 6) + int(e.erase("focus")))
 				game.train(5)
 				game.hp -= shot
 				if shot > 0:
@@ -92,7 +93,7 @@ static func resolve(game) -> bool:
 		if e.get("windup", false):
 			e.windup = false
 			if dist <= (3.25 if e.get("boss_style", 0) == 2 else 2.3) and detected:
-				var slam := incoming(game, e.damage + 3 + int(e.get("experience", 0) / 6))
+				var slam := incoming(game, e.damage + attack_modifier + 3 + int(e.get("experience", 0) / 6))
 				game.combat.append({"from": p, "to": game.hero, "damage": slam, "style": 0, "hero_hit": true})
 				game.train(5)
 				game.hp -= slam
@@ -116,7 +117,7 @@ static func resolve(game) -> bool:
 			var bonus := 0
 			if e.get("hunt_target", false) and e.get("behavior", -1) == 5 and e.erase("hunt_momentum"):
 				bonus = 2 + int(game.floor_no) / 20
-			var damage := incoming(game, e.damage + bonus + int(e.get("experience", 0) / 6) + int(e.erase("focus")))
+			var damage := incoming(game, e.damage + attack_modifier + bonus + int(e.get("experience", 0) / 6) + int(e.erase("focus")))
 			game.train(5)
 			if caster and damage > 0:
 				game.weakened_turns = maxi(0, 3 - int(game.attributes[2]))

@@ -8,8 +8,8 @@ const ORDERS := {
 	"ingot": {"cost": Vector3i(1, 0, 1), "seconds": 25},
 	"cloak": {"cost": Vector3i(0, 0, 4), "seconds": 35},
 	"helmet": {"cost": Vector3i(0, 1, 5), "seconds": 40},
-	"research": {"cost": Vector3i(4, 3, 8), "seconds": 45},
-	"potion": {"cost": Vector3i(2, 0, 2), "seconds": 18},
-	"seal": {"cost": Vector3i(4, 6, 12), "seconds": 35},
+	"research": {"cost": Vector3i(3, 2, 6), "seconds": 30},
+	"potion": {"cost": Vector3i(1, 0, 2), "seconds": 14},
+	"seal": {"cost": Vector3i(4, 5, 10), "seconds": 35},
 	"scroll": {"cost": Vector3i(2, 2, 6), "seconds": 22},
 }

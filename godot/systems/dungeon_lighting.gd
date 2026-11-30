@@ -62,9 +62,14 @@ func update(game) -> void:
 		for x in range(image_width):
 			var column := x_columns[x]
 			var tx := x_weights[x]
-			var top := lerpf(lights[row + column], lights[row + column + 1], tx)
-			var bottom := lerpf(lights[row + width + column], lights[row + width + column + 1], tx)
-			samples[pixel] = roundi(lerpf(top, bottom, ty) * 255.0)
+			var a := lights[row + column]
+			var b := lights[row + column + 1]
+			var c := lights[row + width + column]
+			var d := lights[row + width + column + 1]
+			var alpha := lerpf(lerpf(a, b, tx), lerpf(c, d, tx), ty)
+			var unknown := lerpf(lerpf(float(a >= 0.97), float(b >= 0.97), tx), lerpf(float(c >= 0.97), float(d >= 0.97), tx), ty)
+			alpha = lerpf(alpha, 1.0, smoothstep(0.0, 0.52, unknown))
+			samples[pixel] = roundi(alpha * 255.0)
 			pixel += 4
 	var fog := Image.create_from_data(image_width, image_height, false, Image.FORMAT_RGBA8, samples)
 	if not mobile_mode:

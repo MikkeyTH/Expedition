@@ -588,6 +588,39 @@ func check_floor_locks() -> void:
 	DirAccess.remove_absolute(game.save_path)
 	DirAccess.remove_absolute(game.save_path + ".bak")
 
+func check_selective_chest_and_artifacts() -> void:
+	var game := Model.new()
+	game.save_path = "user://selective-chest.dat"
+	game.campaign_mode = true
+	game.start_run()
+	game.enemies.clear()
+	var cell: Vector2i = game.hero
+	game.chests[cell] = {"item": 44, "gold": 7, "opened": false, "keyed": true}
+	game.features[cell + Vector2i.RIGHT] = "chest_key_taken"
+	var gold_before: int = game.pending
+	var item_before := game.item_count(44)
+	var xp_before := game.run_experience
+	verify(game.open_floor_chest(cell, false, true).size() == 1, "Gold could not be collected separately")
+	verify(not game.has_floor_key("chest") and not game.chests[cell].opened, "Partly collected chest lost its unlocked state")
+	game.save_game()
+	var restored := Model.new()
+	restored.campaign_mode = true
+	restored.save_path = game.save_path
+	restored.load_game()
+	verify(restored.open_floor_chest(cell, false, true).is_empty(), "Chest gold duplicated after reload")
+	verify(restored.open_floor_chest(cell, true, false).size() == 1 and restored.chests[cell].opened, "Chest item could not be collected separately after reload")
+	verify(restored.pending == gold_before + 7 and restored.item_count(44) == item_before + 1 and restored.run_experience == xp_before + 3, "Selective chest incorrectly transferred its rewards")
+	restored.return_base(false)
+	restored.give_pack_item(12, {})
+	restored.give_pack_item(12, {})
+	verify(restored.equip_accessory(12) and restored.equip_accessory(12), "Identical artifacts could not both be equipped")
+	verify(restored.extra_loadout().get(8) == 12 and restored.extra_loadout().get(9) == 12, "One artifact slot remained unusable")
+	verify(restored.remove_accessory(8) and restored.extra_loadout().get(9) == 12, "Removing Artifact I affected Artifact II")
+	var effects := {}
+	for potion in game.Equipment.POTIONS.values():
+		effects[potion[1]] = true
+	verify(effects.size() == game.Equipment.POTIONS.size(), "Potion effects repeat")
+
 func check_new_items() -> void:
 	var game := Model.new()
 	game.save_path = "user://new-equipment-smoke.dat"
@@ -800,6 +833,7 @@ func _initialize():
 	check_android_native_stack()
 	check_frost_combat_actions()
 	check_floor_locks()
+	check_selective_chest_and_artifacts()
 	check_new_items()
 	var render = preload("res://main.gd")
 	var cardinal: float = render.duration_for_step(Vector2.RIGHT)
@@ -1099,14 +1133,14 @@ func check_equipment_storage() -> void:
 	verify(loaded.move_storage(12, true) and loaded.storage[12] == 0 and loaded.item_count(12) == 1, "Warehouse withdrawal after reload failed")
 	loaded.start_run()
 	loaded.enemies.clear()
-	verify(loaded.equip_accessory(12) and loaded.extra_loadout()[9] == 12, "Second artifact slot failed")
+	verify(loaded.equip_accessory(12) and loaded.extra_loadout().get(8, -1) == 12, "First artifact slot failed")
 	loaded.return_base(false)
-	verify(not loaded.extra_loadout().has(9) and loaded.item_count(12) == 1, "Death changed the banked accessory loadout")
+	verify(not loaded.extra_loadout().has(8) and loaded.item_count(12) == 1, "Death changed the banked accessory loadout")
 	loaded.start_run()
 	loaded.enemies.clear()
 	verify(loaded.equip_accessory(12) and loaded.use_return_scroll(), "Could not equip and evacuate")
-	verify(loaded.extra_loadout()[9] == 12 and loaded.item_count(12) == 0, "Evacuation did not bank the new loadout")
-	verify(loaded.remove_accessory(9) and loaded.item_count(12) == 1, "Accessory could not be removed")
+	verify(loaded.extra_loadout().get(8, -1) == 12 and loaded.item_count(12) == 0, "Evacuation did not bank the new loadout")
+	verify(loaded.remove_accessory(8) and loaded.item_count(12) == 1, "Accessory could not be removed")
 	DirAccess.remove_absolute(game.save_path)
 	DirAccess.remove_absolute(game.save_path + ".bak")
 

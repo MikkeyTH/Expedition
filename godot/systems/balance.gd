@@ -132,4 +132,4 @@ static func campaign_defeat_xp(floor_no: int, boss: bool, elite: bool) -> int:
 	return (16 + floor_no / 6) if boss else (2 + floor_no / 25 + int(elite))
 
 static func campaign_defeat_gold(floor_no: int, boss: bool) -> int:
-	return (18 + floor_no / 5) if boss else (2 + mini(10, floor_no / 4))
+	return (24 + floor_no / 5) if boss else (2 + mini(6, floor_no / 12))

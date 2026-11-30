@@ -714,7 +714,7 @@ func attack_power() -> int:
 	var equipped: Array = banked_hands if base else hands
 	var selected: int = equipped[0]
 	var extra_growth: int = Balance.campaign_attack_growth(level) - int((level - 1) / 3.0) if campaign_mode else 0
-	return extra_growth + Balance.attack_power(weapon, level, 0, false) + int(Balance.ITEM_POWER.get(selected, 0)) + relic_damage() + trait_bonus(0) + base_equipment_bonus(0, false) + (companion_rank() if companion_active and companion == 2 else 0)
+	return 3 * int(hero_status.get("might", 0) > 0) - 2 * int(hero_status.get("dull", 0) > 0) + extra_growth + Balance.attack_power(weapon, level, 0, false) + int(Balance.ITEM_POWER.get(selected, 0)) + relic_damage() + trait_bonus(0) + base_equipment_bonus(0, false) + (companion_rank() if companion_active and companion == 2 else 0)
 
 func spell_damage(base_power: int) -> int:
 	return Balance.campaign_spell_power(base_power, level, attack_power()) if campaign_mode else base_power
@@ -1141,33 +1141,49 @@ func step(d:Vector2i):
 		if not obtained.is_empty():
 			message = "Подобрано: " + ", ".join(obtained)
 	turn()
-func open_floor_chest(cell: Vector2i) -> Array[String]:
+func open_floor_chest(cell: Vector2i, take_item := true, take_gold := true) -> Array[String]:
 	if not chests.has(cell) or chests[cell].opened:
 		return []
 	session_trace.action = "Сбор из сундука"
 	var chest: Dictionary = chests[cell]
 	var item: int = chest.item
 	if chest.get("sealed", false) and enemies.values().any(func(enemy): return enemy.get("reliquary_guard", false)):
-		message = "Сундук запечатан. Победите стража сокровищницы."
+		message = "Сначала победите стража сокровищницы"
 		return []
-	if chest.get("keyed", false) and not has_floor_key("chest"):
+	var needs_key: bool = chest.get("keyed", false) and not chest.get("unlocked", false)
+	if needs_key and not has_floor_key("chest"):
 		message = "Сундук заперт · найдите ключ на этом этаже"
 		return []
-	if not can_take_item(item):
-		message = "Рюкзак заполнен · сундук остался закрыт"
-		return []
-	if chest.get("keyed", false):
+	take_item = take_item and not chest.get("item_taken", false)
+	take_gold = take_gold and not chest.get("gold_taken", false)
+	var loot: Array[String] = []
+	if take_item:
+		if not chest.has("item_trait"):
+			var profile := Traits.create(rng) if not Equipment.is_supply(item) else {}
+			if not profile.is_empty() and attributes[6] > 0 and rng.randi_range(1, 100) <= mini(30, 5 * attributes[6]):
+				profile.rank += 1
+			chest.item_trait = profile
+		if can_take_item(item, chest.item_trait):
+			give_pack_item(item, chest.item_trait)
+			chest.item_taken = true
+			loot.append(Balance.ITEM_NAMES[item])
+		else:
+			message = "Рюкзак заполнен · предмет остался в сундуке"
+	if take_gold:
+		pending += int(chest.gold)
+		chest.gold_taken = true
+		loot.append("Золото ×%d" % chest.gold)
+	if loot.is_empty():
+		return loot
+	if needs_key:
 		consume_floor_key("chest")
-	chest.opened = true
-	if campaign_mode:
-		record_experience(3)
-	advance_contract(Contracts.Kind.SUPPLIES)
-	pending += int(chest.gold)
-	var chest_trait := Traits.create(rng) if not Equipment.is_supply(item) else {}
-	if not chest_trait.is_empty() and attributes[6] > 0 and rng.randi_range(1, 100) <= mini(30, 5 * attributes[6]):
-		chest_trait.rank += 1
-	give_pack_item(item, chest_trait)
-	return ["Золото ×%d" % chest.gold, "%s ×1" % Balance.ITEM_NAMES[item]]
+	if not chest.get("unlocked", false):
+		chest.unlocked = true
+		if campaign_mode:
+			record_experience(3)
+		advance_contract(Contracts.Kind.SUPPLIES)
+	chest.opened = chest.get("item_taken", false) and chest.get("gold_taken", false)
+	return loot
 
 func shot_style() -> int:
 	if Equipment.RANGED_WEAPONS.has(hands[0]):
@@ -1430,12 +1446,6 @@ func equip_accessory(item: int) -> bool:
 
 func remove_accessory(slot: int) -> bool:
 	var loadout := extra_loadout()
-	if slot == 8:
-		if not base or relic.is_empty() or not relic.equipped:
-			return false
-		relic.equipped = false
-		finish_equipment_change("Печать снята")
-		return true
 	if not loadout.has(slot) or not can_take_item(loadout[slot], worn_traits().get(slot + 3, {})):
 		return false
 	var item: int = loadout[slot]
@@ -1637,7 +1647,7 @@ func item_action(item: int, action: String, target: Vector2i) -> bool:
 	return true
 
 func use_alchemical_potion(item: int, thrown: bool, target: Vector2i) -> bool:
-	if base or (thrown and not can_throw_at(target)):
+	if base or not Equipment.POTIONS.has(item) or item_count(item) <= 0 or (thrown and not can_throw_at(target)):
 		return false
 	var potion: Array = Equipment.POTIONS[item]
 	if not thrown and item == Balance.Item.POTION and hp < max_hp():
@@ -1682,6 +1692,8 @@ func apply_potion_to_cell(potion: Array, cell: Vector2i, power: int) -> void:
 		"ward":
 			if player: ward_turns = maxi(ward_turns, power)
 			else: actor.ward = maxi(actor.get("ward", 0), power)
+		"stagger":
+			actor["stagger" if player else "frozen_turns"] = power
 		"cleanse":
 			cleanse_status(actor)
 			if player: weakened_turns = 0
@@ -1689,7 +1701,7 @@ func apply_potion_to_cell(potion: Array, cell: Vector2i, power: int) -> void:
 			actor[effect] = maxi(int(actor.get(effect, 0)), power)
 
 func cleanse_status(actor: Dictionary) -> void:
-	for effect in ["poison", "fire", "frost", "frozen_turns"]:
+	for effect in ["poison", "fire", "frost", "frozen_turns", "stagger", "dull"]:
 		actor.erase(effect)
 
 func is_water(cell: Vector2i) -> bool:
@@ -1713,12 +1725,16 @@ func status_damage(actor: Dictionary) -> int:
 	var depth_bonus := int(floor_no) / 40 if campaign_mode else 0
 	var damage := (2 + depth_bonus) * int(actor.get("poison", 0) > 0)
 	damage += (3 + depth_bonus) * int(actor.get("fire", 0) > 0)
-	for effect in ["poison", "fire", "frost", "invisible", "ward"]:
+	for effect in ["poison", "fire", "frost", "invisible", "ward", "might", "dull"]:
 		if actor.get(effect, 0) > 0:
 			actor[effect] -= 1
 	return damage
 
 func skip_chilled_action() -> bool:
+	if hero_status.erase("stagger"):
+		message = "Оглушение · боевое действие пропущено"
+		turn()
+		return true
 	if hero_status.get("frost", 0) <= 0 or not chill_skip:
 		return false
 	message = "Мороз · боевое действие пропущено"
@@ -1908,7 +1924,7 @@ func drink_potion() -> void:
 	change_item_count(Balance.Item.POTION, -1)
 	hp = mini(max_hp(), hp + potion_healing())
 	mana = mini(max_mana(), mana + practice_bonus(Progression.Practice.ALCHEMY))
-	if extra_loadout().get(9, -1) == 12:
+	if 12 in extra_loadout().values():
 		ward_turns = maxi(ward_turns, 2)
 	train(Progression.Practice.ALCHEMY)
 	potion_visual_tick += 1
