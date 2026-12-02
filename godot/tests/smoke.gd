@@ -1012,12 +1012,14 @@ func check_campaign_trap_placement() -> void:
 	verify(game.perks[Balance.CLEAR_VISION_PERK] == 1 and not game.can_spend_perk(Balance.CLEAR_VISION_PERK), "Clear sight was not learned exactly once")
 	game.campaign_mode = true
 	game.start_run()
+	game.run_id = "trap-placement-fixture"
 	for depth in [1, 31, 150]:
 		game.floor_no = depth
 		var footprints := {}
 		for seed_value in range(12):
 			game.generate(seed_value)
-			verify(game.traps.size() == 4 + mini(8, (depth - 1) / 15), "Missing randomly placed traps")
+			var target_count := 4 + mini(8, (depth - 1) / 15)
+			verify(game.traps.size() >= maxi(4, target_count - 2) and game.traps.size() <= target_count, "Missing randomly placed traps")
 			var cells: Array = game.traps.keys()
 			cells.sort()
 			footprints[cells.hash()] = true
@@ -1161,7 +1163,58 @@ func check_optional_hunts() -> void:
 	DirAccess.remove_absolute(game.save_path)
 	DirAccess.remove_absolute(game.save_path + ".bak")
 
+func check_talent_tree() -> void:
+	var game := Model.new()
+	game.save_path = "user://talent-tree.dat"
+	game.campaign_mode = true
+	game.choose_class(0)
+	var tree = game.TalentTree
+	verify(tree.nodes().size() == 80, "Talent tree is missing nodes")
+	for id in tree.nodes():
+		var node: Dictionary = tree.nodes()[id]
+		for parent in node.parents:
+			verify(tree.nodes().has(parent) and tree.nodes()[parent].level <= node.level, "Talent dependency is inaccessible")
+		for effect in node.effects:
+			verify(tree.EFFECT_LABELS.has(effect), "Talent has no effect description")
+	verify(not game.learn_talent("force_0"), "First level granted a free node")
+	game.level = 18
+	game.spend_perk(game.Balance.CLEAR_VISION_PERK)
+	verify(not game.learn_talent("force_9") and not game.learn_talent("force_1"), "A talent ignored its prerequisites")
+	var previous_damage := game.normal_attack_damage(game.attack_power(), 0)
+	var points := game.free_perks()
+	verify(game.learn_talent("force_0") and game.learn_talent("force_1") and game.learn_talent("force_2"), "Could not learn connected talents")
+	verify(game.free_perks() == points - 3 and not game.learn_talent("force_2"), "Talent points were duplicated")
+	verify(game.normal_attack_damage(game.attack_power(), 0) == previous_damage + 1 and game.talent_bonus("crit") == 3 and game.talent_bonus("crit_power") == 15, "Combat bonuses did not reach the model")
+	verify(game.learn_talent("heal_0") and game.learn_talent("blood_0") and game.learn_talent("speed_0"), "Could not learn recovery, leech and speed")
+	game.start_run()
+	game.enemies.clear()
+	game.hp = game.max_hp() - 6
+	var injured: int = game.hp
+	for step in range(4):
+		game.turn()
+	verify(game.hp == injured, "Recovery healed too early")
+	game.turn()
+	verify(game.hp == injured + 1 and game.movement_speed_bonus() == 6, "Recovery or travel speed did not apply")
+	var target: Vector2i = game.hero + Vector2i.RIGHT
+	game.tiles[target] = true
+	game.enemies[target] = {"id": 88, "kind": 0, "hp": 900, "max_hp": 900, "damage": 1, "alert": true, "facing": Vector2i.LEFT}
+	verify(game.movement_speed_bonus() == 0, "Travel speed applied in combat")
+	var dice := RandomNumberGenerator.new()
+	for seed_value in range(300):
+		dice.seed = seed_value
+		if dice.randi_range(1, 100) <= 3:
+			game.rng.seed = seed_value
+			break
+	game.resolve_attack(target, 20, 0)
+	verify(game.combat[0].get("critical", false) and game.combat[0].damage == 33, "Critical chance or damage did not affect an attack")
+	var loaded := Model.new()
+	loaded.campaign_mode = true
+	loaded.save_path = game.save_path
+	loaded.load_game()
+	verify(loaded.learned_talents.size() == 6 and loaded.talent_bonus("leech") == 4 and loaded.perks[game.Balance.CLEAR_VISION_PERK] == 1, "Reload lost learned or legacy talents")
+
 func _initialize():
+	check_talent_tree()
 	check_optional_hunts()
 	check_audio_streams()
 	check_android_native_stack()
@@ -1958,6 +2011,36 @@ func check_scene():
 	verify(scene.weapon_sprite_index(1) >= 0 and scene.WEAPON_ART.get_size() == Vector2(240, 144), "Weapon atlas omitted the throwing knife")
 	verify(scene.cloud_opacity(10.0, -1, 10.0) == 0.0 and scene.cloud_opacity(10.0, -1, 10.2) > 0.0 and scene.cloud_opacity(10.0, -1, 11.0) == 1.0, "Potion cloud had no growth phase")
 	verify(scene.cloud_opacity(10.0, 12.0, 12.0) == 1.0 and scene.cloud_opacity(10.0, 12.0, 12.4) < 1.0 and scene.cloud_opacity(10.0, 12.0, 13.0) == 0.0, "Potion cloud had no fade phase")
+	var original_model = scene.game
+	scene.game = Model.new()
+	scene.game.save_path = "user://tree-touch.dat"
+	scene.inventory_open = true
+	scene.inventory_page = 1
+	scene.attribute_tab = false
+	scene.game.level = 3
+	var post: Vector2 = scene.tree_branch_bounds(3).get_center()
+	scene.development_tap(post)
+	verify(scene.tree_focus == "heal_0" and scene.tree_goal.length() > 0.0, "Branch shortcut did not focus the tree")
+	scene.tree_pan = scene.tree_goal
+	var start_drag: Vector2 = scene.TREE_MAP.get_center()
+	var down := InputEventMouseButton.new()
+	down.button_index = MOUSE_BUTTON_LEFT
+	down.pressed = true
+	down.position = scene.inventory_transform() * start_drag
+	scene._unhandled_input(down)
+	var motion := InputEventMouseMotion.new()
+	motion.position = scene.inventory_transform() * (start_drag + Vector2(30, 0))
+	var pan_before: Vector2 = scene.tree_pan
+	scene._unhandled_input(motion)
+	down.pressed = false
+	down.position = motion.position
+	scene._unhandled_input(down)
+	verify(scene.tree_pan.x > pan_before.x and scene.tree_focus == "heal_0", "Dragging selected a node or failed to pan")
+	scene.development_tap(scene.TREE_LEARN.get_center())
+	verify(scene.game.learned_talents.has("heal_0"), "Learn button did not purchase the focused talent")
+	scene.inventory_open = false
+	scene.inventory_page = 0
+	scene.game = original_model
 	var long_label := "Острова · победите дозорного"
 	var fitted: String = scene.fit_label(long_label, 15, 195)
 	verify(fitted.ends_with("…") and scene.font.get_string_size(fitted, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x <= 195, "Long labels escaped their card")

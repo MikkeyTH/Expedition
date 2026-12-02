@@ -1,5 +1,6 @@
 extends RefCounted
 const Balance = preload("res://systems/balance.gd")
+const TalentTree = preload("res://systems/talent_tree.gd")
 const LootQuality = preload("res://systems/loot_quality.gd")
 const Dungeon = preload("res://systems/dungeon.gd")
 const SaveStore = preload("res://systems/save_store.gd")
@@ -82,6 +83,10 @@ var ranged_style := 0
 var banked_supplies := [0, 0]
 var carried_supplies := [0, 0]
 var perks := [0, 0, 0, 0, 0, 0, 0, 0, 0]
+var learned_talents := {}
+var talent_totals := {}
+var quiet_turns := 0
+var study_xp_remainder := 0
 var plots := {}
 var ore := 0
 var production := {}
@@ -201,7 +206,7 @@ func save_game() -> Error:
 		"craft_outputs": craft_outputs, "staff": staff, "planks": planks, "ingots": ingots,
 		"ranged_style": ranged_style, "hands": hands, "banked_hands": banked_hands,
 		"banked_supplies": banked_supplies, "carried_supplies": carried_supplies, "doors": doors, "equipment": equipment, "worn": worn, "gear": gear,
-		"perks": perks, "floors": floors, "plots": plots, "ore": ore, "production": production,
+		"perks": perks, "learned_talents": learned_talents, "quiet_turns": quiet_turns, "study_xp_remainder": study_xp_remainder, "floors": floors, "plots": plots, "ore": ore, "production": production,
 	}
 	var snapshot := var_to_bytes(state)
 	last_save_error = SaveStore.write_payload(save_path, snapshot)
@@ -376,6 +381,15 @@ func restore(state: Dictionary) -> bool:
 	if prior_perks is Array:
 		for i in range(mini(prior_perks.size(), perks.size())):
 			perks[i] = maxi(0, int(prior_perks[i]))
+	learned_talents.clear()
+	var saved_talents: Variant = state.get("learned_talents", {})
+	if saved_talents is Dictionary:
+		for id in saved_talents:
+			if id is String and TalentTree.nodes().has(id) and saved_talents[id] == true:
+				learned_talents[id] = true
+	talent_totals = TalentTree.bonuses(learned_talents)
+	quiet_turns = clampi(int(state.get("quiet_turns", 0)), 0, 4)
+	study_xp_remainder = clampi(int(state.get("study_xp_remainder", 0)), 0, 99)
 	floors = state.get("floors", {}) if state.get("floors") is Dictionary else {}
 	plots = state.get("plots", {})
 	ore = maxi(0, int(state.get("ore", 0)))
@@ -586,7 +600,7 @@ func raise_attribute(index: int) -> bool:
 	return true
 
 func max_mana() -> int:
-	return 8 + specialization_bonus("mana") + Balance.class_bonus(hero_class, "mana") + trait_bonus(2) + 2 * int(attributes[4]) + base_equipment_bonus(2) + (2 if companion_active and companion == 3 else 0)
+	return 8 + talent_bonus("mana") + specialization_bonus("mana") + Balance.class_bonus(hero_class, "mana") + trait_bonus(2) + 2 * int(attributes[4]) + base_equipment_bonus(2) + (2 if companion_active and companion == 3 else 0)
 
 func ability_block(action: int) -> String:
 	if base:
@@ -672,7 +686,7 @@ func ability(action: int, target: Vector2i) -> bool:
 func use_class_ability(target: Vector2i) -> void:
 	var first := int(perks[3] > 0)
 	var second := int(perks[8] > 0)
-	power_cooldown = 4 - practice_bonus(Progression.Practice.BLADE)
+	power_cooldown = maxi(2, 4 - practice_bonus(Progression.Practice.BLADE) - talent_bonus("cooldown"))
 	match hero_class:
 		1:
 			train(Progression.Practice.BOW)
@@ -719,7 +733,7 @@ func attack_power() -> int:
 	return 3 * int(hero_status.get("might", 0) > 0) - 2 * int(hero_status.get("dull", 0) > 0) + extra_growth + Balance.attack_power(weapon, level, 0, false) + int(Balance.ITEM_POWER.get(selected, 0)) + relic_damage() + trait_bonus(0) + base_equipment_bonus(0, false) + (companion_rank() if companion_active and companion == 2 else 0)
 
 func spell_damage(base_power: int) -> int:
-	return Balance.campaign_spell_power(base_power, level, attack_power()) if campaign_mode else base_power
+	return talent_bonus("magic") + (Balance.campaign_spell_power(base_power, level, attack_power()) if campaign_mode else base_power)
 
 func relic_damage() -> int:
 	if relic.is_empty() or not relic.equipped:
@@ -744,7 +758,7 @@ func relic_guard() -> int:
 	return bonus
 
 func max_hp():
-	return specialization_bonus("hp") + Balance.max_hp(level, perks[1], hero_class) + 3 * rebirths + base_equipment_bonus(3)
+	return talent_bonus("hp") + specialization_bonus("hp") + Balance.max_hp(level, perks[1], hero_class) + 3 * rebirths + base_equipment_bonus(3)
 func generate(seed_value = null):
 	if seed_value != null:
 		rng.seed = seed_value
@@ -866,7 +880,7 @@ func sight_open(pos: Vector2i) -> bool:
 	return tiles.has(pos) and doors.get(pos, true)
 
 func sight_radius() -> int:
-	return 6 + specialization_bonus("sight") + mini(4, int(attributes[5])) + base_equipment_bonus(4)
+	return 6 + talent_bonus("sight") + specialization_bonus("sight") + mini(4, int(attributes[5])) + base_equipment_bonus(4)
 
 func update_seen():
 	var radius := sight_radius()
@@ -916,6 +930,7 @@ func start_run(resume := false):
 	power_cooldown = 0
 	ward_turns = 0
 	hero_status.clear()
+	quiet_turns = 0
 	chill_skip = false
 	weakened_turns = 0
 	if resume and not saved_dungeon.is_empty():
@@ -1038,6 +1053,7 @@ func return_base(success: bool, completed := false):
 	mana = max_mana()
 	ward_turns = 0
 	hero_status.clear()
+	quiet_turns = 0
 	chill_skip = false
 	weakened_turns = 0
 	power_cooldown = 0
@@ -1132,7 +1148,7 @@ func step(d:Vector2i):
 			message = "Найден ключ от тайника" if key == "vault_key" else "Найден ключ от сундука"
 		if traps.get(p, false):
 			traps[p] = false
-			var damage: int = maxi(1, Balance.TRAP_DAMAGE[mini(3, floor_no) - 1] - 3 * int(perks[Balance.CLEAR_VISION_PERK]))
+			var damage: int = maxi(1, Balance.TRAP_DAMAGE[mini(3, floor_no) - 1] - 3 * int(perks[Balance.CLEAR_VISION_PERK]) - talent_bonus("trap_guard"))
 			hp -= damage
 			combat.clear()
 			combat.append({"from": p, "to": p, "damage": damage, "style": 0, "hero_hit": true})
@@ -1263,24 +1279,24 @@ func spark_range() -> int:
 	return 5
 
 func ward_block() -> int:
-	return 2 + (floor_no / 25 if campaign_mode else 0)
+	return 2 + talent_bonus("ward") + (floor_no / 25 if campaign_mode else 0)
 
 func brace_block() -> int:
-	return ward_block() + 1
+	return 3 + (floor_no / 25 if campaign_mode else 0) + talent_bonus("brace")
 
 func spark_cost() -> int:
 	return Progression.BOLT_COST - practice_bonus(Progression.Practice.MAGIC)
 
 func ward_duration() -> int:
-	return 3 + 2 * int(perks[5])
+	return 3 + 2 * int(perks[5]) + talent_bonus("ward_time")
 
 func ranged_range() -> int:
 	if Equipment.RANGED_WEAPONS.has(hands[0]):
-		return Equipment.RANGED_WEAPONS[hands[0]][1]
+		return Equipment.RANGED_WEAPONS[hands[0]][1] + talent_bonus("reach")
 	var style := shot_style()
 	if style == 1:
-		return Balance.ATTACK_RANGE[style] + practice_bonus(Progression.Practice.BOW) + specialization_bonus("arrow_range")
-	return Balance.ATTACK_RANGE[style]
+		return Balance.ATTACK_RANGE[style] + talent_bonus("reach") + practice_bonus(Progression.Practice.BOW) + specialization_bonus("arrow_range")
+	return Balance.ATTACK_RANGE[style] + int(style == 2) * talent_bonus("reach")
 
 func can_shoot(target: Vector2i) -> bool:
 	if base or (hands[0] >= 0 and not Equipment.RANGED_WEAPONS.has(hands[0])) or shot_style() not in [1, 2] or not enemies.has(target) or not visible(target):
@@ -1392,7 +1408,7 @@ func extra_loadout() -> Dictionary:
 	return banked_accessory_slots if base else accessory_slots
 
 func roll_equipment_effect(effect: String) -> bool:
-	var chance := 0
+	var chance := talent_bonus(effect)
 	for profile in worn_traits().values():
 		var gem: Array = profile.get("gem", [])
 		if gem.size() != 2:
@@ -1804,6 +1820,7 @@ func skip_chilled_action() -> bool:
 
 func normal_attack_damage(power: int, style: int) -> int:
 	var damage := Balance.attack_damage(power, style != 0, hero_class, 0)
+	damage += talent_bonus(["melee", "ranged", "magic"][style])
 	damage += specialization_bonus(["melee", "arrow", "staff"][style])
 	damage += int(attributes[style if style < 2 else 3])
 	if not relic.is_empty() and relic.equipped and ((style == 1 and relic.affix == 1) or (style == 2 and relic.affix == 2)):
@@ -1826,6 +1843,8 @@ func weapon_preview(item: int, profile: Dictionary) -> Dictionary:
 			reach = Balance.ATTACK_RANGE[style]
 		else:
 			style = 0
+	if style != 0:
+		reach += talent_bonus("reach")
 	return {"power": after[0], "melee": normal_attack_damage(power, 0),
 		"ranged": normal_attack_damage(power, style) if style != 0 else 0, "range": reach,
 		"guard": after[1], "mana": after[2], "hp": after[3], "sight": after[4]}
@@ -1853,15 +1872,17 @@ func resolve_attack(target: Vector2i, damage: int, style: int, interrupts := fal
 	var entry := Bestiary.key_for(enemy.kind, route_kind)
 	damage += Bestiary.bonus(entry, style)
 	if enemy.kind == 3 or enemy.get("elite", false):
-		damage += int(perks[0])
+		damage += int(perks[0]) + talent_bonus("boss")
 	if style == 0 and enemy.erase("marked"):
 		damage += 2
 	if enemy.get("ward", 0) > 0:
 		damage = maxi(1, damage - 2)
 	if enemy.get("behavior", -1) == 3 and style == 1:
 		damage = maxi(1, damage - 2)
+	if int(enemy.hp) * 4 <= int(enemy.get("max_hp", enemy.hp)):
+		damage += talent_bonus("finish")
 	if surprise:
-		damage += maxi(1, damage / (3 if campaign_mode else 2))
+		damage += maxi(1, damage / (3 if campaign_mode else 2)) + talent_bonus("surprise")
 		if extra_loadout().get(6, -1) == 11 or extra_loadout().get(7, -1) == 11:
 			mana = mini(max_mana(), mana + 1)
 		message = "Внезапный удар · цель застигнута врасплох"
@@ -1871,11 +1892,15 @@ func resolve_attack(target: Vector2i, damage: int, style: int, interrupts := fal
 		damage += maxi(3, damage / 2)
 		enemy.erase("frost")
 		enemy.erase("frozen_turns")
+	var critical := not thrown and talent_bonus("crit") > 0 and rng.randi_range(1, 100) <= talent_bonus("crit")
+	if critical:
+		damage = maxi(damage + 1, damage * (150 + talent_bonus("crit_power")) / 100)
 	combat.append({"from": hero, "to": target, "damage": damage, "style": style, "hero_hit": false, "thrown": thrown, "source_item": source_item, "surprise": surprise, "interrupts": interrupts,
 		"target_id": enemy.get("uid", enemy.id), "target_kind": enemy.kind, "target_species": enemy.get("boss_art", enemy.get("species", -1)), "target_facing": enemy.get("facing", Vector2i.RIGHT).x, "boss_name": enemy.get("boss_name", ""), "defeated": enemy.hp <= damage})
+	combat[0].critical = critical
 	if not thrown:
 		if hp < max_hp() and roll_equipment_effect("leech"):
-			var restored := mini(max_hp() - hp, maxi(1, mini(damage, int(enemy.hp)) / 3))
+			var restored := mini(max_hp() - hp, maxi(1, mini(damage, int(enemy.hp)) * (100 + 3 * talent_bonus("leech_power")) / 300))
 			hp += restored
 			combat[0].proc = "Вампиризм +%d" % restored
 		if enemy.hp > damage:
@@ -1953,7 +1978,9 @@ func defeat_enemy(target: Vector2i, style := -1) -> void:
 	if style == 2:
 		mana = mini(max_mana(), mana + specialization_bonus("magic_kill_mana"))
 	var gold_reward := Balance.campaign_defeat_gold(floor_no, kind == 3) if campaign_mode else (15 if kind == 3 else 3 * mini(12, floor_no))
-	pending += gold_reward + 2 * int(perks[6])
+	pending += gold_reward + 2 * int(perks[6]) + talent_bonus("gold")
+	hp = mini(max_hp(), hp + talent_bonus("kill_heal"))
+	mana = mini(max_mana(), mana + talent_bonus("kill_mana"))
 	record_experience(Balance.campaign_defeat_xp(floor_no, kind == 3, is_elite) if campaign_mode else (8 if kind == 3 else 2))
 	message = ("Хранитель побеждён · чертёж найден" if pending_blueprint else "Мини-босс побеждён") if kind == 3 else "Враг побеждён"
 	if enemy.has("boss_name"):
@@ -1971,6 +1998,10 @@ func defeat_enemy(target: Vector2i, style := -1) -> void:
 		message = "%s повержен · вернитесь за наградой" % Hunts.order(floor_no)[1]
 
 func record_experience(amount: int) -> void:
+	if talent_bonus("xp") > 0:
+		study_xp_remainder += amount * talent_bonus("xp")
+		amount += study_xp_remainder / 100
+		study_xp_remainder %= 100
 	if campaign_mode:
 		run_experience += amount
 	else:
@@ -1992,6 +2023,7 @@ func turn(reset_combat := true):
 	resolve_spore_trial()
 	apply_clouds_at(hero)
 	chill_skip = not chill_skip if hero_status.get("frost", 0) > 0 else false
+	var before_health: int = hp
 	hp -= status_damage(hero_status)
 	var survived: bool = hp > 0 and Turns.resolve(self)
 	for center in potion_clouds.keys():
@@ -2006,6 +2038,7 @@ func turn(reset_combat := true):
 	if not survived:
 		return_base(false)
 		return
+	update_quiet_recovery(before_health)
 	companion_timer = maxi(0, companion_timer - 1)
 	power_cooldown = maxi(0, power_cooldown - 1)
 	ward_turns = maxi(0, ward_turns - 1)
@@ -2031,11 +2064,34 @@ func upgrade_weapon() -> void:
 var potion_visual_tick := 0
 var brace_visual_tick := 0
 
+func update_quiet_recovery(before_health: int) -> void:
+	var recovery := talent_bonus("regen")
+	if recovery <= 0 or hp >= max_hp() or hp < before_health or not combat.is_empty():
+		quiet_turns = 0
+		return
+	for cell in enemies:
+		if enemies[cell].get("alert", false) and visible(cell):
+			quiet_turns = 0
+			return
+	quiet_turns += 1
+	if quiet_turns >= 5:
+		hp = mini(max_hp(), hp + recovery)
+		quiet_turns = 0
+
+func movement_speed_bonus() -> int:
+	if talent_bonus("speed") == 0:
+		return 0
+	if not base:
+		for cell in enemies:
+			if enemies[cell].get("alert", false) and visible(cell):
+				return 0
+	return talent_bonus("speed")
+
 func throwing_damage() -> int:
 	return Balance.KNIFE_DAMAGE + ((int(level) - 1) / 3 if campaign_mode else 0)
 
 func potion_healing() -> int:
-	return Balance.POTION_HEAL + (mini(36, floor_no / 4) if campaign_mode and not base else 0) + specialization_bonus("heal") + Balance.class_bonus(hero_class, "heal") + 6 * int(perks[4])
+	return Balance.POTION_HEAL + talent_bonus("potion") + (mini(36, floor_no / 4) if campaign_mode and not base else 0) + specialization_bonus("heal") + Balance.class_bonus(hero_class, "heal") + 6 * int(perks[4])
 
 func drink_potion() -> void:
 	if base or potions <= 0 or hp >= max_hp():
@@ -2513,7 +2569,41 @@ func free_perks() -> int:
 	var spent := 0
 	for rank in perks:
 		spent += int(rank)
-	return maxi(0, int(level) - 1 - spent)
+	return maxi(0, int(level) - 1 - spent - learned_talents.size())
+
+func talent_bonus(key: String) -> int:
+	return int(talent_totals.get(key, 0))
+
+func talent_block(id: String) -> String:
+	if not TalentTree.nodes().has(id) or learned_talents.has(id):
+		return "Изучено"
+	var node: Dictionary = TalentTree.nodes()[id]
+	if level < node.level:
+		return "Нужен уровень %d" % node.level
+	var parents := PackedStringArray()
+	for parent in node.parents:
+		if not learned_talents.has(parent):
+			parents.append(TalentTree.nodes()[parent].title)
+	if not parents.is_empty():
+		return "Сначала: " + ", ".join(parents)
+	if free_perks() == 0:
+		return "Нужно очко таланта"
+	return ""
+
+func learn_talent(id: String) -> bool:
+	if not talent_block(id).is_empty():
+		return false
+	var old_hp: int = max_hp()
+	var old_mana := max_mana()
+	learned_talents[id] = true
+	talent_totals = TalentTree.bonuses(learned_talents)
+	hp += max_hp() - old_hp
+	mana += max_mana() - old_mana
+	if not base:
+		update_seen()
+	save_game()
+	return true
+
 
 func can_spend_perk(index: int) -> bool:
 	if index < 0 or index >= perks.size() or free_perks() <= 0:
@@ -2854,6 +2944,10 @@ func reincarnate() -> bool:
 	xp = 0
 	attributes.fill(0)
 	perks.fill(0)
+	learned_talents.clear()
+	talent_totals.clear()
+	quiet_turns = 0
+	study_xp_remainder = 0
 	mastery.fill(0)
 	hp = max_hp()
 	mana = max_mana()

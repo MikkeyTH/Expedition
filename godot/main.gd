@@ -10,6 +10,22 @@ const CRYPT_ART = preload("res://art/crypt_48.png")
 const CAMPAIGN_BOSS_ART = preload("res://art/campaign_bosses_64.png")
 const DUNGEON_PROPS = preload("res://art/dungeon_props_48.png")
 const DungeonDecor = preload("res://systems/dungeon_decor.gd")
+const TalentTree = preload("res://systems/talent_tree.gd")
+const TALENT_ICONS = preload("res://art/talent_icons.png")
+const TREE_MAP := Rect2(46, 224, 420, 238)
+const TREE_LEARN := Rect2(259, 561, 205, 40)
+const TREE_ATTRIBUTES := Rect2(226, 154, 132, 37)
+const TREE_ZOOM_OUT := Rect2(48, 562, 44, 38)
+const TREE_ZOOM_IN := Rect2(98, 562, 44, 38)
+const TREE_OVERVIEW := Rect2(148, 562, 102, 38)
+const LEGACY_BRANCHES := [0, 3, 2, 5, 3, 2, 7, 7, 5]
+const LEGACY_PARENTS := {4: 1, 5: 2, 6: 3, 8: 3}
+const TALENT_EFFECT_ICONS := {
+	"melee": 0, "crit": 1, "crit_power": 1, "ranged": 1, "reach": 1, "guard": 2, "brace": 2, "low_guard": 2, "ward": 2,
+	"hp": 3, "regen": 3, "potion": 3, "kill_heal": 3, "leech": 4, "leech_power": 4, "finish": 4, "surprise": 4,
+	"mana": 5, "magic": 5, "kill_mana": 5, "freeze": 5, "ward_time": 5, "speed": 6, "cooldown": 6, "dodge": 6,
+	"gold": 7, "xp": 7, "sight": 7, "trap_guard": 7
+}
 const DUNGEON_BIOME_ART = preload("res://art/dungeon_biomes_48.png")
 const DUNGEON_BIOMES := ["Мшистые своды", "Подземные воды", "Старая шахта", "Грибные сады", "Мозаичный храм", "Пепельные склепы", "Расколотый базальт", "Ледяные гроты", "Кирпичные руины", "Хрустальная жила", "Корневые пещеры", "Мраморные дворы"]
 const DungeonLighting = preload("res://systems/dungeon_lighting.gd")
@@ -265,7 +281,7 @@ const SaveStore = preload("res://systems/save_store.gd")
 const Specializations = preload("res://systems/specializations.gd")
 const HERO_SLOTS := 3
 const OVERLAY_BACK := Rect2(35, 112, 66, 38)
-const SUBCLASS_BUTTON := Rect2(327, 199, 136, 38)
+const SUBCLASS_BUTTON := Rect2(365, 154, 101, 37)
 const SUBCLASS_CONFIRM := Rect2(100, 510, 312, 54)
 var active_slot := 0
 var primary_save_path := ""
@@ -284,7 +300,15 @@ var subclass_preview := ""
 const MENU_PLAY := Rect2(96, 366, 320, 62)
 const MENU_HERO := Rect2(96, 443, 320, 54)
 var save_notice := ""
-var perk_focus := 0
+var tree_focus := "force_0"
+var tree_zoom := 0.72
+var tree_pan := Vector2.ZERO
+var tree_goal := Vector2.ZERO
+var tree_pressed := false
+var tree_dragged := false
+var tree_press := Vector2.ZERO
+var tree_press_pan := Vector2.ZERO
+var tree_unlock_at := -5.0
 var practice_focus := 0
 const QUICK_KEYS := [KEY_1, KEY_2, KEY_3]
 const HUD_KEYS := [KEY_ENTER, KEY_M, KEY_H, KEY_SPACE, KEY_I, KEY_P, KEY_B, KEY_ESCAPE, KEY_F, KEY_T, KEY_J, KEY_PERIOD] + QUICK_KEYS + [KEY_Q]
@@ -413,7 +437,7 @@ func overlay_offset() -> Vector2:
 
 func inventory_transform() -> Transform2D:
 	var viewport := get_viewport_rect().size
-	var scale := Vector2(1.19, 1.19) if is_portrait() else (Vector2(1.045, 1.045) if weapon_inspect else Vector2(1.48, 1.045))
+	var scale := Vector2(1.19, 1.19) if is_portrait() else (Vector2(1.045, 1.045) if weapon_inspect or tree_is_open() else Vector2(1.48, 1.045))
 	return Transform2D(0.0, scale, 0.0, viewport / 2.0 - INVENTORY_PANEL.get_center() * scale)
 
 func is_portrait() -> bool:
@@ -773,7 +797,7 @@ func slide(from_cell: Vector2i):
 	var horizontal := destination_cell.x - hero_display.x
 	if absf(horizontal) > 0.05:
 		hero_facing = 1 if horizontal > 0.0 else -1
-	step_duration = duration_for_step(destination_cell - Vector2(from_cell))
+	step_duration = duration_for_step(destination_cell - Vector2(from_cell)) / (1.0 + game.movement_speed_bonus() / 100.0)
 	next_step = clock + step_duration
 	step_started = clock
 	step_foot = 1 - step_foot
@@ -823,6 +847,8 @@ func zoom_at(value: float, point: Vector2):
 	camera_panned = true
 
 func _unhandled_input(event):
+	if tree_is_open() and tree_pointer_input(event):
+		return
 	if inventory_open and storage_tab:
 		if event is InputEventMouseMotion and storage_pressed.x >= 0:
 			storage_pointer = inventory_transform().affine_inverse() * event.position
@@ -1236,9 +1262,6 @@ func storage_tap(at: Vector2) -> void:
 
 func practice_bounds(index: int) -> Rect2:
 	return Rect2(49 + (index % 3) * 138, 506 + floori(index / 3.0) * 34, 131, 31)
-
-func talent_bounds(index: int) -> Rect2:
-	return Rect2(49 + (index % 3) * 138, 268 + floori(index / 3.0) * 42, 131, 37)
 
 func visible_pack_entries() -> Array:
 	var entries: Array = game.pack_entries()
@@ -1875,15 +1898,122 @@ func draw_gear_details() -> void:
 	elif item == GearMark.SEAL:
 		label_at(Vector2(254, 562), "Снимается в убежище", 14, 194)
 
+func tree_is_open() -> bool:
+	return inventory_open and inventory_page == InventoryPage.DEVELOPMENT and not attribute_tab
+
+func tree_pointer_input(event: InputEvent) -> bool:
+	if event is InputEventMouseMotion and tree_pressed:
+		var point: Vector2 = inventory_transform().affine_inverse() * event.position
+		var delta := point - tree_press
+		if delta.length() > 5.0:
+			tree_dragged = true
+		if tree_dragged:
+			tree_pan = (tree_press_pan + delta).clamp(Vector2.ONE * -390, Vector2.ONE * 390)
+			tree_goal = tree_pan
+			queue_redraw()
+		return true
+	if not event is InputEventMouseButton:
+		return false
+	var at: Vector2 = inventory_transform().affine_inverse() * event.position
+	if event.pressed and TREE_MAP.has_point(at) and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+		tree_change_zoom(1.18 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 0.85, at)
+		return true
+	if event.button_index != MOUSE_BUTTON_LEFT:
+		return false
+	if event.pressed and TREE_MAP.has_point(at):
+		tree_pressed = true
+		tree_dragged = false
+		tree_press = at
+		tree_press_pan = tree_pan
+		return true
+	if not event.pressed and tree_pressed:
+		tree_pressed = false
+		if not tree_dragged:
+			development_tap(at)
+		tree_dragged = false
+		refresh()
+		return true
+	return false
+
+func tree_change_zoom(multiplier: float, anchor: Vector2) -> void:
+	var position := anchor - TREE_MAP.get_center() - tree_pan
+	var old := tree_zoom
+	tree_zoom = clampf(tree_zoom * multiplier, 0.24, 1.18)
+	tree_pan += position * (1.0 - tree_zoom / old)
+	tree_pan = tree_pan.clamp(Vector2.ONE * -390, Vector2.ONE * 390)
+	tree_goal = tree_pan
+	queue_redraw()
+
+func tree_branch_bounds(index: int) -> Rect2:
+	return Rect2(47 + 52 * index, 195, 50, 26)
+
+func tree_position(id: String) -> Vector2:
+	if id.begins_with("old_"):
+		var index := int(id.substr(4))
+		if index == 8:
+			return Vector2(-37, -38)
+		return Vector2.from_angle(-PI / 2.0 + index * TAU / 8.0) * 90
+	return TalentTree.nodes()[id].point
+
+func tree_screen_point(id: String) -> Vector2:
+	return TREE_MAP.get_center() + tree_pan + tree_position(id) * tree_zoom
+
+func tree_all_ids() -> Array:
+	var result := TalentTree.nodes().keys()
+	for index in game.perks.size():
+		result.append("old_%d" % index)
+	return result
+
+func tree_learned(id: String) -> bool:
+	if id.begins_with("old_"):
+		return game.perks[int(id.substr(4))] > 0
+	return game.learned_talents.has(id)
+
+func tree_available(id: String) -> bool:
+	if id.begins_with("old_"):
+		return game.can_spend_perk(int(id.substr(4)))
+	return game.talent_block(id).is_empty()
+
 func development_tap(at: Vector2) -> void:
 	if SUBCLASS_BUTTON.has_point(at) and game.hero_class >= 0:
 		inventory_open = false
 		open_subclass()
-	elif Rect2(49, 199, 136, 38).has_point(at):
-		attribute_tab = true
-	elif Rect2(188, 199, 136, 38).has_point(at):
+		return
+	if not attribute_tab:
+		if TREE_ATTRIBUTES.has_point(at):
+			attribute_tab = true
+			return
+		for branch in TalentTree.BRANCHES.size():
+			if tree_branch_bounds(branch).has_point(at):
+				tree_focus = "%s_0" % TalentTree.KEYS[branch]
+				tree_zoom = 0.8
+				tree_goal = -tree_position(tree_focus).normalized() * 247 * tree_zoom
+				return
+		if TREE_ZOOM_OUT.has_point(at) or TREE_ZOOM_IN.has_point(at):
+			tree_change_zoom(0.82 if TREE_ZOOM_OUT.has_point(at) else 1.22, TREE_MAP.get_center())
+		elif TREE_OVERVIEW.has_point(at):
+			tree_zoom = 0.245
+			tree_goal = Vector2.ZERO
+		elif TREE_LEARN.has_point(at) and tree_available(tree_focus):
+			if tree_focus.begins_with("old_"):
+				game.spend_perk(int(tree_focus.substr(4)))
+			else:
+				game.learn_talent(tree_focus)
+			tree_unlock_at = clock
+		elif TREE_MAP.has_point(at):
+			var distance := 19.0
+			for id in tree_all_ids():
+				var point := tree_screen_point(id)
+				if not TREE_MAP.grow(-8).has_point(point):
+					continue
+				var candidate := point.distance_to(at)
+				if candidate < distance:
+					tree_focus = id
+					distance = candidate
+		return
+	if Rect2(188, 199, 136, 38).has_point(at):
 		attribute_tab = false
-	elif attribute_tab:
+	else:
 		for index in Progression.ATTRIBUTES.size():
 			if attribute_bounds(index).has_point(at):
 				game.raise_attribute(index)
@@ -1892,13 +2022,6 @@ func development_tap(at: Vector2) -> void:
 			if practice_bounds(index).has_point(at):
 				practice_focus = index
 				return
-	else:
-		for index in game.perks.size():
-			if talent_bounds(index).has_point(at):
-				perk_focus = index
-				return
-		if Rect2(295, 496, 168, 43).has_point(at):
-			game.spend_perk(perk_focus)
 
 func talent_name(index: int) -> String:
 	if index in [3, 8] and game.hero_class >= 0:
@@ -1910,14 +2033,132 @@ func talent_detail(index: int) -> String:
 		return ClassTalents.RANKS[game.hero_class][int(index == 8)]
 	return Balance.PERK_INFO[index]
 
+func draw_tree_link(from: Vector2, to: Vector2, color: Color, width: float) -> void:
+	var clip := TREE_MAP.grow(-4)
+	if not clip.has_point(from) or not clip.has_point(to):
+		var points: Array[Vector2] = []
+		if clip.has_point(from):
+			points.append(from)
+		if clip.has_point(to):
+			points.append(to)
+		var border := [clip.position, Vector2(clip.end.x, clip.position.y), clip.end, Vector2(clip.position.x, clip.end.y)]
+		for side in range(4):
+			var intersection: Variant = Geometry2D.segment_intersects_segment(from, to, border[side], border[(side + 1) % 4])
+			if intersection is Vector2:
+				points.append(intersection)
+		if points.size() < 2:
+			return
+		from = points[0]
+		to = points[1]
+	draw_line(from, to, color, width, true)
+
+func draw_talent_icon(at: Vector2, branch: int, size: float, tint := Color.WHITE) -> void:
+	draw_texture_rect_region(TALENT_ICONS, Rect2(at - Vector2.ONE * size / 2.0, Vector2.ONE * size),
+		Rect2(branch * 24, 0, 24, 24), tint)
+
+func draw_talent_tree() -> void:
+	label_at(Vector2(49, 179), "Дерево · %d очк." % game.free_perks(), 17, 171)
+	panel(TREE_ATTRIBUTES)
+	label_at(TREE_ATTRIBUTES.position + Vector2(8, 24), "Характеристики", 13, 118)
+	draw_development_subclass()
+	for branch in TalentTree.BRANCHES.size():
+		var tab := tree_branch_bounds(branch)
+		draw_rect(tab, Color("25232e"))
+		draw_rect(tab, Color(TalentTree.COLORS[branch]), false)
+		label_at(tab.position + Vector2(3, 18), TalentTree.SHORT_NAMES[branch], 10, 44)
+	panel(TREE_MAP)
+	draw_rect(TREE_MAP.grow(-3), Color("171722"))
+	var center := TREE_MAP.get_center() + tree_pan
+	var ids := tree_all_ids()
+	for id in ids:
+		var target := tree_screen_point(id)
+		var parents: Array = []
+		if id.begins_with("old_"):
+			var legacy := int(id.substr(4))
+			if LEGACY_PARENTS.has(legacy):
+				parents.append("old_%d" % LEGACY_PARENTS[legacy])
+		else:
+			parents = TalentTree.nodes()[id].parents
+		if parents.is_empty():
+			draw_tree_link(center, target, Color("494251"), 1.0)
+		for parent in parents:
+			var live := tree_learned(id) and tree_learned(parent)
+			draw_tree_link(tree_screen_point(parent), target, Color("b19566") if live else Color("524553"), 2.0 if live else 1.0)
+	if TREE_MAP.grow(-12).has_point(center):
+		draw_circle(center, maxf(5, 13 * tree_zoom), Color("885f4c"))
+		draw_circle(center, maxf(3, 8 * tree_zoom), Color("e4b779"))
+	for id in ids:
+		var at := tree_screen_point(id)
+		var legacy: bool = id.begins_with("old_")
+		var learned := tree_learned(id)
+		var available := tree_available(id)
+		var branch: int = LEGACY_BRANCHES[int(id.substr(4))] if legacy else TalentTree.nodes()[id].branch
+		var radius := maxf(5, (20 if not legacy and TalentTree.nodes()[id].major else 15) * tree_zoom)
+		if not TREE_MAP.grow(-radius - 6).has_point(at):
+			continue
+		var color := Color(TalentTree.COLORS[branch])
+		draw_circle(at, radius + 1.5, Color(color, 0.95 if learned or available else 0.40))
+		draw_circle(at, radius, Color("392e39") if learned else Color("20202b"))
+		var icon := branch
+		if not legacy:
+			var effects: Dictionary = TalentTree.nodes()[id].effects
+			icon = int(TALENT_EFFECT_ICONS.get(effects.keys()[0], branch))
+		draw_talent_icon(at, icon, radius * 1.75, Color.WHITE if learned or available else Color("b0a7b3b0"))
+		if id == tree_focus:
+			var pulse := 1.4 + sin(clock * 5.0) * 1.0
+			draw_arc(at, radius + 4 + pulse, 0.0, TAU, 30, Color("f6dc9a"), 1.3, true)
+			var time := clock - tree_unlock_at
+			if learned and time < 0.55 and time >= 0:
+				draw_arc(at, radius + 5 + time * 23, 0, TAU, 24, Color(color, 1.0 - time / 0.55), 2)
+	draw_tree_details()
+
+func draw_tree_details() -> void:
+	var selected := Rect2(46, 470, 420, 86)
+	panel(selected)
+	var title: String
+	var description := PackedStringArray()
+	var requirement := ""
+	if tree_focus.begins_with("old_"):
+		var index := int(tree_focus.substr(4))
+		title = talent_name(index)
+		if game.perks[index] > 0:
+			title += " · %d" % game.perks[index]
+		description.append(talent_detail(index))
+		if not game.can_spend_perk(index):
+			if index < 3 or game.perks[index] == 0:
+				requirement = "Нужно очко или изученный предыдущий талант"
+			else:
+				requirement = "Изучено"
+	else:
+		var node: Dictionary = TalentTree.nodes()[tree_focus]
+		title = node.title
+		for effect in node.effects:
+			description.append(TalentTree.EFFECT_LABELS[effect] % node.effects[effect])
+		requirement = game.talent_block(tree_focus)
+	label_at(Vector2(55, 489), title, 17, 393, Color("f3d9a4"))
+	draw_fitted_note(Vector2(55, 507), " · ".join(description), 14, 397, 33)
+	if not requirement.is_empty():
+		label_at(Vector2(55, 548), requirement, 12, 397, Color("cdb7aa"))
+	for button in [[TREE_ZOOM_OUT, "−"], [TREE_ZOOM_IN, "+"], [TREE_OVERVIEW, "Весь план"], [TREE_LEARN, "Изучить · 1 очко" if tree_available(tree_focus) else ("Изучено" if tree_learned(tree_focus) else "Недоступно")]]:
+		var rect: Rect2 = button[0]
+		panel(rect)
+		label_at(rect.position + Vector2(9, 25), button[1], 14, rect.size.x - 16)
+
+func draw_development_subclass() -> void:
+	panel(SUBCLASS_BUTTON)
+	label_at(SUBCLASS_BUTTON.position + Vector2(8, 24), "Подкласс", 13, 86)
+
 func draw_development() -> void:
-	for index in range(3):
+	if not attribute_tab:
+		draw_talent_tree()
+		return
+	draw_development_subclass()
+	for index in range(2):
 		var bounds := Rect2(49 + index * 139, 199, 136, 38)
 		panel(bounds)
-		if index == (0 if attribute_tab else 1):
+		if index == 0:
 			draw_rect(bounds, Color("d4b784"), false, 2)
-		var specialization: Dictionary = game.specialization()
-		label_at(bounds.position + Vector2(7, 24), ["Характеристики", "Таланты", specialization.get("name", "Подкласс")][index], 14, 121)
+		label_at(bounds.position + Vector2(7, 24), ["Характеристики", "Дерево талантов"][index], 14, 121)
 	if attribute_tab:
 		label_at(Vector2(49, 256), "Ур. %d · Опыт %d/%d · Очки: %d" % [game.level, game.xp, game.xp_goal(), game.attribute_points()], 16, 414)
 		for index in Progression.ATTRIBUTES.size():
@@ -1935,29 +2176,6 @@ func draw_development() -> void:
 				draw_rect(bounds, Color("d4b784"), false, 2)
 			label_at(bounds.position + Vector2(6, 20), "%s %d" % [locale.text(Progression.TRAINS[index]), game.mastery[index]], 14, 119)
 		label_at(Vector2(49, 590), Progression.TRAIN_TIPS[practice_focus], 14, 414)
-	else:
-		label_at(Vector2(49, 257), "Очки талантов: %d" % game.free_perks(), 16)
-		for index in game.perks.size():
-			var bounds := talent_bounds(index)
-			panel(bounds)
-			if perk_focus == index:
-				draw_rect(bounds, Color("d4b784"), false, 2)
-			var caption: String = {3: "Приём I", 5: "Оберег +", 8: "Приём II"}.get(index, talent_name(index))
-			label_at(bounds.position + Vector2(6, 24), "%s %d" % [locale.text(caption), game.perks[index]], 14, 119)
-		if perk_focus in [3, 8] and game.hero_class >= 0:
-			var card := Rect2(49, 404, 414, 150)
-			panel(card)
-			item_sprite(Vector2(59, 414), [3, 113, 114, 2, 0, 12][game.hero_class], Vector2(45, 45))
-			label_at(Vector2(111, 430), ClassTalents.NAMES[game.hero_class], 18, 333)
-			draw_wrapped(Vector2(111, 454), talent_detail(perk_focus), 15, 332)
-			label_at(Vector2(63, 524), "Ранг I" if perk_focus == 3 else "Ранг II · уровень 4", 15, 203)
-		else:
-			label_at(Vector2(49, 425), talent_name(perk_focus), 18)
-			label_at(Vector2(49, 451), talent_detail(perk_focus), 16, 414)
-		var upgrade := Rect2(295, 496, 168, 43)
-		panel(upgrade)
-		label_at(upgrade.position + Vector2(9, 27), "Улучшить · 1 очко" if game.can_spend_perk(perk_focus) else "Недоступно", 15, 151)
-
 func describe_copy(item: int, copy: int) -> String:
 	return describe_trait(game.pack_trait(item, copy))
 
@@ -2004,7 +2222,7 @@ func open_home_service(cell: Vector2i) -> void:
 			if cell == Vector2i(10, 9):
 				open_storage()
 			inventory_page = InventoryPage.DEVELOPMENT if cell == Vector2i(4, 9) else InventoryPage.PACK
-			attribute_tab = cell == Vector2i(4, 9)
+			attribute_tab = false
 
 func gate_tap(at: Vector2) -> void:
 	if game.campaign_mode:
@@ -2183,6 +2401,8 @@ func advance_attack() -> void:
 
 func _process(delta):
 	clock += delta
+	if tree_is_open() and not tree_pressed:
+		tree_pan = tree_pan.lerp(tree_goal, 1.0 - exp(-float(delta) * 13.0))
 	for center in cloud_vfx.keys():
 		var fading: float = cloud_vfx[center].fading
 		if fading >= 0 and clock >= fading + CLOUD_FADE_TIME:
@@ -3877,6 +4097,8 @@ func draw_combat():
 					var direction := Vector2.from_angle(shard * TAU / 8.0)
 					draw_circle(target + direction * hit * 80.0, 2.0, Color(splash, 1.0 - hit / 0.46))
 			var notice := "Уклонение" if event.hero_hit and event.damage == 0 else str(event.get("proc", ""))
+			if event.get("critical", false):
+				notice = "Критический удар" if notice.is_empty() else "Крит · " + notice
 			if not notice.is_empty():
 				var width := font.get_string_size(notice, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x
 				var left := clampf(target.x - width / 2, world_rect().position.x, world_rect().end.x - width)
