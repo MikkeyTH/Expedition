@@ -15,6 +15,43 @@ const BOSS_ATTACKS := ["Грибной выброс", "Соляные копья
 const BOSS_COLORS := ["bcda75", "8ee7ee", "f5a868", "db8df3", "e56269"]
 const BOSS_PATTERNS := [0, 1, 2, 3, 4, 1, 2, 4, 0, 3, 4, 0, 2, 3, 1]
 
+# Room, warning, palette, terrain pattern, effect, strength, boss attack.
+const CHAPTERS := [
+	[],
+	["Соляная батарея", "Соляная корка замедляет", "a6e6ef", 1, "frost", 2, "Соляная картечь"],
+	["Жаровни чёрной кузни", "Раскалённый шлак обжигает", "ff994f", 2, "fire", 2, "Волна шлака"],
+	["Пепельные чаши", "Пепел ослабляет оружие", "bea1cf", 3, "dull", 3, "Удушающее кольцо"],
+	["Жилы сердца", "Жила разряжает ману", "f1908e", 4, "mana", 3, "Разряд жилы"],
+	["Приливные ступени", "Холодная волна замедляет", "62bee8", 1, "frost", 3, "Ледяной прилив"],
+	["Медные решётки", "Медная решётка бьёт током", "faba64", 0, "shock", 3, "Дуговой разряд"],
+	["Осадок у врат", "Чёрный осадок отравляет", "8cc277", 4, "poison", 3, "Выброс осадка"],
+	["Кислотные цистерны", "Кислота ранит и ослабляет", "b6c957", 2, "acid", 2, "Кислотная струя"],
+	["Ложе бездны", "Бездонный холод ранит и замедляет", "84a0f4", 3, "undertow", 2, "Холод бездны"],
+	["Погасшие святилища", "Тени истощают и ослабляют", "b08be7", 4, "eclipse", 3, "Угасание"],
+	["Стеклянные лабиринты", "Осколки ранят", "9bdccc", 2, "shock", 5, "Дождь осколков"],
+	["Костяные бастионы", "Руны сбивают с ног", "e2c7a4", 1, "stagger", 1, "Удар костяных рядов"],
+	["Теневые капеллы", "Тени вытягивают здоровье и ману", "a990c4", 3, "drain", 4, "Сбор теней"],
+	["Печати последнего дозора", "Печати выжигают и ослабляют", "eeab72", 0, "seal", 3, "Последняя печать"],
+]
+
+const HAZARD := "chapter_hazard"
+
+static func chapter(depth: int) -> Array:
+	return CHAPTERS[clampi((depth - 1) / BOSS_INTERVAL, 0, CHAPTERS.size() - 1)]
+
+static func attack_name(depth: int, pattern: int) -> String:
+	var data := chapter(depth)
+	return BOSS_ATTACKS[pattern] if data.is_empty() else data[6]
+
+static func hazard_cell(offset: Vector2i, pattern: int) -> bool:
+	match pattern:
+		0: return (offset.x + offset.y) % 2 == 0
+		1: return offset.x != 0 and offset.y == 0
+		2: return abs(offset.x) == abs(offset.y)
+		3: return maxi(absi(offset.x), absi(offset.y)) == 2
+		4: return offset.x == 0 or offset.y == 0
+	return false
+
 static func boss_attack_cells(game, origin: Vector2i, aim: Vector2i, pattern: int) -> Array[Vector2i]:
 	var cells: Array[Vector2i] = []
 	var center := aim if pattern == 0 else origin

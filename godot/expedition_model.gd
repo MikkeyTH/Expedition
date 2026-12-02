@@ -1144,6 +1144,8 @@ func step(d:Vector2i):
 		if entering_room:
 			message = room_kind
 		var key: String = features.get(p, "")
+		if campaign_mode and key == Campaign.HAZARD:
+			apply_chapter_hazard()
 		if key in ["vault_key", "chest_key"]:
 			features[p] = key + "_taken"
 			message = "Найден ключ от тайника" if key == "vault_key" else "Найден ключ от сундука"
@@ -1810,6 +1812,34 @@ func apply_clouds_at(cell: Vector2i) -> void:
 			weakened_turns = 0
 		elif enemies.has(cell):
 			cleanse_status(enemies[cell])
+
+func apply_chapter_hazard() -> void:
+	var chapter := Campaign.chapter(floor_no)
+	if chapter.is_empty():
+		return
+	var effect: String = chapter[4]
+	var power: int = chapter[5]
+	match effect:
+		"mana":
+			mana = maxi(0, mana - power)
+		"shock":
+			hp = maxi(0, hp - power)
+		"acid", "undertow", "drain":
+			hp = maxi(0, hp - power)
+			if effect == "drain":
+				mana = maxi(0, mana - power)
+			else:
+				var status := "dull" if effect == "acid" else "frost"
+				hero_status[status] = maxi(hero_status.get(status, 0), 2)
+		"eclipse":
+			mana = maxi(0, mana - power)
+			hero_status.dull = maxi(hero_status.get("dull", 0), 2)
+		"seal":
+			hero_status.fire = maxi(hero_status.get("fire", 0), power)
+			hero_status.dull = maxi(hero_status.get("dull", 0), 2)
+		_:
+			hero_status[effect] = maxi(hero_status.get(effect, 0), power)
+	message = chapter[1]
 
 func status_damage(actor: Dictionary, hero_actor := false) -> int:
 	var depth_bonus := int(floor_no) / 40 if campaign_mode else 0

@@ -188,6 +188,7 @@ static func resolve_boss_attack(game, pos: Vector2i, enemy: Dictionary, detected
 	var enraged: bool = enemy.hp * 2 <= enemy.max_hp
 	if enemy.has("boss_warning"):
 		var marked: Array = enemy.boss_warning
+		profile = enemy.get("boss_warning_profile", profile)
 		enemy.erase("boss_warning")
 		if game.floor_no == 10 and enemy.has("boss_spore_center"):
 			game.release_spores(enemy.boss_spore_center)
@@ -197,22 +198,31 @@ static func resolve_boss_attack(game, pos: Vector2i, enemy: Dictionary, detected
 			var power: int = enemy.damage + attack_modifier + 4 + int(enraged) * 3 + game.floor_no / 25
 			var damage := incoming(game, power)
 			game.hp -= damage
+			if damage > 0 and game.floor_no > 10:
+				game.apply_chapter_hazard()
 			game.train(5)
 			game.combat.append({"from": pos, "to": game.hero, "damage": damage, "style": 2 if profile in [0, 1, 4] else 0,
-				"hero_hit": true, "proc": Campaign.BOSS_ATTACKS[profile]})
+				"hero_hit": true, "proc": Campaign.attack_name(game.floor_no, profile)})
 		return true
 	if enemy.get("boss_recovery", 0) > 0:
 		enemy.boss_recovery -= 1
 		return false
 	if not detected or pos.distance_squared_to(game.hero) > 49:
 		return false
+	if enraged and game.floor_no > 10:
+		var chapter := Campaign.chapter(game.floor_no)
+		var alternate: int = (profile + 1 + chapter[3] % 4) % Campaign.BOSS_ATTACKS.size()
+		var alternate_cells := Campaign.boss_attack_cells(game, pos, game.hero, alternate)
+		if game.hero in alternate_cells:
+			profile = alternate
 	var marked := Campaign.boss_attack_cells(game, pos, game.hero, profile)
 	if game.hero not in marked:
 		return false
 	enemy.boss_warning = marked
+	enemy.boss_warning_profile = profile
 	if game.floor_no == 10 and profile == 0:
 		enemy.boss_spore_center = game.hero
-	game.message = Campaign.BOSS_ATTACKS[profile] + " · уйдите с отмеченных клеток"
+	game.message = Campaign.attack_name(game.floor_no, profile) + " · уйдите с отмеченных клеток"
 	if enemy.has("boss_spore_center"):
 		game.message += ". Останется облако."
 	return true

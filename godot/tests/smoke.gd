@@ -1006,6 +1006,43 @@ func check_first_descent_rooms() -> void:
 	loaded.load_game()
 	verify(loaded.potion_clouds.get(guard, {}).get("spores", false), "Spore cloud disappeared after loading")
 
+func check_deep_chapters() -> void:
+	var game := Model.new()
+	var campaign = preload("res://systems/campaign.gd")
+	game.campaign_mode = true
+	game.base = false
+	game.save_path = "user://chapters.dat"
+	for depth in range(11, 151):
+		game.floor_no = depth
+		var chapter: Array = campaign.chapter(depth)
+		for sample in 3:
+			game.run_id = "chapter-%d" % sample
+			game.generate(depth * 17 + sample)
+			verify(game.room_kind.begins_with(chapter[0]), "Wrong chapter room name")
+			var hazards := game.features.keys().filter(func(cell): return game.features[cell] == campaign.HAZARD)
+			if not campaign.is_boss(depth):
+				verify(hazards.size() >= 2, "Chapter room lacks its warning tiles on floor %d" % depth)
+			var reachable := reachable_tiles(game.tiles, game.exit_pos)
+			for cell in hazards:
+				verify(game.special_room.has_point(cell) and reachable.has(cell) and not game.traps.has(cell) and not game.chests.has(cell) and not game.doors.has(cell), "Chapter terrain conflicts with another object")
+		if not campaign.is_boss(depth):
+			continue
+		var origin := Vector2i(12, 12)
+		game.tiles.clear()
+		for y in range(5, 20):
+			for x in range(5, 20):
+				game.tiles[Vector2i(x, y)] = true
+		game.doors.clear()
+		game.hero = origin + Vector2i(0, 3)
+		game.hp = 150
+		game.mana = 30
+		game.hero_status.clear()
+		var boss := {"boss_profile": campaign.BOSS_PATTERNS[campaign.boss_index(depth)], "hp": 45, "max_hp": 100, "damage": 8}
+		verify(game.Turns.resolve_boss_attack(game, origin, boss, true, 0), "Chapter boss did not warn")
+		verify(game.hero in boss.get("boss_warning", []), "Chapter boss warning missed the target")
+		game.Turns.resolve_boss_attack(game, origin, boss, true, 0)
+		verify(game.message == chapter[1] and game.hp < 150, "Boss failed to apply the chapter hazard on floor %d" % depth)
+
 func check_boss_telegraphs() -> void:
 	var game := Model.new()
 	game.campaign_mode = true
@@ -1313,6 +1350,7 @@ func _initialize():
 	check_weapon_preview()
 	check_first_descent_rooms()
 	check_boss_telegraphs()
+	check_deep_chapters()
 	check_campaign_floor_variety()
 	check_campaign_trap_placement()
 	check_hud_safe_area()

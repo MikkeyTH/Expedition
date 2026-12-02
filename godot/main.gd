@@ -3354,11 +3354,11 @@ func draw_boss_hud() -> void:
 		if not boss.has("boss_profile") or not (game.visible(cell) or game.special_room.has_point(game.hero)):
 			continue
 		var enraged: bool = boss.hp * 2 <= boss.max_hp
-		var text: String = Campaign.BOSS_ATTACKS[boss.boss_profile] + " · уклонитесь" if boss.has("boss_warning") else ("Ярость" if enraged else "Босс")
+		var text: String = Campaign.attack_name(game.floor_no, boss.get("boss_warning_profile", boss.boss_profile)) + " · уклонитесь" if boss.has("boss_warning") else ("Ярость" if enraged else "Босс")
 		panel(frame)
 		label_at(left + Vector2(0, 19), boss.boss_name, 17, width - 24)
 		hud_meter(Rect2(left + Vector2(0, 25), Vector2(width - 24, 9)), boss.hp, boss.max_hp, Color("db6158") if enraged else Color("b45462"))
-		label_at(left + Vector2(0, 50), text, 13, width - 105, Color(Campaign.BOSS_COLORS[boss.boss_profile]))
+		label_at(left + Vector2(0, 50), text, 13, width - 105, Color(Campaign.BOSS_COLORS[boss.get("boss_warning_profile", boss.boss_profile)]))
 		label_at(left + Vector2(width - 101, 50), "%d/%d" % [boss.hp, boss.max_hp], 13, 77)
 		return
 
@@ -5053,6 +5053,13 @@ func draw_dungeon():
 					draw_line(at + Vector2(0, 16), at + Vector2(TILE, 16), accent, 2)
 			elif theme < 0 and game.special_room.has_point(pos):
 				draw_rect(Rect2(at, Vector2(32, 32)), Color("386c7840") if game.floor_no == 2 else Color("c19c6026"))
+			if game.features.get(pos) == Campaign.HAZARD:
+				var chapter := Campaign.chapter(game.floor_no)
+				if not chapter.is_empty():
+					var rune := at + Vector2(16, 16)
+					var tint := Color(chapter[2])
+					draw_texture_rect(SOFT_LIGHT, Rect2(rune - Vector2.ONE * 16, Vector2.ONE * 32), false, Color(tint, 0.6 + 0.12 * sin(clock * 4 + pos.y)))
+					draw_polyline(PackedVector2Array([rune + Vector2(-9, 0), rune + Vector2(0, -7), rune + Vector2(9, 0), rune + Vector2(0, 7), rune + Vector2(-9, 0)]), tint, 1.5)
 			if game.trap_visible(pos):
 				var plate := Rect2(at + Vector2(8, 9), Vector2(16, 14))
 				draw_rect(plate, Color("36353a"))
@@ -5147,7 +5154,7 @@ func draw_dungeon():
 	for boss in game.enemies.values():
 		if not boss.has("boss_warning"):
 			continue
-		var danger := Color(Campaign.BOSS_COLORS[boss.boss_profile])
+		var danger := Color(Campaign.BOSS_COLORS[boss.get("boss_warning_profile", boss.boss_profile)])
 		for cell in boss.boss_warning:
 			if game.visible(cell):
 				var marker := Rect2(tile_position(cell) + Vector2.ONE * 2, Vector2.ONE * (TILE - 4))

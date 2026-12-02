@@ -353,6 +353,11 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 			water = ["water_stream", "water_pool"]
 			centers = [special.get_center()] + centers
 		add_water(tiles, features, centers, [doors, chests, traps, ground, loot, grass, {exit_pos: true, stairs: true}], floor_no, water)
+		var chapter_data := Campaign.chapter(floor_no)
+		if not chapter_data.is_empty():
+			room_kind = chapter_data[0] + " · " + room_kind
+			if not Campaign.is_boss(floor_no):
+				place_chapter_hazards(floor_no, special, tiles, features, [enemies, loot, ground, traps, doors, chests, grass, {exit_pos: true, stairs: true}])
 		place_campaign_traps(traps, cells, tiles, exit_pos, stairs, floor_no, [doors, chests, loot, ground, features, grass, enemies, arena])
 	for enemy in enemies.values():
 		enemy.max_hp = enemy.hp
@@ -361,6 +366,34 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 		"tiles": tiles, "enemies": enemies, "loot": loot, "ground": ground, "ground_traits": ground_traits, "doors": doors,
 		"chests": chests, "traps": traps, "special_room": special, "room_kind": room_kind, "features": features, "branch": branch,
 	}
+
+static func place_chapter_hazards(depth: int, room: Rect2i, tiles: Dictionary, features: Dictionary, reserved: Array) -> void:
+	var pattern: int = Campaign.chapter(depth)[3]
+	var center := room.get_center()
+	var progress := (depth - 1) % Campaign.BOSS_INTERVAL
+	var limit := 2 + progress / 2
+	var candidates: Array[Vector2i] = []
+	for y in range(room.position.y, room.end.y):
+		for x in range(room.position.x, room.end.x):
+			var cell := Vector2i(x, y)
+			if not tiles.has(cell) or features.has(cell) or reserved.any(func(layer): return layer.has(cell)):
+				continue
+			candidates.append(cell)
+	candidates.sort_custom(func(a: Vector2i, b: Vector2i):
+		var a_pattern := Campaign.hazard_cell(a - center, pattern)
+		var b_pattern := Campaign.hazard_cell(b - center, pattern)
+		if a_pattern != b_pattern:
+			return a_pattern
+		return a.distance_squared_to(center) < b.distance_squared_to(center))
+	# Keep at least one route across the middle open on each axis.
+	for cell in candidates:
+		var offset := cell - center
+		if offset == Vector2i.ZERO or offset.x == -1 or offset.y == 1:
+			continue
+		features[cell] = Campaign.HAZARD
+		limit -= 1
+		if limit == 0:
+			break
 
 static func place_first_descent_room(enemies: Dictionary, center: Vector2i, depth: int, level: int, run_id: String) -> void:
 	var sentry := center + Vector2i(2, 1)
