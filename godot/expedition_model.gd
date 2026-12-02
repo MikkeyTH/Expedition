@@ -783,7 +783,7 @@ func read_floor_features(record: Dictionary) -> void:
 		var enemy: Dictionary = record.enemies[cell]
 		if campaign_mode and enemy.has("boss_name"):
 			enemy.boss_profile = Campaign.BOSS_PATTERNS[Campaign.boss_index(int(record.get("floor_no", floor_no)))]
-			if enemy.get("balance_revision", 0) < Balance.CAMPAIGN_BALANCE_REVISION:
+			if enemy.get("balance_revision", 0) < Balance.BOSS_PATTERN_REVISION:
 				enemy.erase("windup")
 				enemy.erase("shot_target")
 		if not enemy.has("facing"):
@@ -792,17 +792,14 @@ func read_floor_features(record: Dictionary) -> void:
 			var old_depth := int(record.get("floor_no", floor_no))
 			var old_level := mini(int(record.get("level", level)), 8 + old_depth / 2) + maxi(0, (old_depth - 3) / 2)
 			enemy.max_hp = maxi(enemy.hp, Balance.enemy_stats(enemy.kind, old_level, mini(3, old_depth)).x)
-		var species: int = enemy.get("species", -1)
-		var early_enemy := species == Depths.RAT or (int(record.get("floor_no", floor_no)) <= 4 and species == Depths.BANDIT)
-		var revision := Balance.EARLY_ENEMY_BALANCE_REVISION if early_enemy else Balance.CAMPAIGN_BALANCE_REVISION
-		if campaign_mode and enemy.get("balance_revision", 0) < revision:
+		if campaign_mode and enemy.get("balance_revision", 0) < Balance.CAMPAIGN_BALANCE_REVISION:
 			var depth := int(record.get("floor_no", floor_no))
 			var stats := Balance.campaign_enemy_stats(enemy.kind, depth, enemy.get("elite", false), enemy.get("reliquary_guard", false), enemy.get("species", -1))
 			var fraction := float(enemy.hp) / maxf(1.0, float(enemy.max_hp))
 			enemy.hp = clampi(ceili(stats.x * fraction), 1, stats.x)
 			enemy.max_hp = stats.x
 			enemy.damage = stats.y
-			enemy.balance_revision = revision
+			enemy.balance_revision = Balance.CAMPAIGN_BALANCE_REVISION
 	features = record.get("features", {}) if record.get("features") is Dictionary else {}
 	branch = record.get("branch", false) == true
 	ground_traits = record.get("ground_traits", {})
@@ -2346,7 +2343,7 @@ func resolve_hunt(option: int) -> bool:
 				message = "Цель пока недоступна. Попробуйте чуть позже."
 				return false
 			var order := Hunts.order(floor_no)
-			var stats := Balance.campaign_enemy_stats(order[3], floor_no, true, false)
+			var stats := Balance.campaign_enemy_stats(order[3], floor_no, true, false, order[6])
 			enemies[site] = {"id": 10000, "uid": Dungeon.enemy_uid(run_id, floor_no, 10000),
 				"kind": order[3], "hp": stats.x, "max_hp": stats.x, "damage": stats.y,
 				"facing": Stealth.initial_facing(10000, site), "behavior": order[4], "species": order[6],

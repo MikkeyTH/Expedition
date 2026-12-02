@@ -1372,6 +1372,32 @@ func check_talent_tree() -> void:
 	loaded.load_game()
 	verify(loaded.learned_talents.size() == 6 and loaded.talent_bonus("leech") == 10 and loaded.perks[game.Balance.CLEAR_VISION_PERK] == 1, "Reload lost learned or legacy talents")
 
+func check_enemy_role_balance() -> void:
+	var previous := Vector2i.ZERO
+	for depth in range(1, 151):
+		var melee := Balance.campaign_enemy_stats(0, depth, false, false)
+		var ranged := Balance.campaign_enemy_stats(1, depth, false, false)
+		var heavy := Balance.campaign_enemy_stats(2, depth, false, false)
+		var elite := Balance.campaign_enemy_stats(2, depth, true, false)
+		var boss := Balance.campaign_enemy_stats(3, depth, false, false)
+		verify(ranged.x < melee.x and melee.x < heavy.x and heavy.x < elite.x and elite.x < boss.x, "Enemy roles collapsed on floor %d" % depth)
+		verify(heavy.y >= melee.y and melee.y > ranged.y and elite.y > heavy.y, "Enemy role damage collapsed on floor %d" % depth)
+		verify(melee.x >= previous.x and melee.y >= previous.y, "Enemy scaling reversed on floor %d" % depth)
+		previous = melee
+	var game := Model.new()
+	game.campaign_mode = true
+	game.base = false
+	game.floor_no = 3
+	var cell := Vector2i(4, 4)
+	var enemy := {"id": 0, "kind": 1, "hp": 9, "max_hp": 18, "damage": 2, "balance_revision": 3}
+	var record := {"floor_no": 3, "enemies": {cell: enemy}, "tiles": {cell: true}}
+	game.read_floor_features(record)
+	var expected := Balance.campaign_enemy_stats(1, 3, false, false)
+	verify(enemy.max_hp == expected.x and enemy.hp == ceili(expected.x / 2.0) and enemy.damage == expected.y, "Enemy rebalance did not preserve the damaged enemy's remaining health")
+	var hp: int = enemy.hp
+	game.read_floor_features(record)
+	verify(enemy.hp == hp, "Reload applied the enemy rebalance twice")
+
 func check_campaign_build_balance() -> void:
 	for example in [[12, 10], [30, 50], [50, 100]]:
 		var depth: int = example[1]
@@ -1393,6 +1419,7 @@ func check_campaign_build_balance() -> void:
 
 func _initialize():
 	check_campaign_build_balance()
+	check_enemy_role_balance()
 	check_talent_tree()
 	check_optional_hunts()
 	check_audio_streams()

@@ -118,19 +118,22 @@ static func campaign_leech_limit(max_health: int) -> int:
 # Campaign enemies scale with depth so gaining levels still makes a floor easier.
 const Depths = preload("res://systems/depths.gd")
 
-const CAMPAIGN_BALANCE_REVISION := 3
-const EARLY_ENEMY_BALANCE_REVISION := 4
+const BOSS_PATTERN_REVISION := 3
+const CAMPAIGN_BALANCE_REVISION := 5
 const CAMPAIGN_PROC_CAPS := {"dodge": 32, "leech": 38, "stun": 22, "freeze": 20}
 
 static func campaign_enemy_stats(kind: int, floor_no: int, elite: bool, vault_guard: bool, species := -1) -> Vector2i:
 	if kind == 3:
-		return Vector2i(55 + 4 * floor_no + floor_no / 8, 6 + floor_no / 6 + floor_no / 24)
-	var health := 13 + floor_no * 6 / 5 + kind * 2 + floor_no / 10
-	var damage := 2 + floor_no / 7 + int(kind != 1) + floor_no / 24
+		return Vector2i(64 + 4 * floor_no + floor_no / 5, 6 + floor_no / 6 + floor_no / 24 + int(floor_no >= 20))
 	if species == Depths.RAT:
 		return Vector2i(mini(20, 18 + floor_no), 2)
+	# Ranged enemies rely on their reach. Heavy melee enemies take longer to wear down.
+	var health: int = 20 + floor_no * 6 / 5 + floor_no / 10 + [2, 0, 6][kind]
+	var damage := 2 + floor_no / 7 + int(kind != 1) + floor_no / 24 + int(floor_no >= 4)
 	if floor_no <= 4 and species == Depths.BANDIT:
-		health += 5
+		health += 2
+	if kind == 2 and floor_no >= 20:
+		damage += 1
 	if elite:
 		health += 5 + health / 4
 		damage += 1
