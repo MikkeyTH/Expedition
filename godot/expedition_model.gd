@@ -1789,9 +1789,17 @@ func cleanse_status(actor: Dictionary) -> void:
 func is_water(cell: Vector2i) -> bool:
 	return features.get(cell, "") in Dungeon.WATER_KINDS
 
+const SPORE_POTION := 47
+
+func release_spores(center: Vector2i) -> void:
+	if not potion_clouds.has(center):
+		potion_clouds[center] = {"item": SPORE_POTION, "turns": 4, "spores": true}
+
 func apply_clouds_at(cell: Vector2i) -> void:
 	for center in potion_clouds:
 		if center.distance_squared_to(cell) <= 2 and clear_sight(center, cell):
+			if potion_clouds[center].get("spores", false) and cell != hero and enemies.get(cell, {}).get("species", -1) in [2, 3]:
+				continue
 			var potion: Array = Equipment.POTIONS[potion_clouds[center].item]
 			apply_potion_to_cell(potion, cell, 2)
 	if is_water(cell):
@@ -1971,6 +1979,8 @@ func trigger_enemy_plate(cell: Vector2i) -> void:
 
 func defeat_enemy(target: Vector2i, style := -1) -> void:
 	var enemy: Dictionary = enemies[target]
+	if campaign_mode and floor_no in range(4, 10) and enemy.get("species", -1) == 2:
+		release_spores(target)
 	var entry := Bestiary.key_for(enemy.kind, route_kind)
 	var kind: int = enemies[target].kind
 	if kind == 3 and (campaign_mode or route_kind == World.Route.FRONTIER) and 1 not in recruited and egg == 0:

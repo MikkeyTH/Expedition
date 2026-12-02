@@ -796,9 +796,10 @@ func check_campaign() -> void:
 	for floor_number in range(1, 151):
 		game.floor_no = floor_number
 		game.generate(floor_number)
-		verify(game.room_kind != previous_layout, "Adjacent floors used the same layout")
-		previous_layout = game.room_kind
-		layouts[game.room_kind] = true
+		var layout: String = game.room_kind.get_slice(" · ", game.room_kind.get_slice_count(" · ") - 1)
+		verify(layout != previous_layout, "Adjacent floors used the same layout")
+		previous_layout = layout
+		layouts[layout] = true
 		var reached := reachable_tiles(game.tiles, game.exit_pos)
 		var unlocked_tiles: Dictionary = game.tiles.duplicate()
 		for pos in game.features:
@@ -967,6 +968,44 @@ func check_descent_weapon_effects() -> void:
 	game.resolve_attack(primary, 5, 0)
 	verify(game.combat[0].get("proc") == "Оглушение из засады", "Ambush blade did not stun")
 
+func check_first_descent_rooms() -> void:
+	var game := Model.new()
+	game.campaign_mode = true
+	game.base = false
+	game.save_path = "user://descent-rooms.dat"
+	for depth in range(1, 11):
+		game.floor_no = depth
+		for seed_value in range(12):
+			game.run_id = "rooms-%d" % seed_value
+			game.generate(seed_value)
+			var sentries := game.enemies.keys().filter(func(cell): return game.enemies[cell].get("room_sentry", false))
+			verify(sentries.size() == (0 if depth == 10 else 1 if depth <= 6 else 2), "Wrong first-descent room population")
+			var reached := reachable_tiles(game.tiles, game.exit_pos)
+			for cell in sentries:
+				verify(game.special_room.has_point(cell) and reached.has(cell), "Room sentry is outside the room or unreachable")
+			if depth in range(4, 7):
+				verify(game.features.values().has("water_stream") or game.features.values().has("water_pool"), "Spore room floor has no cleansing water")
+	game.floor_no = 8
+	game.generate(20)
+	var support: Vector2i = game.enemies.keys().filter(func(cell): return game.enemies[cell].get("fungal_support", false))[0]
+	var guard: Vector2i = game.enemies.keys().filter(func(cell): return game.enemies[cell].get("room_sentry", false) and cell != support)[0]
+	verify(game.Turns.fungal_support_bonus(game, guard, game.enemies[guard]) == 2, "Fungal reader failed to empower its guard")
+	game.defeat_enemy(support)
+	verify(game.Turns.fungal_support_bonus(game, guard, game.enemies[guard]) == 0, "Fungal blessing survived the reader")
+	game.defeat_enemy(guard)
+	verify(game.potion_clouds.has(guard), "Spore enemy did not leave a cloud")
+	game.hero = guard
+	game.apply_clouds_at(guard)
+	verify(game.hero_status.get("poison", 0) > 0, "Standing in spores did not poison the hero")
+	game.features[guard] = "water_stream"
+	game.apply_clouds_at(guard)
+	verify(not game.hero_status.has("poison"), "Water did not cleanse spore poison")
+	verify(game.save_game() == OK, "Could not save an active spore cloud")
+	var loaded := Model.new()
+	loaded.save_path = game.save_path
+	loaded.load_game()
+	verify(loaded.potion_clouds.get(guard, {}).get("spores", false), "Spore cloud disappeared after loading")
+
 func check_boss_telegraphs() -> void:
 	var game := Model.new()
 	game.campaign_mode = true
@@ -1002,6 +1041,7 @@ func check_boss_telegraphs() -> void:
 	game.Turns.resolve_boss_attack(game, origin, boss, true, 0)
 	game.Turns.resolve_boss_attack(game, origin, boss, true, 0)
 	verify(game.hp < 30 and boss.boss_recovery == 1, "Standing in the enraged boss attack did not cause damage")
+	verify(game.potion_clouds.has(game.hero), "Patriarch did not leave spores at the marked spot")
 
 func check_campaign_trap_placement() -> void:
 	var game := Model.new()
@@ -1271,6 +1311,7 @@ func _initialize():
 	check_first_descent()
 	check_descent_weapon_effects()
 	check_weapon_preview()
+	check_first_descent_rooms()
 	check_boss_telegraphs()
 	check_campaign_floor_variety()
 	check_campaign_trap_placement()

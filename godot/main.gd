@@ -5193,6 +5193,10 @@ func draw_dungeon():
 			enemy_frame = walk_frame(motion_phase, int(hash(enemy_id) % 2) if enemy_id is String else posmod(enemy_id, 2))
 		enemy_sprite(Rect2(sprite_at + body_offset + recoil, size), kind, species, tint, -1 if facing.x < 0 else 1, enemy_frame)
 		draw_enemy_facing(sprite_at, facing, game.enemies[pos].get("alert", false), game.enemies[pos].get("unseen_turns", 0) > 0 or game.enemies[pos].get("heard_noise", false) or game.enemies[pos].has("bell_target"))
+		if arena_boss.get("fungal_support", false):
+			var glow := sprite_at + Vector2(16, 3)
+			draw_texture_rect(SOFT_LIGHT, Rect2(glow - Vector2.ONE * 9, Vector2.ONE * 18), false, Color(0.65, 0.90, 0.31, 0.7 + 0.22 * sin(clock * 5.0)))
+			draw_colored_polygon(PackedVector2Array([glow + Vector2(0, -4), glow + Vector2(3, 0), glow + Vector2(0, 4), glow + Vector2(-3, 0)]), Color("c4e582"))
 		if game.enemies[pos].get("marked", false):
 			var mark := sprite_at + Vector2(26, 26)
 			draw_colored_polygon(PackedVector2Array([mark + Vector2(0, -3), mark + Vector2(3, 0), mark + Vector2(0, 3), mark + Vector2(-3, 0)]), Color("a6cf88"))

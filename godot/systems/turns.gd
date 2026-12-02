@@ -39,7 +39,7 @@ static func resolve(game) -> bool:
 		var e: Dictionary = game.enemies[p]
 		game.apply_clouds_at(p)
 		var chilled: bool = e.get("frost", 0) > 0
-		var attack_modifier := 3 * int(e.get("might", 0) > 0) - 2 * int(e.get("dull", 0) > 0)
+		var attack_modifier := 3 * int(e.get("might", 0) > 0) - 2 * int(e.get("dull", 0) > 0) + fungal_support_bonus(game, p, e)
 		e.hp -= game.status_damage(e)
 		if e.hp <= 0:
 			game.combat.append({"from": p, "to": p, "damage": 0, "style": 0, "hero_hit": false, "defeated": true,
@@ -77,7 +77,7 @@ static func resolve(game) -> bool:
 			e.facing = (game.hero - p).sign()
 		elif not e.get("alert", false):
 			e.erase("shot_target")
-			if e.kind != 3 and not e.get("reliquary_guard", false):
+			if e.kind != 3 and not e.get("reliquary_guard", false) and not e.get("room_sentry", false):
 				patrol(game, p, e)
 			continue
 		else:
@@ -174,12 +174,24 @@ static func follow_bell(game, pos: Vector2i, enemy: Dictionary) -> bool:
 		move_investigating(game, pos, next, enemy)
 	return true
 
+static func fungal_support_bonus(game, pos: Vector2i, enemy: Dictionary) -> int:
+	if not enemy.get("room_sentry", false) or enemy.get("species", -1) != 2:
+		return 0
+	for ally: Vector2i in game.enemies:
+		var support: Dictionary = game.enemies[ally]
+		if support.get("fungal_support", false) and support.get("frozen_turns", 0) == 0 and not support.get("staggered", false) and pos.distance_squared_to(ally) <= 25 and game.clear_sight(pos, ally):
+			return 2
+	return 0
+
 static func resolve_boss_attack(game, pos: Vector2i, enemy: Dictionary, detected: bool, attack_modifier: int) -> bool:
 	var profile: int = enemy.boss_profile
 	var enraged: bool = enemy.hp * 2 <= enemy.max_hp
 	if enemy.has("boss_warning"):
 		var marked: Array = enemy.boss_warning
 		enemy.erase("boss_warning")
+		if game.floor_no == 10 and enemy.has("boss_spore_center"):
+			game.release_spores(enemy.boss_spore_center)
+		enemy.erase("boss_spore_center")
 		enemy.boss_recovery = 1 if enraged else 2
 		if game.hero in marked and game.clear_sight(pos, game.hero):
 			var power: int = enemy.damage + attack_modifier + 4 + int(enraged) * 3 + game.floor_no / 25
@@ -198,7 +210,11 @@ static func resolve_boss_attack(game, pos: Vector2i, enemy: Dictionary, detected
 	if game.hero not in marked:
 		return false
 	enemy.boss_warning = marked
+	if game.floor_no == 10 and profile == 0:
+		enemy.boss_spore_center = game.hero
 	game.message = Campaign.BOSS_ATTACKS[profile] + " · уйдите с отмеченных клеток"
+	if enemy.has("boss_spore_center"):
+		game.message += ". Останется облако."
 	return true
 
 static func search_near_last_position(game, cell: Vector2i, enemy: Dictionary, anchor: Vector2i) -> void:

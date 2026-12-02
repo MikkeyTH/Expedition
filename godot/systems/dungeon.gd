@@ -253,6 +253,11 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 		for cell in tiles:
 			if special.has_point(cell):
 				arena[cell] = true
+	if campaign and floor_no <= 10:
+		var chapter: int = (floor_no - 1) / 3
+		room_kind = ["Стоянка шайки", "Заросшая кладовая", "Гнездо грибницы", "Логово Спорового патриарха"][chapter] + " · " + room_kind
+		if floor_no <= 9:
+			place_first_descent_room(enemies, special.get_center(), floor_no, level, run_id)
 	var encounter_cell: Vector2i = centers[1 if floor_no % 2 == 1 else 3]
 	if encounter_cell == special.get_center():
 		encounter_cell = centers[0] + Vector2i(1, 0)
@@ -323,6 +328,11 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 				chests[chest_pos].keyed = true
 				features[key] = "chest_key"
 	var grass := {}
+	if campaign and floor_no <= 3:
+		for offset in [Vector2i(-2, 0), Vector2i(-2, 1), Vector2i(1, 0), Vector2i(2, 0)]:
+			var cover: Vector2i = special.get_center() + offset
+			if tiles.has(cover) and cover not in [exit_pos, stairs] and not enemies.has(cover) and not features.has(cover) and not doors.has(cover):
+				grass[cover] = true
 	var patches := [centers[0] + Vector2i(1, 1), centers[1], centers[3], centers[5] + Vector2i(-1, 1)]
 	for center: Vector2i in patches:
 		for offset in [Vector2i.ZERO, Vector2i.UP, Vector2i.LEFT, Vector2i(1, 1), Vector2i(1, 0), Vector2i(0, 1)]:
@@ -339,6 +349,9 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 			3, 7, 10: water = ["water_pool", "water_stream"]
 			6, 8, 9: water = ["water_stream"]
 			_: water = ["water_pool"]
+		if floor_no in range(4, 7):
+			water = ["water_stream", "water_pool"]
+			centers = [special.get_center()] + centers
 		add_water(tiles, features, centers, [doors, chests, traps, ground, loot, grass, {exit_pos: true, stairs: true}], floor_no, water)
 		place_campaign_traps(traps, cells, tiles, exit_pos, stairs, floor_no, [doors, chests, loot, ground, features, grass, enemies, arena])
 	for enemy in enemies.values():
@@ -348,6 +361,27 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 		"tiles": tiles, "enemies": enemies, "loot": loot, "ground": ground, "ground_traits": ground_traits, "doors": doors,
 		"chests": chests, "traps": traps, "special_room": special, "room_kind": room_kind, "features": features, "branch": branch,
 	}
+
+static func place_first_descent_room(enemies: Dictionary, center: Vector2i, depth: int, level: int, run_id: String) -> void:
+	var sentry := center + Vector2i(2, 1)
+	var species := Depths.BANDIT if depth < 3 else Depths.ARCHER if depth == 3 else 2 if depth < 7 else 3
+	var role := Depths.role(species)
+	add_enemy(enemies, sentry, role, depth, level, run_id)
+	var enemy: Dictionary = enemies[sentry]
+	enemy.species = species
+	enemy.behavior = Depths.behavior(species)
+	enemy.facing = Vector2i.LEFT
+	enemy.room_sentry = true
+	if role == 1:
+		enemy.aimed_shot = true
+	if depth >= 7:
+		enemy.fungal_support = true
+		var guard := center + Vector2i(-2, 0)
+		add_enemy(enemies, guard, Depths.role(2), depth, level, run_id)
+		enemies[guard].species = 2
+		enemies[guard].behavior = Depths.behavior(2)
+		enemies[guard].facing = Vector2i.RIGHT
+		enemies[guard].room_sentry = true
 
 const CARDINAL := [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]
 
