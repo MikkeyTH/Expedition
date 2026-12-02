@@ -61,6 +61,8 @@ var wardrobe_layers: Dictionary = {}
 const RETRO_HEROES = preload("res://art/retro_heroes_48.png")
 const RETRO_CAST = preload("res://art/retro_cast_48.png")
 const CAVE_MOUSE = preload("res://art/cave_mouse_48.png")
+const BANDITS_ART = preload("res://art/bandits_48.png")
+const CARTOGRAPHER_CAST := 40
 const RETRO_ENEMIES = preload("res://art/retro_enemies_48.png")
 const RETRO_ROOMS = preload("res://art/retro_rooms_48.png")
 const WALK_FRAMES := 8
@@ -3250,7 +3252,7 @@ func encounter_sprite(at: Vector2, index: int, size: float) -> void:
 	if index == 1:
 		draw_courier(animated_at, size, 1, pose)
 	else:
-		draw_retro_cast(Rect2(animated_at, Vector2.ONE * size), [40, 31, 32][index], pose)
+		draw_retro_cast(Rect2(animated_at, Vector2.ONE * size), [CARTOGRAPHER_CAST, 31, 32][index], pose)
 	if index == 2:
 		var lantern := animated_at + Vector2(size * 0.72, size * (0.59 - sin(gesture * PI) * 0.13))
 		draw_circle(lantern, size * 0.14, Color(0.99, 0.63, 0.24, 0.12 + 0.04 * sin(clock * 7.0)))
@@ -3386,21 +3388,31 @@ func draw_boss_hud() -> void:
 		label_at(left + Vector2(width - 101, 50), "%d/%d" % [boss.hp, boss.max_hp], 13, 77)
 		return
 
+func enemy_art(kind: int, species: int, pose: int) -> Array:
+	if species == Depths.RAT:
+		return [CAVE_MOUSE, Rect2i(pose * ART_TILE, 0, ART_TILE, ART_TILE)]
+	if species in range(Depths.BANDIT, Depths.BRIGAND + 1):
+		return [BANDITS_ART, Rect2i((species - Depths.BANDIT) * ART_TILE, pose * ART_TILE, ART_TILE, ART_TILE)]
+	if species in range(6):
+		return [RETRO_ENEMIES, Rect2i(species * ART_TILE, pose * ART_TILE, ART_TILE, ART_TILE)]
+	var index := species - 4 if species >= 6 else 36 + clampi(kind, 0, 3)
+	var tile := pose * 43 + index
+	return [RETRO_CAST, Rect2i((tile % 32) * ART_TILE, (tile / 32) * ART_TILE, ART_TILE, ART_TILE)]
+
 func enemy_sprite(bounds: Rect2, kind: int, species := -1, tint := Color.WHITE, facing := 1, pose := 0) -> void:
 	bounds.size.x *= facing
-	if species == Depths.RAT:
-		draw_texture_rect_region(CAVE_MOUSE, bounds, Rect2(pose * ART_TILE, 0, ART_TILE, ART_TILE), tint)
-	elif species >= Depths.BANDIT:
-		draw_retro_cast(bounds, [40, 41, 31][species - Depths.BANDIT], pose, tint)
-	elif species >= 0 and species < 6:
-		draw_texture_rect_region(RETRO_ENEMIES, bounds, Rect2(species * ART_TILE, pose * ART_TILE, ART_TILE, ART_TILE), tint)
-	else:
-		var index := species - 4 if species >= 6 else 36 + clampi(kind, 0, 3)
-		draw_retro_cast(bounds, index, pose, tint)
+	var art := enemy_art(kind, species, pose)
+	draw_texture_rect_region(art[0], bounds, art[1], tint)
+
+func bestiary_enemy(index: int) -> Vector2i:
+	if index >= Bestiary.KEYS.size():
+		var species := index - Bestiary.KEYS.size()
+		return Vector2i(Depths.role(species), species)
+	return Vector2i(mini(index, 3), -1)
 
 func bestiary_sprite(point: Vector2, index: int, size: float) -> void:
-	var species := -1 if index < Bestiary.KEYS.size() else index - Bestiary.KEYS.size()
-	enemy_sprite(Rect2(point, Vector2.ONE * size), index, species)
+	var enemy := bestiary_enemy(index)
+	enemy_sprite(Rect2(point, Vector2.ONE * size), enemy.x, enemy.y)
 
 func bestiary_tap(at: Vector2) -> void:
 	if Rect2(416, 151, 49, 48).has_point(at) or not Rect2(28, 146, 456, 409).has_point(at):

@@ -2216,6 +2216,21 @@ func check_scene():
 	DirAccess.remove_absolute(scene.game.save_path)
 	DirAccess.remove_absolute(scene.game.save_path + ".bak")
 	root.add_child(scene)
+	var bandit: int = scene.Depths.BANDIT
+	var bandit_entry := scene.bestiary_enemy(scene.Bestiary.KEYS.size() + bandit) as Vector2i
+	var sentinel_entry := scene.bestiary_enemy(2) as Vector2i
+	verify(bandit_entry == Vector2i(2, bandit) and sentinel_entry == Vector2i(2, -1), "Bestiary mixed bandits and sentinels")
+	var bandit_art: Array = scene.enemy_art(bandit_entry.x, bandit_entry.y, 0)
+	verify(bandit_art == scene.enemy_art(2, bandit, 0) and bandit_art[0] != scene.RETRO_CAST, "Bandit reused the cartographer sprite or diverged from its portrait")
+	var journal_model := Model.new()
+	journal_model.base = false
+	var bandit_cell := Vector2i(3, 3)
+	journal_model.enemies[bandit_cell] = {"id": 0, "kind": 2, "species": bandit, "hp": 1}
+	journal_model.defeat_enemy(bandit_cell)
+	verify(journal_model.bestiary.get("species_%d" % bandit) == 1 and not journal_model.bestiary.has("2"), "A bandit victory opened the sentinel entry")
+	journal_model.enemies[bandit_cell] = {"id": 1, "kind": 2, "hp": 1}
+	journal_model.defeat_enemy(bandit_cell)
+	verify(journal_model.bestiary.get("2") == 1, "A sentinel victory failed to open the sentinel entry")
 	# Check the pixels selected by the real renderer, including non-inventory materials.
 	var icons := {}
 	var textures := {}

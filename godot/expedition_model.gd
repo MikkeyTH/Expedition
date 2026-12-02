@@ -2013,7 +2013,7 @@ func defeat_enemy(target: Vector2i, style := -1) -> void:
 	var enemy: Dictionary = enemies[target]
 	if campaign_mode and floor_no in range(4, 10) and enemy.get("species", -1) == 2:
 		release_spores(target)
-	var entry := Bestiary.key_for(enemy.kind, route_kind)
+	var entry := Bestiary.key_for(enemy.kind, route_kind) if not enemy.has("species") else "species_%d" % enemy.species
 	var kind: int = enemies[target].kind
 	if kind == 3 and (campaign_mode or route_kind == World.Route.FRONTIER) and 1 not in recruited and egg == 0:
 		pending_egg = true
@@ -2055,8 +2055,6 @@ func defeat_enemy(target: Vector2i, style := -1) -> void:
 	if enemy.has("boss_name"):
 		message = "%s повержен · телепорт открыт" % enemy.boss_name
 	elif enemy.has("species"):
-		var species_key := "species_%d" % enemy.species
-		bestiary[species_key] = bestiary.get(species_key, 0) + 1
 		message = "%s побеждён" % Depths.name_of(enemy.species)
 	elif first_victory:
 		message += " · новая запись в бестиарии"
