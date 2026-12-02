@@ -5872,7 +5872,7 @@ func draw_potion_mist(at: Vector2, cell: Vector2i, terrain_hash: int) -> void:
 	for center: Vector2i in cloud_vfx:
 		var state: Dictionary = cloud_vfx[center]
 		var range_steps := center.distance_squared_to(cell)
-		if not game.cloud_reaches(center, cell, state.item):
+		if not game.cloud_reaches(center, cell):
 			continue
 		var presence := cloud_opacity(state.started, state.fading, clock, sqrt(range_steps) * 0.08)
 		if presence <= 0:

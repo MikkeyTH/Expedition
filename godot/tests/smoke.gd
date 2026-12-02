@@ -68,6 +68,16 @@ func check_dungeon_lighting() -> void:
 
 func check_cloud_combat_and_doors() -> void:
 	var game := Model.new()
+	var center := Vector2i(10, 10)
+	var covered := []
+	for y in range(-2, 3):
+		for x in range(-2, 3):
+			game.tiles[center + Vector2i(x, y)] = true
+	for cell in game.tiles:
+		if game.cloud_reaches(center, cell):
+			covered.append(cell)
+	verify(covered.size() == 9 and center + Vector2i(1, 1) in covered and center + Vector2i(2, 0) not in covered, "Cloud footprint is not an exact three-by-three square")
+	game.tiles.clear()
 	game.save_path = "user://cloud-combat-doors.dat"
 	game.base = false
 	game.hero = Vector2i(1, 4)
@@ -77,10 +87,10 @@ func check_cloud_combat_and_doors() -> void:
 	var target := Vector2i(5, 4)
 	game.doors[portal] = true
 	game.enemies[target] = {"id": 8, "kind": 0, "hp": 5, "damage": 2, "facing": Vector2i.RIGHT}
-	game.potion_clouds[Vector2i(3, 4)] = {"item": 51, "turns": 8}
-	verify(game.cloud_reaches(Vector2i(3, 4), target, 51), "Open doorway blocked the enlarged cloud")
+	game.potion_clouds[portal] = {"item": 51, "turns": 8}
+	verify(game.cloud_reaches(portal, target), "Open doorway blocked the cloud")
 	game.doors[portal] = false
-	verify(not game.cloud_reaches(Vector2i(3, 4), target, 51), "Closed doorway leaked a cloud")
+	verify(not game.cloud_reaches(portal, target), "Closed doorway leaked a cloud")
 	game.doors[portal] = true
 	game.turn()
 	verify(not game.enemies.has(target) and game.doors[portal], "A lethal cloud hit closed the door before the victim died")

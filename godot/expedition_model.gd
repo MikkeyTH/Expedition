@@ -2040,9 +2040,8 @@ func release_spores(center: Vector2i) -> void:
 	if not potion_clouds.has(center):
 		potion_clouds[center] = {"item": SPORE_POTION, "turns": 4, "spores": true}
 
-func cloud_reaches(center: Vector2i, cell: Vector2i, item: int) -> bool:
-	var radius: int = Equipment.POTION_CLOUDS.get(item, {}).get("radius_squared", 2)
-	return center.distance_squared_to(cell) <= radius and sight_open(center) and sight_open(cell) and clear_sight(center, cell)
+func cloud_reaches(center: Vector2i, cell: Vector2i) -> bool:
+	return center.distance_squared_to(cell) <= 2 and sight_open(center) and sight_open(cell) and clear_sight(center, cell)
 
 func apply_clouds_at(cell: Vector2i) -> Dictionary:
 	if is_water(cell):
@@ -2060,7 +2059,7 @@ func apply_clouds_at(cell: Vector2i) -> Dictionary:
 	for center in potion_clouds:
 		var cloud: Dictionary = potion_clouds[center]
 		var item: int = cloud.item
-		if not cloud_reaches(center, cell, item) or applied.has(item):
+		if not cloud_reaches(center, cell) or applied.has(item):
 			continue
 		if cloud.get("spores", false) and cell != hero and enemies.get(cell, {}).get("species", -1) in [2, 3]:
 			continue
