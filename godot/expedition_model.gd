@@ -2835,6 +2835,15 @@ func artisan_block(kind: String) -> String:
 	var cost: Vector3i = Economy.ORDERS[kind].cost
 	return material_block(cost.x, cost.y, cost.z, int(kind == "ingot"))
 
+func artisan_duration(kind: String) -> int:
+	var duration: int = int(Economy.ORDERS[kind].seconds)
+	var speed := 0.75 if staff.has(2) else 1.0
+	if building_level(4) == 2:
+		var branch: int = town_specializations.get(4, -1)
+		var recipe_branch := 0 if kind in ["potion", "scroll"] else 1
+		speed = minf(speed, 0.75 if branch < 0 else (0.65 if branch == recipe_branch else 1.0))
+	return maxi(1, ceili(duration * speed))
+
 func queue_artisan(kind: String, now := int(Time.get_unix_time_from_system())) -> bool:
 	if not base or not Economy.ORDERS.has(kind):
 		return false
@@ -2850,13 +2859,7 @@ func queue_artisan(kind: String, now := int(Time.get_unix_time_from_system())) -
 	planks -= timber_parts
 	ingots -= metal_parts
 	var start := next_work_start(now)
-	var duration: int = int(recipe.seconds)
-	var speed := 0.75 if staff.has(2) else 1.0
-	if building_level(4) == 2:
-		var branch: int = town_specializations.get(4, -1)
-		var recipe_branch := 0 if kind in ["potion", "scroll"] else 1
-		speed = minf(speed, 0.75 if branch < 0 else (0.65 if branch == recipe_branch else 1.0))
-	duration = maxi(1, ceili(duration * speed))
+	var duration := artisan_duration(kind)
 	artisan_tasks.append({"kind": kind, "start": start, "end": start + duration})
 	message = "Заказ добавлен в очередь"
 	save_game()
@@ -2916,13 +2919,16 @@ func recruit_companion(kind: int) -> bool:
 	save_game()
 	return true
 
+func fox_unlocked_by_progress() -> bool:
+	return frontier_cleared or (campaign_mode and campaign_entry > Campaign.BOSS_INTERVAL)
+
 func unlock_companion(kind: int) -> bool:
 	match kind:
 		1:
 			if egg <= 0: return false
 			egg -= 1
 		2:
-			if not frontier_cleared or not pay_materials(3, 0, 8): return false
+			if not fox_unlocked_by_progress() or not pay_materials(3, 0, 8): return false
 		3:
 			if not studied or enchant_scrolls <= 0: return false
 			enchant_scrolls -= 1
@@ -2996,7 +3002,7 @@ func claim_craft() -> bool:
 	return true
 
 func buy_material(kind: int) -> bool:
-	if not base or kind not in [0, 1, 2] or not pay_materials(0, 0, [4, 5, 7][kind]):
+	if not base or kind not in [0, 1, 2] or not pay_materials(0, 0, Economy.MATERIAL_PRICES[kind]):
 		return false
 	match kind:
 		0: wood += 3

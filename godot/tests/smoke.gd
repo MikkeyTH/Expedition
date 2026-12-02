@@ -2630,6 +2630,32 @@ func check_scene():
 	scene.shop_page = 3
 	verify(scene.shop_world_start(3) == 4 and scene.shop_row(4) == scene.shop_grid_row(0), "Campaign world page did not remove and compact route controls")
 	verify(not scene.game.select_route(1), "Campaign accepted a route selection it would discard")
+	scene.shop_page = -1
+	var stations: Array = scene.home_service_cells()
+	verify(stations.size() == 6 and scene.home_service(Vector2i(7, 6))[2] == 0, "Cave directory omitted a services tile")
+	scene.shop_tap(scene.home_service_row(stations.find(Vector2i(10, 6))).get_center())
+	verify(scene.shop_page == 1 and scene.ability_open, "Workshop did not open from the station directory")
+	scene.shop_tap(scene.HOME_BENCH_SWITCH.get_center())
+	verify(scene.shop_page == 4 and scene.shop_actions(4) == [0, 1, 2, 3, 4], "Workbench does not isolate recipes")
+	scene.shop_tap(scene.HOME_BACK.get_center())
+	verify(scene.shop_page == -1, "Back link did not open the directory")
+	scene.open_home_service(Vector2i(7, 6))
+	scene.shop_tap(scene.HOME_TRADE_SUPPLIES.get_center())
+	verify(scene.shop_page == 6, "Mira did not open the materials shop")
+	scene.game.gold = 12
+	var wood: int = scene.game.wood
+	scene.shop_tap(scene.home_supply_row(0).get_center())
+	verify(scene.game.wood == wood + 3 and scene.game.gold == 8, "Mira's supply purchase used the wrong cost")
+	scene.open_home_service(Vector2i(4, 6))
+	scene.game.relic = {}
+	scene.shop_tap(scene.HOME_RELIC_TO_BENCH.get_center())
+	verify(scene.shop_page == 1, "Locked seal station did not point to the bench")
+	scene.open_home_service(Vector2i(7, 9))
+	verify(scene.shop_page == 3 and scene.shop_actions(3) == [4, 5, 6, 7, 10], "Companion station still exposed unrelated options")
+	scene.game.frontier_cleared = false
+	scene.game.campaign_entry = 11
+	verify(scene.game.fox_unlocked_by_progress() and scene.game.recruit_companion(2), "Campaign extraction did not unlock the fox")
+	scene.ability_open = false
 	scene.game.campaign_mode = false
 	verify(scene.shop_world_start(3) == 0 and scene.shop_row(4) == scene.shop_grid_row(4), "Legacy world page lost its route controls")
 	scene.game.base = false

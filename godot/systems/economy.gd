@@ -3,6 +3,8 @@ extends RefCounted
 const BUY := {0: 4, 1: 3, 2: 12, 3: 14}
 const SELL := [2, 1, 5, 6]
 const ROLES := ["Лесник", "Рудокоп", "Ремесленник"]
+const MATERIAL_PRICES := [4, 5, 7]
+const BENCH_RECIPES := ["plank", "ingot", "cloak", "helmet"]
 const ORDERS := {
 	"plank": {"cost": Vector3i(3, 0, 0), "seconds": 20},
 	"ingot": {"cost": Vector3i(1, 0, 1), "seconds": 25},

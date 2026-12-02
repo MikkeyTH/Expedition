@@ -92,7 +92,26 @@ const HOME_BED := Vector2i(5, 8)
 const HOME_ROOM := Rect2i(3, 4, 9, 7)
 const HOME_ART = preload("res://art/cave_home_48.png")
 var home_focus := Vector2i(-1, -1)
-const HOME_SERVICES := {Vector2i(4, 6): "Кузница", Vector2i(10, 6): "Ремесло", Vector2i(10, 9): "Склад", Vector2i(4, 9): "Развитие"}
+const HOME_STATION_ICONS = preload("res://art/home_station_icons.png")
+const HOME_SERVICES := {
+	Vector2i(7, 6): ["Торговец Мира", "Покупка и продажа предметов", 0, 0],
+	Vector2i(10, 6): ["Верстак", "Зелья, руны, материалы и броня", 1, 1],
+	Vector2i(4, 6): ["Кузница печати", "Печать хранителя и её гнёзда", 2, 2],
+	Vector2i(7, 9): ["Спутники", "Приручение и режим боя", 3, 3],
+	Vector2i(10, 9): ["Склад", "Хранение вещей между вылазками", -2, 4],
+	Vector2i(4, 9): ["Развитие", "Дерево талантов и характеристики", -3, 5],
+}
+const HOME_REBIRTH := Vector2i(5, 6)
+const HOME_REBIRTH_ENTRY := ["Алтарь возрождения", "Реинкарнация героя", 5, 6]
+const HOME_BACK := Rect2(360, 157, 105, 34)
+const HOME_BENCH_SWITCH := Rect2(340, 458, 125, 35)
+const HOME_RELIC_TO_BENCH := Rect2(55, 350, 399, 51)
+const HOME_TRADE_SUPPLIES := Rect2(221, 193, 137, 27)
+const HOME_SUPPLY_NAMES := ["Дерево ×3", "Камень ×3", "Руда ×2"]
+const HOME_SUPPLY_ICONS := [117, 118, 123]
+const HOME_REBIRTH_ACTION := Rect2(61, 390, 390, 51)
+const HOME_COMPANION_ACTIONS := [4, 5, 6, 7, 10]
+
 
 func configure_campaign(model) -> void:
 	model.campaign_mode = campaign_enabled
@@ -628,7 +647,7 @@ func command(key):
 			gate_open = false
 			ability_notice = ""
 			if ability_open and game.base:
-				shop_page = 0
+				shop_page = -1 if game.campaign_mode else 0
 				if game.tutorial_step == 1:
 					set_tutorial_step(2)
 			refresh()
@@ -1031,7 +1050,7 @@ func _unhandled_input(event):
 			return
 		if game.campaign_mode:
 			home_focus = Vector2i(-1, -1)
-		if game.campaign_mode and HOME_SERVICES.has(target):
+		if game.campaign_mode and not home_service(target).is_empty():
 			open_home_service(target)
 			return
 		if not game.campaign_mode and not build_mode and merchant_hit().has_point(town_point):
@@ -2210,19 +2229,45 @@ func town_action(pos: Vector2i):
 		confirm_new_run = false
 		refresh()
 
+func home_service(cell: Vector2i) -> Array:
+	if cell == HOME_REBIRTH and game.level >= World.REBIRTH_LEVEL:
+		return HOME_REBIRTH_ENTRY
+	return HOME_SERVICES.get(cell, [])
+
+func home_service_cells() -> Array:
+	var result := HOME_SERVICES.keys()
+	if game.level >= World.REBIRTH_LEVEL:
+		result.append(HOME_REBIRTH)
+	return result
+
+func home_service_row(index: int) -> Rect2:
+	return Rect2(45 + index % 2 * 213, 215 + (index / 2) * 70, 207, 63)
+
 func open_home_service(cell: Vector2i) -> void:
+	var service := home_service(cell)
+	if service.is_empty():
+		return
 	home_focus = cell
 	route.clear()
-	if cell == Vector2i(10, 6):
-		command(KEY_F)
-		shop_page = 1
+	route_paused = false
+	confirm_rebirth = false
+	game.message = ""
+	if int(service[2]) >= 0:
+		ability_open = true
+		gate_open = false
+		shop_page = service[2]
+		if shop_page == 0 and game.tutorial_step == 1:
+			set_tutorial_step(2)
 	else:
+		ability_open = false
 		command(KEY_I)
 		if inventory_open:
-			if cell == Vector2i(10, 9):
+			if int(service[2]) == -2:
 				open_storage()
-			inventory_page = InventoryPage.DEVELOPMENT if cell == Vector2i(4, 9) else InventoryPage.PACK
-			attribute_tab = false
+			else:
+				inventory_page = InventoryPage.DEVELOPMENT
+				attribute_tab = false
+	refresh()
 
 func gate_tap(at: Vector2) -> void:
 	if game.campaign_mode:
@@ -2739,8 +2784,8 @@ func draw_hud():
 		notice = "Работа · осталось %d сек." % maxi(0, game.town_job.end - int(Time.get_unix_time_from_system()))
 	elif game.base and game.campaign_mode and home_focus == HOME_GATE:
 		notice = "Вылазка"
-	elif game.base and game.campaign_mode and HOME_SERVICES.has(home_focus):
-		notice = HOME_SERVICES[home_focus]
+	elif game.base and game.campaign_mode and not home_service(home_focus).is_empty():
+		notice = home_service(home_focus)[0]
 	elif game.base and notice == "Добро пожаловать":
 		notice = "Коснитесь лестницы, чтобы начать вылазку." if game.campaign_mode else "Коснитесь ворот, чтобы начать вылазку."
 	elif not game.base and notice == "Вылазка началась":
@@ -2795,6 +2840,9 @@ func draw_hud():
 				draw_line(center, center + Vector2(6, 3), Color("d1b78a"), 2)
 			else:
 				draw_colored_polygon(PackedVector2Array([center + Vector2(-7, -10), center + Vector2(10, 0), center + Vector2(-7, 10)]), Color("b7d7b2"))
+		elif key == KEY_F and game.base and game.campaign_mode:
+			station_icon(at + Vector2(13, 5), 1, 34)
+			label_at(at + Vector2(4, 53), "Станции", 12, buttons[key].size.x - 7)
 		elif key == KEY_F:
 			var center: Vector2 = at + buttons[key].size / 2.0
 			draw_circle(center, 17, Color("253b49"))
@@ -2823,7 +2871,12 @@ func shop_row(index: int) -> Rect2:
 	if shop_page == 0:
 		var action := maxi(0, index - 1)
 		return Rect2(45 + (action % 2) * 213, 369 + floori(action / 2.0) * 40, 207, 36)
-	return shop_grid_row(index - shop_world_start(shop_page))
+	return shop_grid_row(HOME_COMPANION_ACTIONS.find(index) if game.campaign_mode and shop_page == 3 else index - shop_world_start(shop_page))
+
+func shop_actions(page: int) -> Array:
+	if page == 3 and game.campaign_mode:
+		return HOME_COMPANION_ACTIONS
+	return range(1 if page == 0 else 0, [6, 9, 12, 12, 5 if game.campaign_mode else 8][page])
 
 func shop_world_start(page: int) -> int:
 	return 4 if page == 3 and game.campaign_mode else 0
@@ -2845,11 +2898,55 @@ func shop_tap(at: Vector2) -> void:
 		ability_open = false
 		refresh()
 		return
-	for page in range(5):
-		if Rect2(45 + page * 85, 161, 82, 42).has_point(at):
+	if game.campaign_mode:
+		if shop_page >= 0 and HOME_BACK.has_point(at):
+			shop_page = -1
 			confirm_rebirth = false
-			shop_page = page
+			game.message = ""
 			return
+		if shop_page == -1:
+			var cells := home_service_cells()
+			for index in cells.size():
+				if home_service_row(index).has_point(at):
+					open_home_service(cells[index])
+					break
+			return
+		if shop_page in [1, 4] and HOME_BENCH_SWITCH.has_point(at):
+			shop_page = 4 if shop_page == 1 else 1
+			game.message = ""
+			return
+		if shop_page == 2 and game.relic.is_empty():
+			if HOME_RELIC_TO_BENCH.has_point(at):
+				open_home_service(Vector2i(10, 6))
+			return
+		if shop_page == 6:
+			if HOME_TRADE_SUPPLIES.has_point(at):
+				shop_page = 0
+				return
+			for index in HOME_SUPPLY_NAMES.size():
+				if home_supply_row(index).has_point(at):
+					if not game.buy_material(index):
+						game.message = game.material_block(0, 0, Economy.MATERIAL_PRICES[index])
+					break
+			return
+		if shop_page == 0 and HOME_TRADE_SUPPLIES.has_point(at):
+			shop_page = 6
+			game.message = ""
+			return
+		if shop_page == 5:
+			if HOME_REBIRTH_ACTION.has_point(at):
+				if confirm_rebirth:
+					game.reincarnate()
+					confirm_rebirth = false
+				elif game.level >= World.REBIRTH_LEVEL:
+					confirm_rebirth = true
+			return
+	else:
+		for page in range(5):
+			if Rect2(45 + page * 85, 161, 82, 42).has_point(at):
+				confirm_rebirth = false
+				shop_page = page
+				return
 	if shop_page == 0 and game.campaign_mode:
 		trade_grid_tap(at)
 		return
@@ -2865,7 +2962,8 @@ func shop_tap(at: Vector2) -> void:
 				shop_item = item
 				game.message = game.trade_block(item, 1, shop_copy)
 				return
-	for index in range(1 if shop_page == 0 else shop_world_start(shop_page), 6 if shop_page == 0 else (8 if shop_page == 4 else 12)):
+	var actions := shop_actions(shop_page)
+	for index in actions:
 		if not shop_row(index).has_point(at):
 			continue
 		var changed := false
@@ -2932,7 +3030,7 @@ func shop_tap(at: Vector2) -> void:
 					return
 			4:
 				if index < 4:
-					changed = game.queue_artisan(["plank", "ingot", "cloak", "helmet"][index])
+					changed = game.queue_artisan(Economy.BENCH_RECIPES[index])
 				elif index == 4:
 					changed = game.claim_craft()
 				elif index < 8:
@@ -2956,12 +3054,15 @@ func shop_block(page: int, index: int) -> String:
 		3:
 			if index == 2: return "Победите хранителя Северной тропы"
 			if index == 4: return "Нужно яйцо хранителя Северной тропы"
-			if index == 5: return game.material_block(3, 0, 8)
-			if index == 6: return "Нужен свиток зачарования"
+			if index == 5:
+				if not game.fox_unlocked_by_progress() and 2 not in game.recruited:
+					return "Сначала вернитесь через портал первого босса" if game.campaign_mode else "Победите хранителя Северной тропы"
+				return game.material_block(3, 0, 8)
+			if index == 6: return "Сначала изучите рецепты" if not game.studied else "Нужен свиток зачарования"
 			if index == 8: return "Реинкарнация доступна с уровня 100"
 		4:
 			if index == 4: return "Готовых изделий нет или рюкзак заполнен"
-			if index >= 5 and index < 8: return game.material_block(0, 0, [4, 5, 7][index - 5])
+			if index >= 5 and index < 8: return game.material_block(0, 0, Economy.MATERIAL_PRICES[index - 5])
 	return "Действие сейчас недоступно"
 
 func encounter_sprite(at: Vector2, index: int, size: float) -> void:
@@ -3180,23 +3281,99 @@ func draw_bestiary() -> void:
 	panel(Rect2(416, 151, 49, 48))
 	label_at(Vector2(433, 184), "×", 25)
 
+func station_icon(at: Vector2, index: int, size: float) -> void:
+	draw_texture_rect_region(HOME_STATION_ICONS, Rect2(at.round(), Vector2.ONE * size), Rect2(index * 24, 0, 24, 24))
+
+func draw_home_directory() -> void:
+	label_at(Vector2(45, 179), "Дом-пещера", 25, 405)
+	label_at(Vector2(45, 202), "Выберите станцию", 15, 405, Color("d9b786"))
+	var cells := home_service_cells()
+	for index in cells.size():
+		var entry := home_service(cells[index])
+		var card := home_service_row(index)
+		panel(card)
+		station_icon(card.position + Vector2(6, 14), entry[3], 33)
+		label_at(card.position + Vector2(44, 21), entry[0], 14, 158)
+		draw_wrapped(card.position + Vector2(44, 40), entry[1], 12, 155, Color("d5bd98"))
+	draw_shop_close()
+
+func draw_station_header() -> void:
+	var names := ["Торговец Мира", "Верстак · зелья и руны", "Кузница печати", "Спутники", "Верстак · снаряжение", "Алтарь возрождения", "Материалы Миры"]
+	var icon := [0, 1, 2, 3, 1, 6, 0]
+	station_icon(Vector2(44, 159), icon[shop_page], 30)
+	label_at(Vector2(82, 181), names[shop_page], 20, 267)
+	panel(HOME_BACK)
+	label_at(HOME_BACK.position + Vector2(8, 23), "‹ Станции", 14, 90)
+
+func draw_locked_seal_station() -> void:
+	item_sprite(Vector2(54, 222), 116, Vector2(73, 73))
+	label_at(Vector2(143, 239), "Печать хранителя", 21, 305)
+	var hint := "Чертёж уже есть. Закажите печать на верстаке." if game.relic_blueprint else "Победите босса и вернитесь через его портал с чертежом. На верстаке из него можно изготовить печать."
+	draw_wrapped(Vector2(145, 266), hint, 15, 304)
+	panel(HOME_RELIC_TO_BENCH)
+	label_at(HOME_RELIC_TO_BENCH.position + Vector2(12, 32), "Перейти к верстаку", 17, 374)
+	draw_shop_close()
+
+func draw_rebirth_station() -> void:
+	draw_wrapped(Vector2(51, 238), "Реинкарнация сбрасывает уровень, характеристики, мастерство и таланты. Имущество остаётся, а герой получает постоянные +3 здоровья.", 17, 402)
+	panel(HOME_REBIRTH_ACTION)
+	var text := "Подтвердить реинкарнацию" if confirm_rebirth else ("Начать реинкарнацию" if game.level >= World.REBIRTH_LEVEL else "Нужен уровень %d" % World.REBIRTH_LEVEL)
+	label_at(HOME_REBIRTH_ACTION.position + Vector2(11, 33), text, 17, 365)
+	draw_fitted_note(Vector2(48, 505), game.message, 14, 370, 29)
+	draw_shop_close()
+
+func home_supply_row(index: int) -> Rect2:
+	return Rect2(48, 263 + index * 64, 416, 55)
+
+func draw_material_vendor() -> void:
+	panel(HOME_TRADE_SUPPLIES)
+	label_at(HOME_TRADE_SUPPLIES.position + Vector2(8, 18), "‹ Торговля", 12, 122)
+	label_at(Vector2(49, 237), "Золото %d · доставка на склад" % game.gold, 17, 404)
+	for index in HOME_SUPPLY_NAMES.size():
+		var card := home_supply_row(index)
+		panel(card)
+		item_sprite(card.position + Vector2(8, 8), HOME_SUPPLY_ICONS[index], Vector2(37, 37))
+		label_at(card.position + Vector2(56, 23), HOME_SUPPLY_NAMES[index], 16, 215)
+		label_at(card.position + Vector2(56, 44), "В запасе %d" % [game.wood, game.stone, game.ore][index], 13, 215, Color("cdbca3"))
+		label_at(card.position + Vector2(285, 34), "Купить · %d зол." % Economy.MATERIAL_PRICES[index], 14, 122, Color("ebc78a"))
+	draw_fitted_note(Vector2(49, 507), game.message, 14, 368, 29)
+	draw_shop_close()
+
 func draw_shop() -> void:
 	panel(Rect2(28, 146, 456, 409))
-	var pages := ["Торговец", "Ремесло", "Печать", "Мир", "Посёлок"]
-	for page in range(5):
-		var bounds := Rect2(45 + page * 85, 161, 82, 42)
-		panel(bounds)
-		if shop_page == page:
-			draw_rect(bounds, Color("dab287"), false, 2)
-		label_at(bounds.position + Vector2(9, 28), pages[page], 14)
+	if game.campaign_mode:
+		if shop_page == -1:
+			draw_home_directory()
+			return
+		draw_station_header()
+		if shop_page == 2 and game.relic.is_empty():
+			draw_locked_seal_station()
+			return
+		if shop_page == 5:
+			draw_rebirth_station()
+			return
+		if shop_page == 6:
+			draw_material_vendor()
+			return
+	else:
+		var pages := ["Торговец", "Ремесло", "Печать", "Мир", "Посёлок"]
+		for page in range(5):
+			var bounds := Rect2(45 + page * 85, 161, 82, 42)
+			panel(bounds)
+			if shop_page == page:
+				draw_rect(bounds, Color("dab287"), false, 2)
+			label_at(bounds.position + Vector2(9, 28), pages[page], 14)
 	var rows: Array = []
 	var status := ""
 	match shop_page:
 		0:
 			draw_merchant()
+			if game.campaign_mode:
+				panel(HOME_TRADE_SUPPLIES)
+				label_at(HOME_TRADE_SUPPLIES.position + Vector2(8, 18), "Материалы ›", 12, 122)
 			return
 		1:
-			rows = ["Открыть рецепты", "Сварить 2 зелья лечения", "Создать печать хранителя", "Свиток зачарования", "Забрать зелье ×%d" % game.finished_potions, "Руна I · урон +1", "Камень I · защита +1", "Руна II · урон +2", "Камень II · защита +2"]
+			rows = ["Открыть рецепты", "Сварить 2 зелья лечения", "Создать печать", "Свиток зачарования", "Забрать зелье ×%d" % game.finished_potions, "Руна I · урон +1", "Камень I · защита +1", "Руна II · урон +2", "Камень II · защита +2"]
 			status = "В наличии  %d дер.  %d кам.  %d зол.  %d руды" % [game.wood, game.stone, game.gold, game.ore]
 		2:
 			rows = Forge.ACTIONS.duplicate()
@@ -3227,10 +3404,14 @@ func draw_shop() -> void:
 		4:
 			rows = ["Доска · 3 дерева", "Слиток · дерево, руда, 1з", "Плащ · 2 доски, 4з", "Шлем · 2 слитка, камень, 5з", "Забрать изделие ×%d" % game.craft_outputs.size(), "Купить дерево ×3 · 4з", "Купить камень ×3 · 5з", "Купить руду ×2 · 7з"]
 			status = "Доски %d · слитки %d" % [game.planks, game.ingots]
-	for index in range(shop_world_start(shop_page), rows.size()):
+	if game.campaign_mode and shop_page == 2:
+		label_at(Vector2(45, 204), status, 13, 420, Color("e1b77a"))
+		status = "Выберите гнездо перед установкой вставки"
+	var actions := shop_actions(shop_page)
+	for index in actions:
 		var bounds := shop_row(index)
 		panel(bounds)
-		var highlighted := shop_page == 2 and index < Forge.ACTIONS.size() and not Forge.block(game, index, shop_socket).is_empty()
+		var highlighted: bool = shop_page == 2 and index < Forge.ACTIONS.size() and not Forge.block(game, index, shop_socket).is_empty()
 		var icons := [
 			[],
 			[121, 0, 112, 112, 0, 121, 122, 121, 122],
@@ -3241,31 +3422,79 @@ func draw_shop() -> void:
 		var icon: int = icons[shop_page][index]
 		item_sprite(bounds.position + Vector2(5, 6), icon, Vector2(25, 25))
 		var text_x := 34
-		if shop_page == 1:
-			label_at(bounds.position + Vector2(text_x, 15), rows[index], 13, bounds.size.x - text_x - 5)
-			label_at(bounds.position + Vector2(text_x, 31), artisan_price(index), 11, bounds.size.x - text_x - 5, Color("e1b77a"))
+		if shop_page == 1 or (game.campaign_mode and shop_page in [2, 4]):
+			var caption: String = rows[index]
+			var price := artisan_price(index)
+			if shop_page == 2:
+				price = relic_action_price(index)
+				if index in [2, 3, 4, 8, 9]:
+					caption = caption.split(" · ")[0]
+			elif shop_page == 4:
+				price = craft_supply_price(index)
+				if index != 4:
+					caption = caption.split(" · ")[0]
+			label_at(bounds.position + Vector2(text_x, 15), caption, 13, bounds.size.x - text_x - 5)
+			label_at(bounds.position + Vector2(text_x, 31), price, 11, bounds.size.x - text_x - 5, Color("e1b77a") if not highlighted else Color("ad9f94"))
+		elif game.campaign_mode and shop_page == 3:
+			var titles := {4: "Скальный птенец", 5: "Лис", 6: "Светляк", 7: "Участие в вылазке", 10: "Режим спутника"}
+			var hints := {
+				4: "Нужно яйцо босса" if 1 not in game.recruited else "Выбрать птенца",
+				5: ("3 дерева · 8 зол." if game.fox_unlocked_by_progress() else "После первого босса") if 2 not in game.recruited else "Выбрать лиса",
+				6: "Рецепты и 1 свиток" if 3 not in game.recruited else "Выбрать светляка",
+				7: "С героем" if game.companion_active and game.companion > 0 else "В убежище",
+				10: rows[10],
+			}
+			label_at(bounds.position + Vector2(text_x, 15), titles[index], 13, bounds.size.x - text_x - 5)
+			label_at(bounds.position + Vector2(text_x, 31), hints[index], 11, bounds.size.x - text_x - 5, Color("e1b77a"))
 		else:
 			label_at(bounds.position + Vector2(text_x, 26), rows[index], 15, bounds.size.x - text_x - 6, Color("a9adae") if highlighted else Color("f4e6c3"))
-	if shop_page == 1:
+	if shop_page == 1 or (game.campaign_mode and shop_page == 4):
 		var work := "Очередь пуста"
 		if not game.artisan_tasks.is_empty():
 			var task: Dictionary = game.artisan_tasks[0]
 			work = "Заказов %d · до первого %d сек." % [game.artisan_tasks.size(), maxi(0, int(task.end) - int(Time.get_unix_time_from_system()))]
-		label_at(Vector2(45, 459), work, 15, 390, Color("f1d491"))
-		label_at(Vector2(45, 480), "Коснитесь рецепта, чтобы заказать.", 14, 390)
+		label_at(Vector2(45, 459), work, 15, 289, Color("f1d491"))
+		label_at(Vector2(45, 480), "Коснитесь рецепта для заказа.", 14, 289)
+		if game.campaign_mode:
+			panel(HOME_BENCH_SWITCH)
+			label_at(HOME_BENCH_SWITCH.position + Vector2(7, 23), "Снаряжение ›" if shop_page == 1 else "‹ Зелья и руны", 12, 111)
+	if game.campaign_mode and shop_page == 3:
+		draw_fitted_note(Vector2(47, 365), "Выберите спутника, чтобы взять его в вылазку. Режим определяет, будет он атаковать, защищать или поддерживать.", 15, 415, 57)
 	label_at(Vector2(45, 510), status, 14, 374)
 	draw_fitted_note(Vector2(45, 530), game.message, 14, 365, 29)
 	draw_shop_close()
 
+func relic_action_price(index: int) -> String:
+	match index:
+		0: return "3 руды · 4 зол."
+		1: return "1 руда · %d зол." % game.forge_temper_cost(game.relic.temper)
+		2, 3, 4: return "5 зол."
+		5: return "1 свиток"
+		6: return "1 руна"
+		7: return "1 камень"
+		8: return "4 зол."
+		9: return "6 руды · 12 зол."
+		10: return "Выбор гнезда"
+	return "Меняет активность печати"
+
+func craft_supply_price(index: int) -> String:
+	if index < Economy.BENCH_RECIPES.size():
+		return recipe_price(Economy.BENCH_RECIPES[index])
+	if index == 4:
+		return "Бесплатно · в рюкзак"
+	return "%d зол." % Economy.MATERIAL_PRICES[index - 5]
+
+func recipe_price(kind: String) -> String:
+	var cost: Vector3i = Economy.ORDERS[kind].cost
+	var parts := PackedStringArray()
+	for material in [[cost.x, "дер."], [cost.y, "кам."], [cost.z, "зол."], [int(kind == "ingot"), "руды"], [2 * int(kind == "cloak"), "доски"], [2 * int(kind == "helmet"), "слитка"]]:
+		if material[0] > 0:
+			parts.append("%d %s" % material)
+	return " · ".join(parts) + " · %dс" % game.artisan_duration(kind)
+
 func artisan_price(index: int) -> String:
-	if index < 4:
-		var recipe: Dictionary = Economy.ORDERS[ARTISAN_RECIPES[index]]
-		var cost: Vector3i = recipe.cost
-		var parts := PackedStringArray()
-		for material in [[cost.x, "дер."], [cost.y, "кам."], [cost.z, "зол."]]:
-			if material[0] > 0:
-				parts.append("%d %s" % material)
-		return " · ".join(parts) + " · %dс" % recipe.seconds
+	if index < ARTISAN_RECIPES.size():
+		return recipe_price(ARTISAN_RECIPES[index])
 	if index == 4:
 		return "Бесплатно · в рюкзак"
 	if index < 7:
@@ -4161,6 +4390,22 @@ func draw_cave_home() -> void:
 		else:
 			soft_mask(Rect2(at + Vector2(-2, 21), Vector2(36, 13)))
 		draw_texture_rect_region(HOME_ART, Rect2(at, Vector2.ONE * TILE), Rect2(index * ART_TILE, 0, ART_TILE, ART_TILE))
+	for cell in home_service_cells():
+		var at := Vector2(OLD_TOWN_ORIGIN + cell * TILE)
+		var entry := home_service(cell)
+		match int(entry[2]):
+			0:
+				pixel_sprite(at, 2, fposmod(clock, 5.0) < 0.6)
+			3:
+				soft_mask(Rect2(at + Vector2(-1, 18), Vector2(34, 13)))
+				draw_rect(Rect2(at + Vector2(5, 15), Vector2(22, 12)), Color("6c4a3b"))
+				draw_rect(Rect2(at + Vector2(8, 13), Vector2(16, 8)), Color("ad8058"))
+				draw_retro_cast(Rect2(at + Vector2(7, -1), Vector2(19, 19)), 34, int(clock * 3.0) % 3)
+			5:
+				draw_texture_rect_region(HOME_ART, Rect2(at, Vector2.ONE * TILE), Rect2(3 * ART_TILE, 0, ART_TILE, ART_TILE))
+		draw_rect(Rect2(at + Vector2(22, -4), Vector2(14, 14)), Color("242129"))
+		draw_rect(Rect2(at + Vector2(22, -4), Vector2(14, 14)), Color("b18c64"), false)
+		station_icon(at + Vector2(23, -3), entry[3], 12)
 	torch(Vector2(OLD_TOWN_ORIGIN + Vector2i(5, 4) * TILE), 0.0)
 	torch(Vector2(OLD_TOWN_ORIGIN + Vector2i(9, 4) * TILE), 2.0)
 	pixel_sprite(Vector2(OLD_TOWN_ORIGIN) + hero_display * TILE, 4, sliding)

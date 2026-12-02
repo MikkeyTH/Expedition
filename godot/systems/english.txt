@@ -612,3 +612,23 @@ HP %d/%d · ур. %d|HP %d/%d · Lv. %d
 Видны ловушки · −3 урона от плит|Reveals traps · −3 damage from pressure plates
 Колокол прозвенел · никто на этаже не отозвался|The bell rang · nothing on this floor answered
 Звон услышат обычные враги на всём этаже. Колокол можно ударить один раз.|Regular enemies across the floor will hear the bell. It can only be rung once.
+Станции|Stations
+‹ Станции|‹ Stations
+Торговец Мира|Mira the trader
+Покупка и продажа предметов|Buy and sell items
+Зелья, руны, материалы и броня|Potions, runes, materials and armor
+Кузница печати|Seal forge
+Печать хранителя и её гнёзда|Keeper seal and sockets
+Приручение и режим боя|Tame and manage companions
+Хранение вещей между вылазками|Store items between expeditions
+Дерево талантов и характеристики|Talent tree and attributes
+Алтарь возрождения|Rebirth altar
+Верстак · зелья и руны|Workbench · potions and runes
+Верстак · снаряжение|Workbench · gear
+Материалы Миры|Mira’s materials
+Перейти к верстаку|Open workbench
+Материалы ›|Materials ›
+‹ Торговля|‹ Trade
+Выберите станцию|Choose a station
+Снаряжение ›|Gear ›
+‹ Зелья и руны|‹ Potions and runes
