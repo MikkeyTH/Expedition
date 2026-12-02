@@ -1553,7 +1553,7 @@ func storage_transfer_limit(item: int, withdraw: bool) -> int:
 		return 0
 	if not withdraw:
 		return item_count(item)
-	var per_slot := Balance.STACK_LIMIT if item < Balance.Item.BLADE else 1
+	var per_slot := Balance.STACK_LIMIT if Equipment.is_supply(item) else 1
 	var spare := posmod(-item_count(item), per_slot)
 	var capacity := maxi(0, Balance.PACK_CAPACITY - pack_slots().size()) * per_slot + spare
 	return mini(int(storage.get(item, 0)), capacity)
@@ -2850,14 +2850,88 @@ func pay_materials(timber: int, rock: int, coins: int, metal := 0) -> bool:
 	ore -= metal
 	return true
 
+func shop_stock() -> Array:
+	var stock := Economy.BUY.keys()
+	if campaign_mode:
+		for item in Economy.CAMPAIGN_STOCK:
+			if campaign_entry >= Economy.CAMPAIGN_STOCK[item][1]:
+				stock.append(item)
+	return stock
+
+func stack_copies(item: int, first: int) -> Array:
+	var result := []
+	var count := 0
+	for entry in pack_entries():
+		if entry[0] == item and entry[1] == first:
+			count = entry[2]
+			break
+	if count == 0:
+		return result
+	var wanted := pack_trait(item, first).duplicate()
+	wanted.erase("uid")
+	for copy in range(first, item_count(item)):
+		var actual := pack_trait(item, copy).duplicate()
+		actual.erase("uid")
+		if wanted == actual:
+			result.append(copy)
+			if result.size() == count:
+				break
+	return result
+
+func sale_batch_block(lines: Array) -> String:
+	if lines.is_empty():
+		return "Выберите вещи для продажи"
+	for line in lines:
+		var block := trade_block(line[0], 1, line[1])
+		if not block.is_empty():
+			return block
+		if stack_copies(line[0], line[1]).size() != line[2]:
+			return "Состав рюкзака изменился. Выберите вещи заново."
+	return ""
+
+func sell_stacks(lines: Array) -> bool:
+	message = sale_batch_block(lines)
+	if not message.is_empty():
+		return false
+	var copies := {}
+	var total := 0
+	var count := 0
+	for line in lines:
+		if not copies.has(line[0]):
+			copies[line[0]] = []
+		for copy in stack_copies(line[0], line[1]):
+			if copy not in copies[line[0]]:
+				copies[line[0]].append(copy)
+				total += sale_price(line[0], copy)
+				count += 1
+	for item in copies:
+		copies[item].sort()
+		copies[item].reverse()
+		for copy in copies[item]:
+			selected_copy = copy
+			take_pack_item(item)
+	gold += total
+	message = "Продано: %d шт. · +%d зол." % [count, total]
+	save_game()
+	return true
+
+func upgrade_level_limit() -> int:
+	return 3 + (campaign_entry - 1) / 20
+
+func upgrade_level_cost(rank: int, seal := false) -> Vector2i:
+	var starting := Vector2i(4, 3 if seal else 2)
+	if not campaign_mode:
+		return starting
+	return starting + Vector2i(3, 1) * maxi(0, rank - 1)
+
 func buy_price(item: int) -> int:
-	return int(Economy.BUY.get(item, 0)) - int(item == Balance.Item.KNIFE and courier_home) - int(campaign_mode and item == Balance.Item.POTION)
+	return int(Economy.BUY.get(item, Economy.CAMPAIGN_STOCK.get(item, [0])[0] if campaign_mode else 0)) - int(item == Balance.Item.KNIFE and courier_home) - int(campaign_mode and item == Balance.Item.POTION)
 
 func trade_block(item: int, action: int, copy := 0) -> String:
 	if not base or item < 0 or item >= Balance.ITEM_NAMES.size() or action not in [0, 1, 2]:
 		return "Торговля доступна в убежище"
 	if action == 0:
-		if not Economy.BUY.has(item):
+		if item not in shop_stock():
 			return "Мира не продаёт этот предмет"
 		if not can_take_item(item):
 			return "Рюкзак заполнен"
@@ -3049,7 +3123,7 @@ func forge_temper_cost(rank: int, item := -1) -> int:
 	var branch: int = town_specializations.get(3, -1)
 	var style := 0 if Balance.ITEM_POWER.has(item) else 1
 	var discount := building_level(3) == 2 and (branch < 0 or branch == style)
-	return 3 + rank * 2 - 2 * int(discount)
+	return 3 + rank * 2 + (rank * rank if campaign_mode else 0) - 2 * int(discount)
 
 func hire_worker(role: int, now := int(Time.get_unix_time_from_system())) -> bool:
 	if not base or role not in [0, 1, 2] or not plots.values().has(2) or staff.has(role) or staff.size() >= worker_limit():
@@ -3068,10 +3142,10 @@ func hire_worker(role: int, now := int(Time.get_unix_time_from_system())) -> boo
 	save_game()
 	return true
 
-func claim_craft() -> bool:
-	if not base or craft_outputs.is_empty() or not can_take_item(craft_outputs[0]):
+func claim_craft(index := 0) -> bool:
+	if not base or index < 0 or index >= craft_outputs.size() or not can_take_item(craft_outputs[index]):
 		return false
-	var item: int = craft_outputs.pop_front()
+	var item: int = craft_outputs.pop_at(index)
 	give_pack_item(item, Traits.create(rng))
 	message = "Получено: " + Balance.ITEM_NAMES[item]
 	save_game()

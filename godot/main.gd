@@ -254,6 +254,7 @@ var class_page := 0
 var ability_open := false
 var shop_page := 0
 var trade_drafts := [[], []]
+var sale_basket: Array = []
 var trade_pages := [0, 0]
 var shop_item := 0
 var shop_copy := 0
@@ -577,9 +578,7 @@ func view_cells() -> Vector2:
 	return world_rect().size / (TILE * dungeon_scale)
 
 func follow_camera():
-	var center := camera_cell + view_cells() / 2.0
-	var delta := hero_display - center
-	camera_cell = clamp_camera(camera_cell + delta - delta.clamp(Vector2(-3, -3), Vector2(3, 3)))
+	camera_cell = clamp_camera(hero_display + Vector2(0.5, 0.5) - view_cells() / 2.0)
 
 func clamp_camera(value: Vector2) -> Vector2:
 	return value.clamp(Vector2(-32768, -32768), Vector2(32768, 32768))
@@ -862,6 +861,7 @@ static func duration_for_step(delta: Vector2) -> float:
 	return STEP_TIME * maxf(1.0, delta.length())
 
 func slide(from_cell: Vector2i):
+	camera_panned = false
 	var destination_cell := Vector2(town_hero if game.base else game.hero)
 	var horizontal := destination_cell.x - hero_display.x
 	if absf(horizontal) > 0.05:
@@ -880,6 +880,10 @@ func show_hero(pos: Vector2):
 	hero_display = pos
 	if not game.base and not camera_panned:
 		follow_camera()
+	elif game.base:
+		var point := town_view() * (Vector2(OLD_TOWN_ORIGIN) + (pos + Vector2(0.5, 0.5)) * TILE)
+		var room := world_rect().grow(-54)
+		town_pan = clamp_town_pan(town_pan + point.clamp(room.position, room.end) - point)
 	queue_redraw()
 
 func _unhandled_key_input(event):
@@ -1024,6 +1028,8 @@ func _unhandled_input(event):
 				trade_grid_tap(expanded_transform().affine_inverse() * event.position)
 			elif game.campaign_mode and shop_page in [1, 4]:
 				bench_tap(expanded_transform().affine_inverse() * event.position)
+			elif game.campaign_mode and shop_page in [2, 3]:
+				service_card_tap(expanded_transform().affine_inverse() * event.position)
 			else:
 				shop_tap(overlay_point)
 			return
@@ -1611,7 +1617,8 @@ func draw_inventory():
 			"Уровень · +1 " + stat, "Заточка · +1 " + stat, "Сменить свойство", "Зачаровать · +1 " + stat,
 			"Руна · урон +1 или +2", "Камень · защита +1 или +2", "Извлечь вставку",
 		]
-		var prices := ["4 зол. · 2 руды", "%d зол. · 1 руда" % game.forge_temper_cost(item.get("temper", 0), chosen_item), "5 зол.", "1 свиток", "1 руна", "1 камень", "4 зол."]
+		var level_cost: Vector2i = game.upgrade_level_cost(item.get("level", 1))
+		var prices := ["%d зол. · %d руды" % [level_cost.x, level_cost.y], "%d зол. · 1 руда" % game.forge_temper_cost(item.get("temper", 0), chosen_item), "5 зол.", "1 свиток", "1 руна", "1 камень", "4 зол."]
 		for action in range(captions.size()):
 			var bounds := shop_grid_row(action + 2)
 			panel(bounds)
@@ -2426,6 +2433,7 @@ func open_home_service(cell: Vector2i) -> void:
 		shop_page = service[2]
 		if shop_page == 0:
 			trade_drafts = [[], []]
+			sale_basket.clear()
 			trade_pages = [0, 0]
 			if game.tutorial_step == 1:
 				set_tutorial_step(2)
@@ -2871,6 +2879,9 @@ func _draw():
 				elif game.campaign_mode and shop_page in [1, 4]:
 					draw_set_transform_matrix(expanded_transform())
 					draw_bench()
+				elif game.campaign_mode and shop_page in [2, 3]:
+					draw_set_transform_matrix(expanded_transform())
+					draw_service_cards()
 				else:
 					draw_shop()
 			else:
@@ -3072,6 +3083,7 @@ func shop_tap(at: Vector2) -> void:
 	if merchant_close_bounds().has_point(at) or not Rect2(28, 146, 456, 409).has_point(at):
 		confirm_rebirth = false
 		trade_drafts = [[], []]
+		sale_basket.clear()
 		trade_pages = [0, 0]
 		ability_open = false
 		refresh()
@@ -3556,7 +3568,7 @@ func bench_header(index: int) -> Rect2:
 
 func bench_collect(index: int) -> Rect2:
 	var area := bench_queue()
-	return Rect2(area.position + Vector2(11 + index * area.size.x / 2, 99), Vector2(area.size.x / 2 - 22, 38))
+	return Rect2(area.position + Vector2(11 + index * area.size.x / 3, 99), Vector2(area.size.x / 3 - 15, 38))
 
 func bench_recipe(tab: int, index: int) -> String:
 	if tab == 1:
@@ -3625,10 +3637,17 @@ func bench_tap(at: Vector2) -> void:
 			game.queue_artisan(recipe)
 		else:
 			game.craft_insert((index - 4) % 2, index >= 6)
-	for index in 2:
+	for index in 3:
 		if bench_collect(index).has_point(at):
-			if not (game.claim_potion() if index == 0 else game.claim_craft()):
-				game.message = "Рюкзак заполнен" if (game.finished_potions > 0 if index == 0 else not game.craft_outputs.is_empty()) else "Пока ничего не готово"
+			game.settle_town()
+			var item := [0, 9, 5][index] as int
+			var ready: bool = game.finished_potions > 0 if index == 0 else item in game.craft_outputs
+			if not ready:
+				game.message = "Пока ничего не готово"
+			elif not (game.claim_potion() if index == 0 else game.claim_craft(game.craft_outputs.find(item))):
+				game.message = "Рюкзак заполнен"
+			elif index == 0:
+				game.message = "Лечебное зелье в рюкзаке"
 	refresh()
 
 func draw_bench() -> void:
@@ -3668,7 +3687,10 @@ func draw_bench() -> void:
 	panel(area)
 	item_sprite(area.position + Vector2(13, 10), item[1], Vector2(53, 53))
 	label_at(area.position + Vector2(76, 33), item[0], 22, area.size.x - 88)
-	var result_hint: String = {"research": "Открывает рецепты", "seal": "Постоянная печать", "cloak": "Обзор +1", "helmet": "Защита +1"}.get(recipe, "1 шт.")
+	var result_hint: String = {"research": "Открывает рецепты", "seal": "Готовая печать → кузница", "scroll": "Свиток → запас для чар", "cloak": "Обзор +1 · забрать внизу", "helmet": "Защита +1 · забрать внизу", "potion": "2 шт. · забрать внизу", "plank": "В запас досок", "ingot": "В запас слитков"}.get(recipe, "")
+	if recipe.is_empty():
+		var bonus := 1 + int(index >= 6)
+		result_hint = "На печати: +%d %s · в запас" % [bonus, "урон" if index % 2 == 0 else "защита"]
 	var duration := "%d сек." % game.artisan_duration(recipe) if not recipe.is_empty() else "Сразу"
 	label_at(area.position + Vector2(76, 56), duration + " · " + result_hint, 15, area.size.x - 90, Color("dbb58c"))
 	label_at(area.position + Vector2(13, 87), "Материалы · есть / нужно", 16, area.size.x - 27)
@@ -3707,13 +3729,139 @@ func draw_bench_queue() -> void:
 		draw_rect(bar, Color("4a3a2f"))
 		bar.size.x *= progress
 		draw_rect(bar, Color("cda36c"))
-	draw_fitted_note(area.position + Vector2(12, 85), game.message, 14, area.size.x - 24, 21)
-	for index in 2:
+	var stock := "Запас · доски %d · слитки %d · свитки %d" % [game.planks, game.ingots, game.enchant_scrolls]
+	label_at(area.position + Vector2(12, 79), stock, 13, area.size.x - 24, Color("dbb58c"))
+	draw_fitted_note(area.position + Vector2(12, 94), game.message, 12, area.size.x - 24, 15)
+	for index in 3:
 		var button := bench_collect(index)
-		var count: int = game.finished_potions if index == 0 else game.craft_outputs.size()
+		var item := [0, 9, 5][index] as int
+		var count: int = game.finished_potions if index == 0 else game.craft_outputs.count(item)
 		panel(button)
-		item_sprite(button.position + Vector2(7, 6), 0 if index == 0 else (game.craft_outputs[0] if count > 0 else 5), Vector2(27, 27))
-		label_at(button.position + Vector2(43, 24), ("Забрать зелья · %d" if index == 0 else "Забрать вещи · %d") % count, 14, button.size.x - 47, Color("edd4ae") if count > 0 else Color("a99b91"))
+		item_sprite(button.position + Vector2(7, 6), item, Vector2(27, 27))
+		label_at(button.position + Vector2(39, 15), ["Зелья ×%d", "Плащи ×%d", "Шлемы ×%d"][index] % count, 13, button.size.x - 42, Color("edd4ae") if count > 0 else Color("a99b91"))
+		label_at(button.position + Vector2(39, 30), "Забрать" if count > 0 else "Нет готовых", 12, button.size.x - 42, Color("e6c187") if count > 0 else Color("a99b91"))
+
+func service_card(index: int, columns: int) -> Rect2:
+	var width := (expanded_canvas().size.x - 26) / columns
+	return Rect2(13 + (index % columns) * width, 192 + (index / columns) * 63, width - 7, 57)
+
+func seal_socket_card(index: int) -> Rect2:
+	return Rect2(13 + index * 149, 120, 142, 49)
+
+func service_footer(index: int) -> Rect2:
+	var canvas := expanded_canvas().size
+	return Rect2(13 + index * 197, canvas.y - 62, 187, 45)
+
+func service_card_tap(at: Vector2) -> void:
+	if not expanded_canvas().has_point(at) or bench_header(2).has_point(at):
+		ability_open = false
+	elif bench_header(0).has_point(at):
+		shop_page = -1
+	elif shop_page == 2:
+		if game.relic.is_empty():
+			if service_card(0, 2).has_point(at):
+				open_home_service(Vector2i(10, 6))
+				bench_selection[0] = 2
+		else:
+			for socket in 2:
+				if seal_socket_card(socket).has_point(at):
+					shop_socket = socket
+					game.message = ""
+			for index in Forge.ACTIONS.size():
+				if service_card(index, 2 if is_portrait() else 4).has_point(at):
+					Forge.apply(game, index, shop_socket)
+			if service_footer(0).has_point(at):
+				game.toggle_relic()
+	elif shop_page == 3:
+		for index in 3:
+			if companion_card(index).has_point(at):
+				game.message = ""
+				if not game.recruit_companion(index + 1):
+					game.message = companion_need(index + 1)
+		if service_footer(0).has_point(at):
+			game.toggle_companion()
+		if service_footer(1).has_point(at):
+			game.cycle_companion_mode()
+	refresh()
+
+func companion_card(index: int) -> Rect2:
+	var width := (expanded_canvas().size.x - 26) / 3
+	return Rect2(13 + index * width, 93, width - 6, 233)
+
+func companion_need(kind: int) -> String:
+	if kind == game.companion:
+		return "Выбран"
+	if kind in game.recruited:
+		return "Взять с собой"
+	match kind:
+		1: return "Нужно яйцо босса" if game.egg == 0 else "Приручить за яйцо"
+		2: return "После первого босса" if not game.fox_unlocked_by_progress() else "3 дерева · 8 зол."
+	return "Изучить рецепты" if not game.studied else "1 свиток чар"
+
+func draw_service_cards() -> void:
+	panel(expanded_canvas())
+	label_at(Vector2(15, 36), "Кузница печати" if shop_page == 2 else "Спутники", 20, 230)
+	for index in [0, 2]:
+		var button := bench_header(index)
+		panel(button)
+		label_at(button.position + Vector2(8, 24), "Станции" if index == 0 else "×", 14)
+	var notice := Vector2(14, expanded_canvas().size.y - 81)
+	if shop_page == 3:
+		for index in 3:
+			var kind := index + 1
+			var card := companion_card(index)
+			panel(card)
+			if game.companion == kind:
+				draw_rect(card, Color("d9b786"), false, 2)
+			var art_size := minf(94, card.size.x - 20)
+			draw_retro_cast(Rect2(card.position + Vector2((card.size.x - art_size) / 2, 12), Vector2.ONE * art_size), 33 + index, int(clock * 5) % 4)
+			draw_fitted_note(card.position + Vector2(8, 128), ["Скальный птенец", "Лис", "Светляк"][index], 18, card.size.x - 16, 32)
+			draw_fitted_note(card.position + Vector2(8, 163), ["Прикрывает героя", "Помогает атаковать", "Поддерживает магию"][index], 14, card.size.x - 16, 31)
+			draw_fitted_note(card.position + Vector2(8, 208), companion_need(kind), 14, card.size.x - 16, 23)
+		for index in 2:
+			var btn := service_footer(index)
+			panel(btn)
+			var mode: String = ["С героем" if game.companion_active and game.companion > 0 else "Дома", ["Атака", "Оборона", "Поддержка"][posmod(game.companion_mode(), 3)]][index]
+			label_at(btn.position + Vector2(7, 28), mode, 16, 172)
+	else:
+		item_sprite(Vector2(15, 53), 116, Vector2(57, 57))
+		label_at(Vector2(82, 73), "Печать хранителя", 22, 355)
+		label_at(Vector2(82, 101), "Отдельный предмет · бонус действует с любым оружием", 14, expanded_canvas().size.x - 94)
+		if game.relic.is_empty():
+			draw_wrapped(Vector2(16, 138), "Изготовьте печать на верстаке." if game.relic_blueprint else "Чертёж выдаётся за победу над боссом и возвращение через его портал.", 16, expanded_canvas().size.x - 32)
+			var go := service_card(0, 2)
+			panel(go)
+			label_at(go.position + Vector2(8, 35), "К верстаку", 17)
+		else:
+			for socket in 2:
+				var bounds := seal_socket_card(socket)
+				var gem: Array = game.relic.sockets[socket]
+				panel(bounds)
+				if socket == shop_socket:
+					draw_rect(bounds, Color("d9b786"), false, 2)
+				if not gem.is_empty():
+					item_sprite(bounds.position + Vector2(8, 8), [121, 122, ICON_RUNE_II, ICON_GEM_II][gem[0] + 2 * gem[1]], Vector2(31, 31))
+				label_at(bounds.position + Vector2(43 if not gem.is_empty() else 8, 31), "Гнездо %d" % (socket + 1), 15)
+			draw_wrapped(Vector2(318, 136), "Ур. %d · Заточка +%d" % [game.relic.level, game.relic.temper], 13, expanded_canvas().size.x - 327)
+			draw_wrapped(Vector2(318, 157), "+%d урон · +%d защита" % [game.relic_damage(), game.relic_guard()], 13, expanded_canvas().size.x - 327)
+			var captions := ["Уровень", "Заточка", "Сила · общий урон", "Ловкость · стрелы", "Мудрость · посох", "Зачарование", "Вставить руну", "Вставить камень", "Извлечь вставку", "Бонус кольчуги II"]
+			var icons := [116, 123, 2, 52, 56, 112, 121, 122, 122, 116]
+			for index in Forge.ACTIONS.size():
+				var bounds := service_card(index, 2 if is_portrait() else 4)
+				panel(bounds)
+				item_sprite(bounds.position + Vector2(5, 9), icons[index], Vector2(38, 38))
+				label_at(bounds.position + Vector2(47, 22), captions[index], 15, bounds.size.x - 51)
+				var price := relic_action_price(index)
+				if index in [6, 7]:
+					var inserted_rank: int = 2 if game.inserts[index - 6][1] > 0 else 1
+					price = "%s · +%d %s" % ["II" if inserted_rank == 2 else "I", inserted_rank, "урон" if index == 6 else "защита"]
+				label_at(bounds.position + Vector2(47, 44), price, 13, bounds.size.x - 51, Color("e6c187"))
+			var toggle := service_footer(0)
+			panel(toggle)
+			label_at(toggle.position + Vector2(8, 28), "Снять печать" if game.relic.equipped else "Надеть печать", 16)
+			var note_y := 533 if is_portrait() else 395
+			draw_fitted_note(Vector2(15, note_y), "Руна I / II: +1 / +2 урона. Камень I / II: +1 / +2 защиты. На экипировке вставки дают 4% / 8% вампиризма или уклонения.", 14, expanded_canvas().size.x - 30, 43)
+	draw_fitted_note(notice, game.message, 14, expanded_canvas().size.x - 30, 22)
 
 func draw_shop() -> void:
 	panel(Rect2(28, 146, 456, 409))
@@ -3842,7 +3990,9 @@ func draw_shop() -> void:
 
 func relic_action_price(index: int) -> String:
 	match index:
-		0: return "3 руды · 4 зол."
+		0:
+			var cost: Vector2i = game.upgrade_level_cost(game.relic.get("level", 1), true)
+			return "%d руды · %d зол." % [cost.y, cost.x]
 		1: return "1 руда · %d зол." % game.forge_temper_cost(game.relic.temper)
 		2, 3, 4: return "5 зол."
 		5: return "1 свиток"
@@ -3907,12 +4057,15 @@ func trade_stage(side: int) -> Rect2:
 func trade_entries(side: int) -> Array:
 	var entries := []
 	if side == 0:
-		for item in Economy.BUY:
+		for item in game.shop_stock():
 			entries.append([item, 0, 0])
 	else:
 		for entry in game.pack_entries():
 			entries.append([entry[0], entry[1], entry[2]])
 	return entries
+
+func trade_page_size(side: int) -> int:
+	return 8 if is_portrait() and side == 0 else TRADE_PAGE_SIZE
 
 func trade_pager(side: int, forward: bool) -> Rect2:
 	var region := trade_region(side)
@@ -3930,6 +4083,7 @@ func trade_grid_tap(at: Vector2) -> void:
 	if not expanded_canvas().has_point(at) or trade_header_button(2).has_point(at):
 		ability_open = false
 		trade_drafts = [[], []]
+		sale_basket.clear()
 		trade_pages = [0, 0]
 		refresh()
 		return
@@ -3940,7 +4094,7 @@ func trade_grid_tap(at: Vector2) -> void:
 		return
 	for side in 2:
 		var entries := trade_entries(side)
-		var last_page := maxi(0, (entries.size() - 1) / TRADE_PAGE_SIZE)
+		var last_page := maxi(0, (entries.size() - 1) / trade_page_size(side))
 		for forward in [false, true]:
 			if last_page > 0 and trade_pager(side, forward).has_point(at):
 				trade_pages[side] = clampi(trade_pages[side] + (1 if forward else -1), 0, last_page)
@@ -3953,18 +4107,27 @@ func trade_grid_tap(at: Vector2) -> void:
 			queue_redraw()
 			return
 		if trade_stage(side).has_point(at) and not draft.is_empty():
-			if game.trade(draft[0], side, draft[1]):
-				trade_drafts = [[], []]
+			if (game.trade(draft[0], 0, draft[1]) if side == 0 else game.sell_stacks(sale_basket)):
+				trade_drafts[side] = []
+				if side == 1:
+					sale_basket.clear()
 				for column in 2:
-					trade_pages[column] = mini(trade_pages[column], maxi(0, (trade_entries(column).size() - 1) / TRADE_PAGE_SIZE))
+					trade_pages[column] = mini(trade_pages[column], maxi(0, (trade_entries(column).size() - 1) / trade_page_size(column)))
 			refresh()
 			return
-		var slots := 8 if is_portrait() and side == 0 else TRADE_PAGE_SIZE
+		var slots := trade_page_size(side)
 		for slot in slots:
-			var index: int = trade_pages[side] * TRADE_PAGE_SIZE + slot
+			var index: int = trade_pages[side] * trade_page_size(side) + slot
 			if index < entries.size() and trade_slot(side, slot).has_point(at):
 				var entry: Array = entries[index]
-				trade_drafts[side] = [] if draft == entry else entry
+				if side == 0:
+					trade_drafts[side] = [] if draft == entry else entry
+				else:
+					if entry in sale_basket:
+						sale_basket.erase(entry)
+					else:
+						sale_basket.append(entry)
+					trade_drafts[side] = [] if sale_basket.is_empty() else sale_basket.back()
 				game.message = ""
 				queue_redraw()
 				return
@@ -3986,7 +4149,16 @@ func draw_trade_deal(side: int) -> void:
 	var icon_size := 37 if is_portrait() else 31
 	item_sprite(area.position + Vector2(9, 29), draft[0], Vector2(icon_size, icon_size))
 	draw_wrapped(area.position + Vector2(53, 47), Balance.ITEM_NAMES[draft[0]], 15, area.size.x - 64)
-	var block: String = game.trade_block(draft[0], side, draft[1])
+	var block: String = game.trade_block(draft[0], side, draft[1]) if side == 0 else game.sale_batch_block(sale_basket)
+	var total := 0
+	var count := 0
+	if side == 1:
+		for line in sale_basket:
+			for copy in game.stack_copies(line[0], line[1]):
+				count += 1
+				total += game.sale_price(line[0], copy)
+		if block.is_empty():
+			label_at(area.position + Vector2(10, 124 if is_portrait() else 88), "В сделке: %d шт." % count, 13, area.size.x - 24, Color("e8c588"))
 	if is_portrait():
 		var detail: String
 		if Equipment.POTIONS.has(draft[0]):
@@ -4003,7 +4175,7 @@ func draw_trade_deal(side: int) -> void:
 		var protect := trade_protect_bounds()
 		panel(protect)
 		label_at(protect.position + Vector2(8, 17), "Снять защиту" if game.protected_item(draft[0]) else "Защитить тип", 12, protect.size.x - 12)
-	var caption := ("Купить · %d зол." if side == 0 else "Продать · %d зол.") % trade_price(side, draft)
+	var caption := "Купить · %d зол." % trade_price(side, draft) if side == 0 else "Продать %d шт. · %d зол." % [count, total]
 	if block.is_empty():
 		draw_rect(action, Color("b4976d"), false, 1)
 	label_at(action.position + Vector2(10, 24), caption, 16, action.size.x - 20, Color("ffd397") if block.is_empty() else Color("ad9f97"))
@@ -4020,16 +4192,16 @@ func draw_trade_grid() -> void:
 		panel(region)
 		label_at(region.position + Vector2(10, 27), "Товары Миры" if side == 0 else "Рюкзак · %d сл." % game.pack_slots().size(), 18, region.size.x - 112)
 		var entries := trade_entries(side)
-		if entries.size() > TRADE_PAGE_SIZE:
+		if entries.size() > trade_page_size(side):
 			for forward in [false, true]:
 				var button := trade_pager(side, forward)
 				panel(button)
 				label_at(button.position + Vector2(7, 20), "›" if forward else "‹", 17)
-		var slots := 8 if is_portrait() and side == 0 else TRADE_PAGE_SIZE
+		var slots := trade_page_size(side)
 		for slot in slots:
 			var bounds := trade_slot(side, slot)
 			panel(bounds)
-			var index: int = trade_pages[side] * TRADE_PAGE_SIZE + slot
+			var index: int = trade_pages[side] * trade_page_size(side) + slot
 			if index >= entries.size():
 				continue
 			var entry: Array = entries[index]
@@ -4037,7 +4209,7 @@ func draw_trade_grid() -> void:
 			label_at(bounds.position + Vector2(4, 12), "%dз" % trade_price(side, entry), 10, bounds.size.x - 8, Color("dfbb78"))
 			if entry[2] > 1:
 				label_at(bounds.position + Vector2(4, 50), "×%d" % entry[2], 11, bounds.size.x - 8)
-			if trade_drafts[side] == entry:
+			if (trade_drafts[side] == entry if side == 0 else entry in sale_basket):
 				draw_rect(bounds, Color("ebc289"), false, 2)
 	label_at(Vector2(16, 200) if is_portrait() else Vector2(285, 82), "Сделка", 20, 280)
 	for side in 2:

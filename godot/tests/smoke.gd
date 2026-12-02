@@ -353,6 +353,33 @@ func check_pursuit_memory() -> void:
 	DirAccess.remove_absolute(game.save_path)
 	DirAccess.remove_absolute(game.save_path + ".bak")
 
+func check_home_economy() -> void:
+	var game := Model.new()
+	game.campaign_mode = true
+	game.base = true
+	game.save_path = "user://merchant-batch.dat"
+	var initial := game.shop_stock()
+	game.campaign_entry = 31
+	verify(initial.size() > 4 and game.shop_stock().size() > initial.size() and 57 in game.shop_stock(), "Merchant stock did not expand with boss progress")
+	game.banked_supplies = [16, 5]
+	var entries := game.pack_entries()
+	verify(entries.size() == 3 and entries[0] == [0, 0, 15] and entries[1] == [0, 15, 1], "Pack did not split stacks at fifteen")
+	var total := 15 * game.sale_price(0) + 5 * game.sale_price(1)
+	var before: int = game.gold
+	verify(game.sell_stacks([entries[0], entries[2]]) and game.item_count(0) == 1 and game.item_count(1) == 0 and game.gold == before + total, "Batch sale sold the wrong copies")
+	game.give_pack_item(12, game.Traits.create(game.rng))
+	verify(not game.sell_stacks(game.pack_entries()) and game.item_count(0) == 1 and game.item_count(12) == 1, "Failed sale changed the pack")
+	game.campaign_entry = 11
+	game.plots = {Vector2i.ZERO: 3}
+	game.gold = 100
+	game.ore = 100
+	var blade := game.Traits.create(game.rng)
+	blade.level = 3
+	verify(not game.Traits.apply(game, blade, 0, 2) and blade.level == 3, "Early campaign bypassed its forge limit")
+	game.campaign_entry = 21
+	var cost := game.upgrade_level_cost(3)
+	verify(game.Traits.apply(game, blade, 0, 2) and blade.level == 4 and game.gold == 100 - cost.x and game.ore == 100 - cost.y, "Forge displayed or charged the wrong progression cost")
+
 func check_settlement_redesign() -> void:
 	var game := Model.new()
 	game.save_path = "user://settlement-redesign-smoke.dat"
@@ -364,10 +391,10 @@ func check_settlement_redesign() -> void:
 	game.successful_returns = 2
 	verify(game.upgrade_building(5) and game.building_level(5) == 2 and not game.upgrade_building(5), "Warehouse upgrade did not spend once")
 	game.banked_supplies = [1, 0]
-	game.storage[0] = 5
+	game.storage[0] = 15
 	game.banked_gear = [15, 0]
-	verify(game.storage_transfer_limit(0, true) == 4 and game.move_storage(0, true, 5), "Bulk transfer ignored stack space in a full pack")
-	verify(game.item_count(0) == 5 and game.storage[0] == 1 and not game.move_storage(0, true), "Bulk transfer overfilled the pack")
+	verify(game.storage_transfer_limit(0, true) == 14 and game.move_storage(0, true, 15), "Bulk transfer ignored stack space in a full pack")
+	verify(game.item_count(0) == 15 and game.storage[0] == 1 and not game.move_storage(0, true), "Bulk transfer overfilled the pack")
 	game.banked_gear = [0, 0]
 	game.give_pack_item(12, game.Traits.create(game.rng))
 	verify(not game.trade(12, 1) and game.message.contains("защищён"), "Merchant did not explain protected item")
@@ -1456,6 +1483,7 @@ func _initialize():
 	check_opening_balance()
 	check_fifty_floors()
 	check_settlement_redesign()
+	check_home_economy()
 	check_stealth_combat()
 	check_pursuit_memory()
 	check_distinct_progression()
@@ -2917,6 +2945,12 @@ func check_scene():
 		await process_frame
 		verify(scene.get_viewport_rect().encloses(scene.expanded_transform() * scene.expanded_canvas()), "Workbench outside viewport")
 		verify(not scene.bench_card(7).intersects(scene.bench_result()) and not scene.bench_result().intersects(scene.bench_queue()), "Workbench panels overlap")
+		for index in 3:
+			verify(scene.bench_queue().encloses(scene.bench_collect(index)), "Ready product is outside workbench")
+			verify(scene.expanded_canvas().encloses(scene.companion_card(index)), "Companion preview is outside the viewport")
+		scene.show_hero(Vector2(17, 11))
+		scene.follow_camera()
+		verify((scene.camera_cell + scene.view_cells() / 2.0).is_equal_approx(Vector2(17.5, 11.5)), "Camera did not follow animated hero in this orientation")
 	root.size = original_size
 	scene.update_screen()
 	scene.shop_tap(scene.HOME_BACK.get_center())

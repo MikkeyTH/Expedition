@@ -13,7 +13,7 @@ const Equipment = preload("res://systems/equipment.gd")
 static var ITEM_NAMES: Array = ["Лечебное зелье", "Метательный нож", "Клинок рубежа", "Кольчуга", "Двуручник хранителя"] + Equipment.names()
 const ITEM_DETAILS := ["Восстанавливает до 14 HP.", "При броске наносит 6 урона цели.", "Оружейная накладка · +2 урона.", "Броня · −1 входящего урона.", "Тяжёлый меч · +4 урона."] + Equipment.DETAILS
 const PACK_CAPACITY := 16
-const STACK_LIMIT := 5
+const STACK_LIMIT := 15
 const ITEM_RARITY := ["Обычное", "Обычное", "Необычное", "Необычное", "Редкое", "Обычное", "Обычное", "Обычное", "Обычное", "Необычное", "Необычное", "Необычное", "Редкое"]
 const ITEM_POWER := {Item.BLADE: 2, Item.GREATSWORD: 4, 13: 2, 14: 3, 15: 1, 16: 5, 33: 3, 34: 4, 52: 2, 53: 4, 54: 3, 55: 6, 56: 3, 57: 5}
 

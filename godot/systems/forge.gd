@@ -13,7 +13,11 @@ static func block(game, action: int, socket: int) -> String:
 	if not game.plots.values().has(3):
 		return "Постройте кузницу для улучшения печати"
 	match action:
-		0: return game.material_block(0, 0, 4, 3)
+		0:
+			if game.campaign_mode and item.level >= game.upgrade_level_limit():
+				return "Следующий уровень печати откроется после дальнейших боссов"
+			var cost: Vector2i = game.upgrade_level_cost(item.level, true)
+			return game.material_block(0, 0, cost.x, cost.y)
 		1:
 			return "Сначала повысьте уровень печати" if item.temper >= item.level else game.material_block(0, 0, game.forge_temper_cost(item.temper), 1)
 		2, 3, 4:
@@ -42,7 +46,8 @@ static func apply(game, action: int, socket: int) -> bool:
 		return false
 	match action:
 		0:
-			if not game.pay_materials(0, 0, 4, 3): return false
+			var cost: Vector2i = game.upgrade_level_cost(item.level, true)
+			if not game.pay_materials(0, 0, cost.x, cost.y): return false
 			item.level += 1
 		1:
 			if item.temper >= item.level or not game.pay_materials(0, 0, game.forge_temper_cost(item.temper), 1): return false

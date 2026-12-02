@@ -10,7 +10,11 @@ static func block(game, item: Dictionary, action: int, kind_id := -1) -> String:
 	if not game.plots.values().has(3):
 		return "Постройте кузницу"
 	if action == 0:
-		return game.material_block(0, 0, 4, 2)
+		var level := int(item.get("level", 1))
+		if game.campaign_mode and level >= game.upgrade_level_limit():
+			return "Следующий уровень вещи откроется после дальнейших боссов"
+		var cost: Vector2i = game.upgrade_level_cost(level)
+		return game.material_block(0, 0, cost.x, cost.y)
 	if item.is_empty():
 		return "Сначала повысьте уровень вещи"
 	match action:
@@ -28,11 +32,12 @@ static func block(game, item: Dictionary, action: int, kind_id := -1) -> String:
 	return ""
 
 static func apply(game, item: Dictionary, action: int, kind_id := -1) -> bool:
-	if not game.base or not game.plots.values().has(3) or item.is_empty():
+	if not game.base or not block(game, item, action, kind_id).is_empty() or item.is_empty():
 		return false
 	match action:
 		0:
-			if not game.pay_materials(0, 0, 4, 2): return false
+			var cost: Vector2i = game.upgrade_level_cost(item.level)
+			if not game.pay_materials(0, 0, cost.x, cost.y): return false
 			item.level += 1
 		1:
 			if item.temper >= item.level or not game.pay_materials(0, 0, game.forge_temper_cost(item.temper, kind_id), 1): return false
