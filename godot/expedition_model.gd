@@ -30,6 +30,7 @@ var gold = 0
 const PORTAL_STACK_LIMIT := 3
 var portal_shipments := {}
 var portal_sent_items := {}
+var new_storage_copies := {}
 var run_report := {}
 var combat_log: Array = []
 var incoming_detail := {}
@@ -185,7 +186,7 @@ func save_game() -> Error:
 	var state := {
 		"version": SaveStore.VERSION, "campaign": campaign_mode, "campaign_entry": campaign_entry, "run_experience": run_experience, "run_contract": run_contract, "contract_progress": contract_progress, "courier_following": courier_following, "courier_cell": courier_cell, "courier_home": courier_home, "run_id": run_id, "level": level, "xp": xp, "gold": gold, "weapon": weapon,
 		"base": base, "floor_no": floor_no, "pending": pending, "scroll": scroll,
-		"portal_shipments": portal_shipments, "portal_sent_items": portal_sent_items, "run_report": run_report,
+		"portal_shipments": portal_shipments, "portal_sent_items": portal_sent_items, "new_storage_copies": new_storage_copies, "run_report": run_report,
 		"hp": hp, "hero": hero, "hero_status": hero_status, "potion_clouds": potion_clouds, "chill_skip": chill_skip, "tiles": tiles, "seen": seen, "enemies": enemies,
 		"loot": loot, "rng_state": rng.state,
 		"wood": wood, "stone": stone, "pending_wood": pending_wood,
@@ -422,6 +423,7 @@ func restore(state: Dictionary) -> bool:
 	next_route = clampi(int(state.get("next_route", 0)), 0, World.ROUTES.size() - 1)
 	highest_floor = maxi(state.floor_no, int(state.get("highest_floor", 1)))
 	portal_shipments = state.get("portal_shipments", {}) if state.get("portal_shipments") is Dictionary else {}
+	new_storage_copies = state.get("new_storage_copies", {}) if state.get("new_storage_copies") is Dictionary else {}
 	portal_sent_items = state.get("portal_sent_items", {}) if state.get("portal_sent_items") is Dictionary else {}
 	run_report = state.get("run_report", {}) if state.get("run_report") is Dictionary else {}
 	combat_log.clear()
@@ -1074,7 +1076,7 @@ func ship_portal_stacks(selection: Array) -> bool:
 			if copy in copies[entry[0]]:
 				return false
 			copies[entry[0]].append(copy)
-	var previous := [storage.duplicate(), stored_traits.duplicate(true), pack_traits.duplicate(true), accessories.duplicate(), gear.duplicate(), greatswords, potions, knives, selected_copy, portal_shipments.duplicate(), portal_sent_items.duplicate()]
+	var previous := [storage.duplicate(), stored_traits.duplicate(true), pack_traits.duplicate(true), accessories.duplicate(), gear.duplicate(), greatswords, potions, knives, selected_copy, portal_shipments.duplicate(), portal_sent_items.duplicate(), new_storage_copies.duplicate(true)]
 	var sent := 0
 	for item in copies:
 		copies[item].sort()
@@ -1082,6 +1084,9 @@ func ship_portal_stacks(selection: Array) -> bool:
 		for copy in copies[item]:
 			selected_copy = copy
 			append_trait(stored_traits, item, take_pack_item(item))
+			var marks: Array = new_storage_copies.get(item, [])
+			marks.append(int(storage.get(item, 0)))
+			new_storage_copies[item] = marks
 			storage[item] = int(storage.get(item, 0)) + 1
 			portal_sent_items[item] = int(portal_sent_items.get(item, 0)) + 1
 			sent += 1
@@ -1098,6 +1103,7 @@ func ship_portal_stacks(selection: Array) -> bool:
 		selected_copy = previous[8]
 		portal_shipments = previous[9]
 		portal_sent_items = previous[10]
+		new_storage_copies = previous[11]
 		message = "Не удалось сохранить отправку"
 		return false
 	message = "На склад отправлено: %d шт." % sent
@@ -1109,11 +1115,22 @@ func expedition_report(success: bool, earned: int) -> Dictionary:
 		var count := new_run_copies(item, true).size()
 		if count > 0:
 			finds[item] = count
+	var last_hits := []
+	if not success:
+		var recent: Array = combat.duplicate()
+		recent.reverse()
+		recent.append_array(combat_log)
+		for event in recent:
+			if not event.get("hero_hit", false):
+				continue
+			last_hits.append(event.duplicate())
+			if last_hits.size() == 3:
+				break
 	var shipped := 0
 	for count in portal_shipments.values():
 		shipped += int(count)
 	return {"id": run_id, "success": success, "depth": highest_floor, "xp": earned,
-		"gold": pending, "wood": pending_wood, "stone": pending_stone, "items": finds, "shipped": shipped, "sent_items": portal_sent_items.duplicate()}
+		"gold": pending, "wood": pending_wood, "stone": pending_stone, "items": finds, "shipped": shipped, "sent_items": portal_sent_items.duplicate(), "last_hits": last_hits}
 
 func return_base(success: bool, completed := false):
 	var earned := 0
@@ -1295,7 +1312,7 @@ func step(d:Vector2i):
 			var damage: int = maxi(1, Balance.TRAP_DAMAGE[mini(3, floor_no) - 1] - 3 * int(perks[Balance.CLEAR_VISION_PERK]) - talent_bonus("trap_guard"))
 			hp -= damage
 			combat.clear()
-			combat.append({"from": p, "to": p, "damage": damage, "style": 0, "hero_hit": true})
+			combat.append({"from": p, "to": p, "damage": damage, "style": 0, "hero_hit": true, "proc": "Плита-ловушка", "fatal": hp <= 0})
 			message = "Плита-ловушка · −%d HP" % damage
 			if hp <= 0:
 				return_base(false)
@@ -1354,34 +1371,110 @@ func pick_ground_item() -> bool:
 	save_game()
 	return true
 
+func chest_access_issue(cell: Vector2i) -> String:
+	var chest: Dictionary = chests.get(cell, {})
+	if chest.get("sealed", false) and enemies.values().any(func(enemy): return enemy.get("reliquary_guard", false)):
+		return "Сначала победите стража сокровищницы"
+	if chest.get("keyed", false) and not chest.get("unlocked", false) and not has_floor_key("chest"):
+		return "Сундук заперт · найдите ключ на этом этаже"
+	return ""
+
+func chest_profile(cell: Vector2i) -> Dictionary:
+	var chest: Dictionary = chests[cell]
+	if not chest.has("item_trait"):
+		var item: int = chest.item
+		var source := LootQuality.Source.VAULT if chest.get("sealed", false) or chest.get("vault_reward", false) else LootQuality.Source.CHEST
+		var profile := {}
+		if campaign_mode:
+			profile = LootQuality.roll_profile(rng, item, floor_no, source)
+		elif not Equipment.is_supply(item):
+			profile = Traits.create(rng)
+		if not profile.is_empty() and attributes[6] > 0 and rng.randi_range(1, 100) <= mini(30, 5 * attributes[6]):
+			profile.rank = mini(3, profile.rank + 1)
+		chest.item_trait = profile
+	return chest.item_trait
+
+func swap_chest_item(cell: Vector2i, item: int, copy: int) -> bool:
+	if base or hero != cell or not chests.has(cell) or chests[cell].get("item_taken", false) or chests[cell].opened:
+		return false
+	message = chest_access_issue(cell)
+	if not message.is_empty():
+		return false
+	if stack_copies(item, copy).size() != 1:
+		message = "Для обмена выберите предмет, занимающий свою ячейку"
+		return false
+	var chest: Dictionary = chests[cell]
+	var reward: int = chest.item
+	var profile := chest_profile(cell)
+	selected_copy = copy
+	var offered := take_pack_item(item)
+	give_pack_item(reward, profile)
+	if not chest.get("unlocked", false):
+		if chest.get("keyed", false):
+			consume_floor_key("chest")
+		chest.unlocked = true
+		if campaign_mode:
+			record_experience(3)
+		advance_contract(Contracts.Kind.SUPPLIES)
+	chest.item = item
+	chest.item_trait = offered
+	message = "Взято: %s · в сундуке: %s" % [Balance.ITEM_NAMES[reward], Balance.ITEM_NAMES[item]]
+	return true
+
+func chest_armor_comparison(item: int, profile: Dictionary) -> Dictionary:
+	var current := equipped_item_ids(base)
+	var armor_slot := 1 if item == Balance.Item.MAIL else accessory_destination(item) + 3
+	var existing: int = current.get(armor_slot, -1)
+	var old_trait: Dictionary = worn_traits().get(armor_slot, {})
+	var before: Array = current.values()
+	var after := current.duplicate()
+	after[armor_slot] = item
+	var names := []
+	var lost := []
+	var set_defense := 0
+	for pieces in Equipment.SET_BONUSES:
+		var old_count := 0
+		var new_count := 0
+		for piece in pieces:
+			old_count += int(piece in before)
+			new_count += int(piece in after.values())
+		var name := "Мшистый дозор" if 17 in pieces else "Бастион"
+		if new_count >= 3 and old_count < 3:
+			names.append(name)
+			set_defense += int(Equipment.SET_BONUSES[pieces][1])
+		if old_count >= 3 and new_count < 3:
+			lost.append(name)
+			set_defense -= int(Equipment.SET_BONUSES[pieces][1])
+	var defense: int = Equipment.base_stats(item)[1] + int(item == Balance.Item.MAIL) - Equipment.base_stats(existing)[1] - int(existing == Balance.Item.MAIL)
+	defense += set_defense
+	if armor_slot != 1:
+		for pair in [[profile, 1], [old_trait, -1]]:
+			var trait_data: Dictionary = pair[0]
+			if trait_data.is_empty():
+				continue
+			var bonus: int = int(trait_data.affix == 1) * int(trait_data.rank) + trait_data.level - 1 + trait_data.temper + int(trait_data.enchanted)
+			if not trait_data.gem.is_empty() and trait_data.gem[0] == 1:
+				bonus += 1 + int(trait_data.gem[1])
+			defense += bonus * int(pair[1])
+	return {"item": existing, "defense": defense, "set": names, "lost_set": lost}
+
 func open_floor_chest(cell: Vector2i, take_item := true, take_gold := true) -> Array[String]:
 	if not chests.has(cell) or chests[cell].opened:
 		return []
 	session_trace.action = "Сбор из сундука"
 	var chest: Dictionary = chests[cell]
 	var item: int = chest.item
-	if chest.get("sealed", false) and enemies.values().any(func(enemy): return enemy.get("reliquary_guard", false)):
-		message = "Сначала победите стража сокровищницы"
+	var blocked := chest_access_issue(cell)
+	if not blocked.is_empty():
+		message = blocked
 		return []
 	var needs_key: bool = chest.get("keyed", false) and not chest.get("unlocked", false)
-	if needs_key and not has_floor_key("chest"):
-		message = "Сундук заперт · найдите ключ на этом этаже"
-		return []
 	take_item = take_item and not chest.get("item_taken", false)
 	take_gold = take_gold and not chest.get("gold_taken", false)
 	var loot: Array[String] = []
 	if take_item:
 		var generated_profile := not chest.has("item_trait")
-		if generated_profile:
-			var source := LootQuality.Source.VAULT if chest.get("sealed", false) or chest.get("vault_reward", false) else LootQuality.Source.CHEST
-			var profile := {}
-			if campaign_mode:
-				profile = LootQuality.roll_profile(rng, item, floor_no, source)
-			elif not Equipment.is_supply(item):
-				profile = Traits.create(rng)
-			if not profile.is_empty() and attributes[6] > 0 and rng.randi_range(1, 100) <= mini(30, 5 * attributes[6]):
-				profile.rank = mini(3, profile.rank + 1)
-			chest.item_trait = profile
+		chest_profile(cell)
 		if can_take_item(item, chest.item_trait):
 			give_pack_item(item, chest.item_trait)
 			chest.item_taken = true
@@ -1719,6 +1812,14 @@ func move_storage(item: int, withdraw: bool, quantity := 1, copy := -1) -> bool:
 		if withdraw:
 			var chosen := copy if copy >= 0 else count - index - 1
 			give_pack_item(item, take_trait(stored_traits, item, count - index, chosen))
+			if new_storage_copies.has(item):
+				var marks: Array = new_storage_copies[item]
+				marks.erase(chosen)
+				for marker in marks.size():
+					if marks[marker] > chosen:
+						marks[marker] -= 1
+				if marks.is_empty():
+					new_storage_copies.erase(item)
 		else:
 			if copy >= 0:
 				selected_copy = copy
@@ -2232,7 +2333,11 @@ func turn(reset_combat := true):
 	apply_clouds_at(hero)
 	chill_skip = not chill_skip if hero_status.get("frost", 0) > 0 else false
 	var before_health: int = hp
-	hp -= status_damage(hero_status, true)
+	var status_source := "Яд и горение" if hero_status.get("poison", 0) > 0 and hero_status.get("fire", 0) > 0 else ("Горение" if hero_status.get("fire", 0) > 0 else "Яд")
+	var status_hit := status_damage(hero_status, true)
+	hp -= status_hit
+	if hp <= 0 and status_hit > 0:
+		combat.append({"from": hero, "to": hero, "damage": status_hit, "style": 0, "hero_hit": true, "proc": status_source, "fatal": true})
 	var survived: bool = hp > 0 and Turns.resolve(self)
 	for center in potion_clouds.keys():
 		potion_clouds[center].turns -= 1

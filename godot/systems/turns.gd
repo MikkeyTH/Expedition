@@ -287,6 +287,10 @@ static func patrol(game, pos: Vector2i, enemy: Dictionary) -> void:
 
 static func record_incoming(game, event: Dictionary) -> void:
 	event.merge(game.incoming_detail)
+	var attacker: Dictionary = game.enemies.get(event.from, {})
+	event.source_species = attacker.get("species", -1)
+	event.source_name = attacker.get("boss_name", "")
+	event.fatal = game.hp <= 0
 	game.combat.append(event)
 
 static func incoming(game, power: int) -> int:

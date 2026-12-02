@@ -353,6 +353,37 @@ func check_pursuit_memory() -> void:
 	DirAccess.remove_absolute(game.save_path)
 	DirAccess.remove_absolute(game.save_path + ".bak")
 
+func check_chest_swap_and_fatal_report() -> void:
+	var game := Model.new()
+	game.campaign_mode = true
+	game.save_path = "user://chest-swap.dat"
+	game.choose_class(0)
+	game.start_run()
+	game.enemies.clear()
+	game.give_pack_item(13, game.Traits.create(game.rng))
+	for item in range(17, 30):
+		game.give_pack_item(item, game.Traits.create(game.rng))
+	var cell: Vector2i = game.hero
+	var reward := game.Traits.create(game.rng)
+	var offered: Dictionary = game.pack_trait(13, 0)
+	game.chests[cell] = {"item": 55, "item_trait": reward, "opened": false, "gold": 3}
+	verify(not game.can_take_item(55, reward), "Test pack was not full")
+	verify(not game.swap_chest_item(cell, 0, 0), "Swapping a potion from a stack freed a slot")
+	verify(game.swap_chest_item(cell, 13, 0) and game.item_count(55) == 1 and game.item_count(13) == 0, "Chest could not swap a selected item")
+	verify(game.pack_trait(55, 0).uid == reward.uid and game.chests[cell].item == 13 and game.chests[cell].item_trait.uid == offered.uid, "Chest swap lost item identity")
+	verify(game.open_floor_chest(cell, false, true).size() == 1 and game.open_floor_chest(cell, false, true).is_empty(), "Swap enabled a duplicate gold claim")
+	game.save_game()
+	var restored := Model.new()
+	restored.campaign_mode = true
+	restored.save_path = game.save_path
+	restored.load_game()
+	verify(restored.chests[cell].item_trait.uid == offered.uid and restored.item_count(55) == 1, "Chest swap failed to survive reload")
+	restored.hp = 1
+	restored.hero_status.poison = 2
+	restored.turn()
+	var hits: Array = restored.run_report.get("last_hits", [])
+	verify(restored.base and not hits.is_empty() and hits[0].fatal and hits[0].proc == "Яд", "Death report missed its fatal damage source")
+
 func check_portal_shipping() -> void:
 	var game := Model.new()
 	game.campaign_mode = true
@@ -385,7 +416,7 @@ func check_portal_shipping() -> void:
 	verify(restored.portal_stack_space() == 2 and restored.storage[13] == 1, "Portal shipment did not survive reload")
 	restored.return_base(false)
 	verify(restored.run_report.get("depth") == 10 and restored.run_report.xp == 23 and restored.run_report.gold == 7 and restored.run_report.items.get(5) == 1, "Defeat report was inaccurate")
-	verify(restored.storage[13] == 1 and restored.item_count(13) == 1 and restored.item_count(5) == 0 and restored.run_report.sent_items[13] == 1, "Death did not preserve shipments or removed prior property")
+	verify(restored.storage[13] == 1 and restored.item_count(13) == 1 and restored.item_count(5) == 0 and restored.run_report.sent_items[13] == 1 and 0 in restored.new_storage_copies.get(13, []), "Death did not preserve shipments or removed prior property")
 	var impact := Balance.campaign_impact(10, 2, 4, 1, 1)
 	verify(impact.damage + impact.armor_blocked + impact.guard_blocked == impact.force, "Combat journal reduction did not reconcile with received damage")
 
@@ -1521,6 +1552,7 @@ func _initialize():
 	check_settlement_redesign()
 	check_home_economy()
 	check_portal_shipping()
+	check_chest_swap_and_fatal_report()
 	check_stealth_combat()
 	check_pursuit_memory()
 	check_distinct_progression()
@@ -2296,6 +2328,7 @@ func check_scene():
 	journal_model.enemies[bandit_cell] = {"id": 1, "kind": 2, "hp": 1}
 	journal_model.defeat_enemy(bandit_cell)
 	verify(journal_model.bestiary.get("2") == 1, "A sentinel victory failed to open the sentinel entry")
+	verify(scene.stride_frame(0.0, 0) == 1 and scene.stride_frame(1.0, 0) == 4 and scene.stride_frame(0.0, 1) == 5 and scene.stride_frame(1.0, 1) == 8, "Walking poses jumped backwards between steps")
 	# Check the pixels selected by the real renderer, including non-inventory materials.
 	var icons := {}
 	var textures := {}
@@ -2905,7 +2938,10 @@ func check_scene():
 	verify(scene.chest_open, "Chest did not open after moving on floor one")
 	var claim := InputEventMouseButton.new()
 	claim.button_index = MOUSE_BUTTON_LEFT
-	claim.position = scene.overlay_offset() + Vector2(100, 413)
+	claim.position = scene.expanded_transform() * scene.mission_button(0).get_center()
+	scene._unhandled_input(claim)
+	verify(scene.chest_open and scene.game.pending == gold_before, "Taking the item took gold too")
+	claim.position = scene.expanded_transform() * scene.mission_button(1).get_center()
 	scene._unhandled_input(claim)
 	verify(not scene.chest_open and scene.game.item_count(0) == potion_count + 1, "Floor one chest claim did not return the player to the map")
 	scene._unhandled_input(claim)
