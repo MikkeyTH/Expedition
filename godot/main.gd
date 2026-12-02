@@ -56,10 +56,50 @@ const WEAPON_ART = preload("res://art/weapons_48.png")
 const WEAPON_SPRITES := [1, 2, 4, 13, 14, 15, 16, 33, 34, 52, 53, 54, 55, 56, 57, 113, 114]
 const WEAPON_GRIPS := [
 	Vector2(13, 36), Vector2(14, 35), Vector2(13, 36), Vector2(15, 35), Vector2(16, 34),
-	Vector2(14, 35), Vector2(13, 35), Vector2(16, 34), Vector2(16, 34), Vector2(29, 26),
-	Vector2(29, 26), Vector2(21, 30), Vector2(21, 30), Vector2(20, 31), Vector2(20, 31),
-	Vector2(22, 24), Vector2(23, 24),
+	Vector2(14, 35), Vector2(13, 35), Vector2(16, 34), Vector2(16, 34), Vector2(32, 25),
+	Vector2(32, 25), Vector2(18, 30), Vector2(18, 30), Vector2(17, 33), Vector2(17, 33),
+	Vector2(24, 26), Vector2(18, 33),
 ]
+# Hand centers in native atlas pixels, indexed by pose and class.
+const HERO_GRIPS := [
+	[33, 28, 33, 28, 31, 28, 34, 28, 33, 28, 33, 28],
+	[33, 28, 32, 28, 31, 28, 33, 28, 32, 28, 32, 28],
+	[33, 27, 32, 27, 31, 27, 33, 27, 32, 27, 32, 27],
+	[33, 26, 33, 26, 31, 26, 34, 26, 33, 26, 33, 26],
+	[33, 27, 33, 27, 31, 27, 34, 27, 33, 27, 33, 27],
+	[33, 28, 33, 28, 32, 28, 34, 28, 33, 28, 33, 28],
+	[33, 27, 33, 27, 31, 27, 34, 27, 33, 27, 33, 27],
+	[33, 26, 33, 26, 31, 26, 34, 26, 33, 26, 33, 26],
+	[33, 27, 32, 27, 31, 27, 33, 27, 32, 27, 32, 27],
+	[33, 28, 32, 28, 30, 28, 33, 28, 32, 28, 32, 28],
+	[32, 28, 32, 28, 30, 28, 32, 28, 31, 28, 32, 28],
+	[33, 28, 32, 28, 30, 28, 33, 28, 32, 28, 32, 28],
+	[33, 27, 33, 27, 32, 27, 34, 27, 33, 27, 33, 27],
+	[34, 27, 34, 27, 33, 27, 35, 27, 34, 27, 34, 27],
+	[34, 27, 35, 27, 34, 27, 36, 27, 35, 27, 35, 27],
+	[34, 28, 34, 28, 32, 28, 35, 28, 34, 28, 34, 28],
+	[33, 28, 33, 28, 32, 28, 34, 28, 33, 28, 33, 28],
+	[32, 28, 32, 28, 30, 28, 32, 28, 31, 28, 32, 28],
+	[33, 28, 32, 28, 30, 28, 33, 28, 32, 28, 32, 28],
+	[33, 28, 32, 28, 31, 28, 33, 28, 32, 28, 32, 28],
+	[33, 28, 33, 28, 31, 28, 34, 28, 33, 28, 33, 28],
+	[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+]
+const HERO_KNUCKLES = preload("res://art/wardrobe_grip_48.png")
+const HERO_CAPE_BACK = preload("res://art/wardrobe_cape_back_48.png")
+const HERO_HOOD = preload("res://art/wardrobe_hood_48.png")
+const WORN_PALETTE := {
+	3: Color("c9d6e0"),
+	5: Color("b8d5ed"), 17: Color("89b273"), 18: Color("eab478"),
+	6: Color("cc9c70"), 19: Color("b35c65"), 20: Color("eadbc1"),
+	35: Color("9abb76"), 37: Color("b3c6d9"),
+	7: Color("a6bde2"), 21: Color("73d8a9"), 22: Color("d3dde6"), 36: Color("9eaf64"),
+	8: Color("c99874"), 23: Color("7bac74"), 24: Color("ab7965"), 38: Color("90b7cf"),
+	9: Color("a78ad8"), 25: Color("ec7776"), 26: Color("8ed4df"),
+	10: Color("f5db9a"), 27: Color("fbb352"), 28: Color("a28bda"), 39: Color("c5eeff"),
+	11: Color("da945d"), 29: Color("76d298"), 30: Color("f4d369"), 40: Color("abecff"),
+	12: Color("b8a2f6"), 31: Color("f3bb76"), 32: Color("a0e266"),
+}
 const MATERIAL_ART = preload("res://art/ashen_materials_96.png")
 const WARDROBE_LAYER_NAMES := ["mail", "helmet", "gloves", "greaves", "boots", "cloak", "pendant", "ring_left", "ring_right", "talisman"]
 var wardrobe_layers: Dictionary = {}
@@ -2106,52 +2146,61 @@ func weapon_sprite_index(item: int) -> int:
 func weapon_art_region(index: int) -> Rect2i:
 	return Rect2i(index % 5 * ART_TILE, (index / 5) * ART_TILE, ART_TILE, ART_TILE)
 
-func draw_weapon_sprite(at: Vector2, size: Vector2, index: int, tint: Color, facing: int) -> void:
-	draw_texture_rect_region(WEAPON_ART, Rect2(at, Vector2(size.x * facing, size.y)), weapon_art_region(index), tint)
-
-func held_gear(point: Vector2, item: int, size: float, tint: Color, frame: int, facing: int) -> void:
+func held_gear(body: Rect2, item: int, tint: Color, frame: int, facing: int, view: Transform2D) -> void:
 	var index := weapon_sprite_index(item)
-	if index < 0:
-		return
-	var grip_x: float = [0.72, 0.75, 0.70, 0.73, 0.75, 0.74][maxi(0, game.hero_class)]
-	var pivot := Vector2(grip_x, 0.61)
 	var key := pose_key(frame)
-	if key >= 9 and key <= 16:
-		var sample := float(frame - DETAILED_POSE_START) / MOTION_VARIANTS if frame >= DETAILED_POSE_START else float(frame)
-		var arc := sin((sample - 9.0) / 8.0 * PI)
-		pivot.x += arc * 0.07
-		pivot.y -= arc * 0.035
-	var image_size := size * (0.86 if item in [4, 52, 53, 54, 55, 56, 57, GearMark.BOW, GearMark.STAFF] else 0.70)
-	var grip: Vector2 = WEAPON_GRIPS[index] / ART_TILE
-	if facing < 0:
-		pivot.x = 1.0 - pivot.x
-		grip.x = 1.0 - grip.x
-	draw_weapon_sprite(point + pivot * size - grip * image_size, Vector2.ONE * image_size, index, tint, facing)
+	var hand: Array = HERO_GRIPS[key]
+	var column := maxi(0, game.hero_class) * 2
+	if index < 0 or hand[column] == 0:
+		return
+	var pivot := body.position + Vector2(hand[column] if facing > 0 else ART_TILE - hand[column], hand[column + 1]) / ART_TILE * body.size.abs()
+	var angle := 0.0
+	var scale_factor := 0.66
+	if index in [9, 10, 15]:
+		scale_factor = 0.69
+		angle = -0.10
+	elif index in [11, 12]:
+		scale_factor = 0.68
+		angle = 0.37
+	elif index in [13, 14, 16]:
+		scale_factor = 0.86
+		angle = -0.30
+	else:
+		scale_factor = 0.55 if index in [0, 5] else (0.79 if index == 2 else 0.68)
+		angle = 0.91
+		if key >= 9 and key <= 16:
+			var sample := float(frame - DETAILED_POSE_START) / MOTION_VARIANTS if frame >= DETAILED_POSE_START else float(frame)
+			var progress := clampf((sample - 9.0) / 8.0, 0.0, 1.0)
+			angle += sin(progress * PI) * (1.5 * progress - 0.90)
+	var transform := Transform2D(angle * facing, pivot).scaled_local(Vector2(facing, 1))
+	draw_set_transform_matrix(view * transform)
+	var size := Vector2.ONE * body.size.y * scale_factor
+	draw_texture_rect_region(WEAPON_ART, Rect2(-WEAPON_GRIPS[index] / ART_TILE * size, size), weapon_art_region(index), tint)
+	draw_set_transform_matrix(view)
 
-func draw_equipped_hero(point: Vector2, size: float, frame: int, tint := Color.WHITE, facing := 1) -> void:
+func draw_equipped_hero(point: Vector2, size: float, frame: int, tint := Color.WHITE, facing := 1, view := Transform2D.IDENTITY) -> void:
 	var kind := maxi(0, game.hero_class)
 	var source := Rect2(kind * ART_TILE, pose_key(frame) * ART_TILE, ART_TILE, ART_TILE)
 	var body := pose_bounds(Rect2(point, Vector2(size * facing, size)), frame)
+	var cloak := wardrobe_item(7)
+	if cloak != GearMark.EMPTY:
+		draw_texture_rect_region(HERO_CAPE_BACK, body, source, WORN_PALETTE.get(cloak, Color.WHITE) * tint)
 	draw_texture_rect_region(RETRO_HEROES, body, source, tint)
-	# These pose-specific overlays use the same pixel grid and facing as the body.
-	var slots := [7, 2, 5, 6, 3, 4, 8, 9, 10, 11, 12]
-	var layers := [5, 0, 3, 4, 1, 2, 6, 7, 8, 9, 9]
-	var colors := [Color("87749e"), Color("a0aebd"), Color("91a0a3"), Color("b88a64"),
-		Color("9aa9ab"), Color("a58363"), Color("edcb79"), Color("d8ad73"), Color("b7bbdf"), Color("9dd5c4"), Color("9cc6e6")]
+	# Paint clothing from the back toward the hands on the same pose grid.
+	var slots := [7, 5, 6, 2, 3, 8, 11, 12, 4, 9, 10]
+	var layers := [5, 3, 4, 0, 1, 6, 9, 9, 2, 7, 8]
+	var weapon := wardrobe_item(0)
 	for index in slots.size():
+		if index == 8:
+			held_gear(body, weapon, tint, frame, facing, view)
+			if weapon_sprite_index(weapon) >= 0:
+				draw_texture_rect_region(HERO_KNUCKLES, body, source, tint)
 		var item := wardrobe_item(slots[index])
 		if item == GearMark.EMPTY:
 			continue
-		var texture := wardrobe_layer_texture(layers[index])
-		if texture == null:
-			continue
-		var layer_color: Color = colors[index]
-		if item in [17, 21, 23, 35, 36]:
-			layer_color = Color("9db285")
-		elif item in [18, 25, 30]:
-			layer_color = Color("d3a374")
-		draw_texture_rect_region(texture, body, source, layer_color * tint)
-	held_gear(body.position, wardrobe_item(0), body.size.y, tint, frame, facing)
+		var texture := HERO_HOOD if item == 17 else wardrobe_layer_texture(layers[index])
+		if texture != null:
+			draw_texture_rect_region(texture, body, source, WORN_PALETTE.get(item, Color.WHITE) * tint)
 
 func wardrobe_layer_texture(layer: int) -> Texture2D:
 	if not wardrobe_layers.has(layer):
@@ -2179,7 +2228,7 @@ func draw_wardrobe() -> void:
 	soft_mask(outfit.grow(-9), true)
 	var character := maxi(0, game.hero_class)
 	label_at(Vector2(189, 173), Balance.CLASSES[character], 17, 130)
-	draw_equipped_hero(Vector2(200, 176), 110, 0)
+	draw_equipped_hero(Vector2(197, 176), 110, 0, Color.WHITE, 1, inventory_transform())
 	label_at(Vector2(189, 291), "HP %d/%d · ур. %d" % [game.hp, game.max_hp(), game.level], 13, 130)
 	label_at(Vector2(189, 305), "Мана %d/%d · урон %d" % [game.mana, game.max_mana(), game.attack_power()], 12, 130)
 	for slot in VISIBLE_GEAR:
@@ -3038,7 +3087,7 @@ func world_sprite(point: Vector2, index: int, row: int, size := Vector2(32, 32),
 func hero_sprite(point: Vector2, index: int, pose: int, size: Vector2, tint := Color.WHITE):
 	draw_texture_rect_region(RETRO_HEROES, Rect2(point.round(), size), Rect2(index * ART_TILE, pose * ART_TILE, ART_TILE, ART_TILE), tint)
 
-func pixel_sprite(point: Vector2, kind: int, moving := false, pose := 0, tint := Color.WHITE, facing := 1):
+func pixel_sprite(point: Vector2, kind: int, moving := false, pose := 0, tint := Color.WHITE, facing := 1, view := Transform2D.IDENTITY):
 	soft_mask(Rect2(point + Vector2(0, 22), Vector2(32, 12)))
 	if pose == 0 and moving:
 		if kind == 4:
@@ -3049,7 +3098,7 @@ func pixel_sprite(point: Vector2, kind: int, moving := false, pose := 0, tint :=
 	if kind != 4:
 		draw_retro_cast(Rect2(point, Vector2(32 * facing, 32)), [36, 41, 30, 42][kind], pose, tint)
 	else:
-		draw_equipped_hero(point + Vector2((TILE - MAP_HERO_SIZE) * 0.5, 30 - MAP_HERO_SIZE * 119.0 / 128.0), MAP_HERO_SIZE, pose, tint, hero_facing)
+		draw_equipped_hero(point + Vector2((TILE - MAP_HERO_SIZE) * 0.5, 30 - MAP_HERO_SIZE * 119.0 / 128.0), MAP_HERO_SIZE, pose, tint, hero_facing, view)
 
 const MOTION_VARIANTS := 3
 const DETAILED_POSE_START := 64
@@ -5584,7 +5633,7 @@ func draw_cave_home() -> void:
 		station_icon(at + Vector2(23, -3), entry[3], 12)
 	torch(Vector2(OLD_TOWN_ORIGIN + Vector2i(5, 4) * TILE), 0.0)
 	torch(Vector2(OLD_TOWN_ORIGIN + Vector2i(9, 4) * TILE), 2.0)
-	pixel_sprite(Vector2(OLD_TOWN_ORIGIN) + hero_display * TILE, 4, sliding)
+	pixel_sprite(Vector2(OLD_TOWN_ORIGIN) + hero_display * TILE, 4, sliding, 0, Color.WHITE, 1, town_view())
 	draw_set_transform(Vector2.ZERO)
 
 func draw_town():
@@ -5651,7 +5700,7 @@ func draw_town():
 		var role: int = game.plots[cell]
 		if role in [0, 1, 4]:
 			draw_worker(building_bounds(cell).position + Vector2(51, 53), role)
-	pixel_sprite(Vector2(OLD_TOWN_ORIGIN) + hero_display * TILE, 4, sliding)
+	pixel_sprite(Vector2(OLD_TOWN_ORIGIN) + hero_display * TILE, 4, sliding, 0, Color.WHITE, 1, town_view())
 	var mira := merchant_position()
 	pixel_sprite(mira, 2, true)
 	npc_marker(mira + Vector2(12, -14), "Мира", true)
@@ -6223,7 +6272,7 @@ func draw_dungeon():
 		var facing := -1.0 if game.courier_cell.x < game.courier_previous.x else 1.0
 		if ren.distance_to(hero_render) > 0.05:
 			draw_courier(ren_at + Vector2(1, -2 + sin(clock * 4) * 0.4), 36, facing, stride_frame(phase, 1 - step_foot) if trailing else 0)
-	pixel_sprite(hero_at, 4, sliding, hero_pose, tint)
+	pixel_sprite(hero_at, 4, sliding, hero_pose, tint, 1, Transform2D(0.0, Vector2.ONE * dungeon_scale, 0.0, map_origin() * (1.0 - dungeon_scale)))
 	if not game.base:
 		draw_class_feedback(hero_at, hero_pose)
 	if in_cover:
