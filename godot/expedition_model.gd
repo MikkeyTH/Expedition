@@ -792,14 +792,17 @@ func read_floor_features(record: Dictionary) -> void:
 			var old_depth := int(record.get("floor_no", floor_no))
 			var old_level := mini(int(record.get("level", level)), 8 + old_depth / 2) + maxi(0, (old_depth - 3) / 2)
 			enemy.max_hp = maxi(enemy.hp, Balance.enemy_stats(enemy.kind, old_level, mini(3, old_depth)).x)
-		if campaign_mode and enemy.get("balance_revision", 0) < Balance.CAMPAIGN_BALANCE_REVISION:
+		var species: int = enemy.get("species", -1)
+		var early_enemy := species == Depths.RAT or (int(record.get("floor_no", floor_no)) <= 4 and species == Depths.BANDIT)
+		var revision := Balance.EARLY_ENEMY_BALANCE_REVISION if early_enemy else Balance.CAMPAIGN_BALANCE_REVISION
+		if campaign_mode and enemy.get("balance_revision", 0) < revision:
 			var depth := int(record.get("floor_no", floor_no))
 			var stats := Balance.campaign_enemy_stats(enemy.kind, depth, enemy.get("elite", false), enemy.get("reliquary_guard", false), enemy.get("species", -1))
 			var fraction := float(enemy.hp) / maxf(1.0, float(enemy.max_hp))
 			enemy.hp = clampi(ceili(stats.x * fraction), 1, stats.x)
 			enemy.max_hp = stats.x
 			enemy.damage = stats.y
-			enemy.balance_revision = Balance.CAMPAIGN_BALANCE_REVISION
+			enemy.balance_revision = revision
 	features = record.get("features", {}) if record.get("features") is Dictionary else {}
 	branch = record.get("branch", false) == true
 	ground_traits = record.get("ground_traits", {})
@@ -1865,6 +1868,7 @@ func skip_chilled_action() -> bool:
 
 func normal_attack_damage(power: int, style: int) -> int:
 	var damage := Balance.attack_damage(power, style != 0, hero_class, 0)
+	damage += int(campaign_mode and style == 2 and hero_class == 2)
 	damage += talent_bonus(["melee", "ranged", "magic"][style])
 	damage += specialization_bonus(["melee", "arrow", "staff"][style])
 	damage += int(attributes[style if style < 2 else 3])

@@ -26,6 +26,9 @@ const STAFF_REWARDS := [56, 57]
 static func reward_choices(depth: int, hero_class: int, run_id: String) -> Array[int]:
 	var tier := int(depth >= 12)
 	var roll := (run_id + "/hunt/" + str(depth)).hash()
+	if depth <= 4:
+		var starting_weapon := {1: 52, 2: 56}.get(hero_class, 2) as int
+		return [[3, 5, 7, 8][posmod(roll, 4)], starting_weapon]
 	var armor: Array = ARMOR_REWARDS[tier]
 	var weapons: Array = WEAPON_REWARDS[tier]
 	if hero_class == 1:

@@ -119,6 +119,7 @@ static func campaign_leech_limit(max_health: int) -> int:
 const Depths = preload("res://systems/depths.gd")
 
 const CAMPAIGN_BALANCE_REVISION := 3
+const EARLY_ENEMY_BALANCE_REVISION := 4
 const CAMPAIGN_PROC_CAPS := {"dodge": 32, "leech": 38, "stun": 22, "freeze": 20}
 
 static func campaign_enemy_stats(kind: int, floor_no: int, elite: bool, vault_guard: bool, species := -1) -> Vector2i:
@@ -127,7 +128,9 @@ static func campaign_enemy_stats(kind: int, floor_no: int, elite: bool, vault_gu
 	var health := 13 + floor_no * 6 / 5 + kind * 2 + floor_no / 10
 	var damage := 2 + floor_no / 7 + int(kind != 1) + floor_no / 24
 	if species == Depths.RAT:
-		return Vector2i(8 + floor_no, 2)
+		return Vector2i(mini(20, 18 + floor_no), 2)
+	if floor_no <= 4 and species == Depths.BANDIT:
+		health += 5
 	if elite:
 		health += 5 + health / 4
 		damage += 1

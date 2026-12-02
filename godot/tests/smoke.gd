@@ -407,6 +407,30 @@ func check_settlement_redesign() -> void:
 	DirAccess.remove_absolute(game.save_path)
 	DirAccess.remove_absolute(game.save_path + ".bak")
 
+func check_opening_balance() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 419
+	var quality := Model.LootQuality
+	for depth in range(1, 5):
+		for source in [quality.Source.FLOOR, quality.Source.CHEST, quality.Source.VAULT, quality.Source.ELITE]:
+			for sample in 60:
+				var item: int = quality.roll_item(rng, depth, source)
+				verify(item in quality.EARLY_GEAR or item in quality.EARLY_SUPPLIES, "Advanced gear appeared on a starting floor")
+				var profile: Dictionary = quality.roll_profile(rng, item, depth, source, str(sample))
+				verify(profile.is_empty() or profile.rank == 1, "Early gear rolled a strong affix")
+	for hero_class in 6:
+		var game := Model.new()
+		game.campaign_mode = true
+		game.save_path = "user://opening-%d.dat" % hero_class
+		game.choose_class(hero_class)
+		game.start_run()
+		var style := hero_class if hero_class in [1, 2] else 0
+		var damage := game.normal_attack_damage(game.attack_power(), style)
+		for depth in [1, 2]:
+			var health := Balance.campaign_enemy_stats(0, depth, false, false, game.Depths.RAT).x
+			var hits := ceili(float(health) / damage)
+			verify(hits in [3, 4], "Wrong starting hits to kill for class %d on floor %d: %d" % [hero_class, depth, hits])
+
 func check_campaign_loot_quality() -> void:
 	var quality := Model.LootQuality
 	for source in [quality.Source.FLOOR, quality.Source.CHEST, quality.Source.VAULT, quality.Source.ELITE]:
@@ -1257,7 +1281,7 @@ func check_optional_hunts() -> void:
 	game.base = false
 	game.generate(35)
 	var mouse: Dictionary = game.enemies.values().filter(func(enemy): return enemy.species == depths.RAT)[0]
-	verify(mouse.hp == 10 and mouse.max_hp == mouse.hp and mouse.damage == 2, "Early mouse did not receive its introductory stats")
+	verify(mouse.hp == 20 and mouse.max_hp == mouse.hp and mouse.damage == 2, "Early mouse did not receive its introductory stats")
 	var giver: Vector2i = Hunts.npc_cell(game.features, "hunt_offer")
 	var site: Vector2i = Hunts.npc_cell(game.features, "hunt_site")
 	game.hero = giver
@@ -1402,6 +1426,7 @@ func _initialize():
 	check_bell_does_not_unlock_vaults()
 	check_deep_loot()
 	check_campaign_loot_quality()
+	check_opening_balance()
 	check_fifty_floors()
 	check_settlement_redesign()
 	check_stealth_combat()
