@@ -106,7 +106,8 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 	var zone := Depths.zone(Campaign.local_floor(floor_no) if campaign else floor_no)
 	if campaign:
 		zone = posmod(zone + Campaign.region(floor_no) * 7, Depths.ZONES.size())
-	var reliquary := deep and floor_no % 3 == 1
+	var reliquary := deep and floor_no % 3 == 1 and (not campaign or floor_no >= 4)
+	var roster := Depths.campaign_roster(floor_no) if campaign else []
 	var room_kind: String = ["Караульная", "Затопленная кладовая", "Зал хранителя"][tier - 1] if route == World.Route.CAVERNS else World.biome(route, floor_no)
 	if deep:
 		room_kind = "Запечатанная сокровищница" if reliquary else Depths.ZONES[zone]
@@ -222,7 +223,7 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 		chests[chest_pos].sealed = true
 		chests[chest_pos].item = LootQuality.roll_item(rng, floor_no, LootQuality.Source.VAULT) if campaign else roll_item(rng, [4, 9, 11, 12])
 		var sentry: Vector2i = special.get_center() + Vector2i(-1, 1)
-		var guardian_species := zone * 2 + 1
+		var guardian_species: int = (Depths.BRIGAND if floor_no == 4 else roster[1]) if campaign else zone * 2 + 1
 		add_enemy(enemies, sentry, Depths.role(guardian_species), floor_no, level, run_id)
 		enemies[sentry].species = guardian_species
 		enemies[sentry].behavior = Depths.behavior(guardian_species)
@@ -266,13 +267,13 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 		cells[i] = cells[j]
 		cells[j] = cell
 	var enemy_limit := 5 + tier * 2 + (2 if branch else 0) + (4 if campaign else 0)
-	if campaign and floor_no <= 3:
-		enemy_limit -= 2
+	if campaign and floor_no <= 6:
+		enemy_limit = 5 + floor_no + int(branch) * 2
 	for pos in cells:
 		if pos.distance_to(exit_pos) < 5 or pos == stairs or enemies.has(pos) or chests.has(pos) or traps.has(pos) or features.has(pos):
 			continue
 		if enemies.size() < enemy_limit and not arena.has(pos):
-			var species := zone * 2 + enemies.size() % 2
+			var species: int = roster[enemies.size() % roster.size()] if campaign else zone * 2 + enemies.size() % 2
 			add_enemy(enemies, pos, Depths.role(species) if deep else enemies.size() % 3, floor_no, level, run_id)
 			if deep:
 				enemies[pos].species = species

@@ -3,6 +3,7 @@ extends RefCounted
 const VERSION := 2
 const Balance = preload("res://systems/balance.gd")
 const Dungeon = preload("res://systems/dungeon.gd")
+const Depths = preload("res://systems/depths.gd")
 
 static func read_raw(path: String) -> Dictionary:
 	var file := FileAccess.open(path, FileAccess.READ)
@@ -90,7 +91,7 @@ static func valid_floor(record: Dictionary, require_terrain: bool) -> bool:
 			return false
 		if enemy.has("shot_target") and (not enemy.shot_target is Vector2i or not record.get("tiles", {}).has(enemy.shot_target)):
 			return false
-		if enemy.has("species") and (not enemy.species is int or enemy.species < 0 or enemy.species >= 34):
+		if enemy.has("species") and (not enemy.species is int or enemy.species < 0 or enemy.species >= Depths.species_count()):
 			return false
 		if enemy.kind not in [0, 1, 2, 3] or enemy.hp <= 0:
 			return false

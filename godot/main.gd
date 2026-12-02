@@ -46,6 +46,7 @@ const WARDROBE_LAYER_NAMES := ["mail", "helmet", "gloves", "greaves", "boots", "
 var wardrobe_layers: Dictionary = {}
 const RETRO_HEROES = preload("res://art/retro_heroes_48.png")
 const RETRO_CAST = preload("res://art/retro_cast_48.png")
+const CAVE_MOUSE = preload("res://art/cave_mouse_48.png")
 const RETRO_ENEMIES = preload("res://art/retro_enemies_48.png")
 const RETRO_ROOMS = preload("res://art/retro_rooms_48.png")
 const WALK_FRAMES := 8
@@ -3363,7 +3364,11 @@ func draw_boss_hud() -> void:
 
 func enemy_sprite(bounds: Rect2, kind: int, species := -1, tint := Color.WHITE, facing := 1, pose := 0) -> void:
 	bounds.size.x *= facing
-	if species >= 0 and species < 6:
+	if species == Depths.RAT:
+		draw_texture_rect_region(CAVE_MOUSE, bounds, Rect2(pose * ART_TILE, 0, ART_TILE, ART_TILE), tint)
+	elif species >= Depths.BANDIT:
+		draw_retro_cast(bounds, [40, 41, 31][species - Depths.BANDIT], pose, tint)
+	elif species >= 0 and species < 6:
 		draw_texture_rect_region(RETRO_ENEMIES, bounds, Rect2(species * ART_TILE, pose * ART_TILE, ART_TILE, ART_TILE), tint)
 	else:
 		var index := species - 4 if species >= 6 else 36 + clampi(kind, 0, 3)
@@ -3383,11 +3388,11 @@ func bestiary_tap(at: Vector2) -> void:
 	elif Rect2(47, 514, 77, 34).has_point(at):
 		bestiary_page = maxi(0, bestiary_page - 1)
 	elif Rect2(388, 514, 77, 34).has_point(at):
-		bestiary_page = mini(5, bestiary_page + 1)
+		bestiary_page = mini((Bestiary.KEYS.size() + Depths.species_count() - 1) / 7, bestiary_page + 1)
 	else:
 		for row in range(7):
 			var index := bestiary_page * 7 + row
-			if index < Bestiary.KEYS.size() + Depths.SPECIES.size() * 2 and bestiary_row(row).has_point(at) and game.bestiary.get(bestiary_key(index), 0) > 0:
+			if index < Bestiary.KEYS.size() + Depths.species_count() and bestiary_row(row).has_point(at) and game.bestiary.get(bestiary_key(index), 0) > 0:
 				bestiary_entry = index
 				break
 
@@ -3397,7 +3402,7 @@ func draw_bestiary() -> void:
 	if bestiary_entry < 0:
 		for row in range(7):
 			var index := bestiary_page * 7 + row
-			if index >= Bestiary.KEYS.size() + Depths.SPECIES.size() * 2:
+			if index >= Bestiary.KEYS.size() + Depths.species_count():
 				break
 			var bounds := bestiary_row(row)
 			var total: int = game.bestiary.get(bestiary_key(index), 0)
@@ -3412,7 +3417,7 @@ func draw_bestiary() -> void:
 		panel(Rect2(388, 514, 77, 34))
 		label_at(Vector2(69, 538), "‹", 23)
 		label_at(Vector2(409, 538), "›", 23)
-		label_at(Vector2(229, 538), "%d / 6" % (bestiary_page + 1), 16)
+		label_at(Vector2(229, 538), "%d / %d" % [bestiary_page + 1, (Bestiary.KEYS.size() + Depths.species_count() + 6) / 7], 16)
 	else:
 		bestiary_sprite(Vector2(48, 211), bestiary_entry, 86)
 		draw_wrapped(Vector2(147, 223), bestiary_name(bestiary_entry), 22, 310)
@@ -3421,10 +3426,12 @@ func draw_bestiary() -> void:
 			var entry: Array = Bestiary.ENTRIES[bestiary_entry]
 			draw_wrapped(Vector2(48, 318), entry[1], 18, 410)
 			draw_wrapped(Vector2(48, 395), entry[2], 18, 410, Color("ead096"))
+		elif bestiary_entry - Bestiary.KEYS.size() >= Depths.RAT:
+			var species := bestiary_entry - Bestiary.KEYS.size()
+			draw_wrapped(Vector2(48, 318), Depths.EARLY_NOTES[species - Depths.RAT], 18, 410)
 		else:
 			var species := bestiary_entry - Bestiary.KEYS.size()
-			var zone: int = species / 2
-			draw_wrapped(Vector2(48, 318), "%s · этажи %d–%d" % [Depths.ZONES[zone], zone * 3 + 1, mini(zone * 3 + 3, 50)], 18, 410)
+			draw_wrapped(Vector2(48, 318), Depths.ZONES[species / 2], 18, 410)
 			var tips := ["Подходит для внезапной атаки со спины.", "Дальнобойный заклинатель замечает вас через открытые проходы.", "Уходите с линии удара при замахе.", "Устойчив к стрелам и ножам. Попробуйте ближний бой.", "Забирает 1 ману при попадании.", "Спрячьтесь за углом, чтобы сбить преследование."]
 			draw_wrapped(Vector2(48, 393), tips[Depths.behavior(species)], 17, 410, Color("ead096"))
 		panel(Rect2(47, 498, 155, 44))
@@ -5206,7 +5213,7 @@ func draw_dungeon():
 			var marker := sprite_at + Vector2(16, -3)
 			draw_polyline(PackedVector2Array([marker + Vector2(-4, -3), marker, marker + Vector2(4, -3)]), Color("e8cc89"), 2.0)
 		if game.enemies[pos].get("hunt_target", false):
-			label_at(sprite_at + Vector2(-17, -15), Hunts.order(game.floor_no)[1], 11, 110, Color("f1d491"))
+			label_at(sprite_at + Vector2(-17, -15), Hunts.order(game.floor_no, species)[1], 11, 110, Color("f1d491"))
 		if game.enemies[pos].has("boss_name"):
 			label_at(sprite_at + Vector2(-20, -15), game.enemies[pos].boss_name, 11, 100)
 		var enemy: Dictionary = game.enemies[pos]

@@ -12,6 +12,12 @@ const ORDERS := [
 	["Рудокоп Орн", "Сумеречный бегун", "Первый удар бегуна после перемещения сильнее. Встречай его из укрытия.", 2, 5, 30, 15],
 ]
 
+const Depths = preload("res://systems/depths.gd")
+const EARLY_ORDERS := {
+	2: ["Ловчая Тая", "Рыжий главарь", "Увидишь замах — отойди и ударь после промаха.", 2, 2, 40, Depths.BRIGAND],
+	4: ["Кузнец Бран", "Лучник Рыжей шайки", "Укройся за стеной или закрытой дверью, когда лучник возьмёт цель.", 1, 1, 31, Depths.ARCHER],
+}
+
 const ARMOR_REWARDS := [[3, 17, 21, 23], [18, 22, 24, 25, 26]]
 const WEAPON_REWARDS := [[2, 13, 14, 15, 34], [4, 16, 33, 34]]
 const RANGED_REWARDS := [[52, 54], [53, 55]]
@@ -30,7 +36,9 @@ static func reward_choices(depth: int, hero_class: int, run_id: String) -> Array
 static func on_floor(depth: int) -> bool:
 	return depth >= 2 and depth % 2 == 0
 
-static func order(depth: int) -> Array:
+static func order(depth: int, species := -1) -> Array:
+	if EARLY_ORDERS.has(depth) and (species == -1 or EARLY_ORDERS[depth][6] == species):
+		return EARLY_ORDERS[depth]
 	return ORDERS[posmod(depth / 2 - 1, ORDERS.size())]
 
 static func was_placed(features: Dictionary) -> bool:

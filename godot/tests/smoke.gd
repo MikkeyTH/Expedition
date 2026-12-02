@@ -1106,12 +1106,25 @@ func check_audio_streams() -> void:
 	playback.stop()
 
 func check_optional_hunts() -> void:
+	var depths = preload("res://systems/depths.gd")
 	var Hunts = preload("res://systems/hunts.gd")
 	var rng := RandomNumberGenerator.new()
 	var dungeon = preload("res://systems/dungeon.gd")
 	for depth in range(1, 151):
 		rng.seed = depth * 13
 		var floor: Dictionary = dungeon.generate(rng, Vector2i(2, 3), Vector2i(34, 24), depth, 2, "hunt-test", 0, false, true)
+		var species_found := {}
+		for enemy: Dictionary in floor.enemies.values():
+			if enemy.kind == 3 or enemy.get("reliquary_guard", false):
+				continue
+			species_found[enemy.species] = true
+			verify(enemy.get("aimed_shot", false) == (enemy.kind == 1), "Incorrect ranged warning on campaign floor %d" % depth)
+		for species in depths.campaign_roster(depth):
+			verify(species_found.has(species), "Campaign floor %d did not spawn its complete roster" % depth)
+		if depth <= 2:
+			verify(species_found.size() == 2 and species_found.has(depths.RAT) and species_found.has(depths.BANDIT), "First floors contain advanced enemies")
+		if depth >= 51:
+			verify(species_found.keys().all(func(species): return species < depths.RAT and species >= (20 if depth >= 101 else 14)), "Deep region reused beginner enemies")
 		var giver: Vector2i = Hunts.npc_cell(floor.features, "hunt_offer")
 		var site: Vector2i = Hunts.npc_cell(floor.features, "hunt_site")
 		verify((giver.x >= 0) == (depth % 2 == 0), "Hunt missing on scheduled floor or present on odd floor")
@@ -1124,11 +1137,14 @@ func check_optional_hunts() -> void:
 	game.floor_no = 2
 	game.base = false
 	game.generate(35)
+	var mouse: Dictionary = game.enemies.values().filter(func(enemy): return enemy.species == depths.RAT)[0]
+	verify(mouse.hp == 10 and mouse.max_hp == mouse.hp and mouse.damage == 2, "Early mouse did not receive its introductory stats")
 	var giver: Vector2i = Hunts.npc_cell(game.features, "hunt_offer")
 	var site: Vector2i = Hunts.npc_cell(game.features, "hunt_site")
 	game.hero = giver
 	verify(game.resolve_encounter(Hunts.ENCOUNTER, 1) and game.features[giver] == "hunt_offer", "Declining removed a quest")
 	verify(game.resolve_encounter(Hunts.ENCOUNTER, 0) and game.enemies[site].hunt_target, "Hunt acceptance did not spawn a marked target")
+	verify(game.enemies[site].species == depths.BRIGAND, "First hunt did not spawn the bandit chief")
 	var restored := Model.new()
 	restored.campaign_mode = true
 	restored.save_path = game.save_path

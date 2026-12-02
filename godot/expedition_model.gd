@@ -794,7 +794,7 @@ func read_floor_features(record: Dictionary) -> void:
 			enemy.max_hp = maxi(enemy.hp, Balance.enemy_stats(enemy.kind, old_level, mini(3, old_depth)).x)
 		if campaign_mode and enemy.get("balance_revision", 0) < Balance.CAMPAIGN_BALANCE_REVISION:
 			var depth := int(record.get("floor_no", floor_no))
-			var stats := Balance.campaign_enemy_stats(enemy.kind, depth, enemy.get("elite", false), enemy.get("reliquary_guard", false))
+			var stats := Balance.campaign_enemy_stats(enemy.kind, depth, enemy.get("elite", false), enemy.get("reliquary_guard", false), enemy.get("species", -1))
 			var fraction := float(enemy.hp) / maxf(1.0, float(enemy.max_hp))
 			enemy.hp = clampi(ceili(stats.x * fraction), 1, stats.x)
 			enemy.max_hp = stats.x
@@ -2019,7 +2019,7 @@ func defeat_enemy(target: Vector2i, style := -1) -> void:
 		var giver := Hunts.npc_cell(features, "hunt_active")
 		if giver.x >= 0:
 			features[giver] = "hunt_done"
-		message = "%s повержен · вернитесь за наградой" % Hunts.order(floor_no)[1]
+		message = "%s повержен · вернитесь за наградой" % Hunts.order(floor_no, enemy.get("species", -1))[1]
 
 func record_experience(amount: int) -> void:
 	if talent_bonus("xp") > 0:
@@ -2263,6 +2263,11 @@ func hunt_rewards() -> Array[int]:
 
 func hunt_dialogue() -> Array:
 	var order := Hunts.order(floor_no)
+	if features.get(hero) == "hunt_active":
+		for enemy: Dictionary in enemies.values():
+			if enemy.get("hunt_target", false):
+				order = Hunts.order(floor_no, enemy.get("species", -1))
+				break
 	match features.get(hero, ""):
 		"hunt_active":
 			return ["Цель: %s. Она где-то на этом этаже. %s" % [order[1], order[2]], ["Закрыть"]]

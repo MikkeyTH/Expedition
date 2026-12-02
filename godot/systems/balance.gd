@@ -116,14 +116,18 @@ static func campaign_leech_limit(max_health: int) -> int:
 	return maxi(4, max_health * 8 / 100)
 
 # Campaign enemies scale with depth so gaining levels still makes a floor easier.
+const Depths = preload("res://systems/depths.gd")
+
 const CAMPAIGN_BALANCE_REVISION := 3
 const CAMPAIGN_PROC_CAPS := {"dodge": 32, "leech": 38, "stun": 22, "freeze": 20}
 
-static func campaign_enemy_stats(kind: int, floor_no: int, elite: bool, vault_guard: bool) -> Vector2i:
+static func campaign_enemy_stats(kind: int, floor_no: int, elite: bool, vault_guard: bool, species := -1) -> Vector2i:
 	if kind == 3:
 		return Vector2i(55 + 4 * floor_no + floor_no / 8, 6 + floor_no / 6 + floor_no / 24)
 	var health := 13 + floor_no * 6 / 5 + kind * 2 + floor_no / 10
 	var damage := 2 + floor_no / 7 + int(kind != 1) + floor_no / 24
+	if species == Depths.RAT:
+		return Vector2i(8 + floor_no, 2)
 	if elite:
 		health += 5 + health / 4
 		damage += 1
