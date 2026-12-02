@@ -36,10 +36,10 @@ func update(game) -> void:
 	for y in range(height):
 		for x in range(width):
 			var cell := Vector2i(x - 1, y - 1)
-			var distance: float = game.hero.distance_to(cell)
 			var alpha := 0.98
 			if game.seen.has(cell):
-				if game.visible(cell):
+				if game.visible(cell, radius):
+					var distance: float = game.hero.distance_to(cell)
 					alpha = lerpf(0.015 + depth_shade, 0.31 + depth_shade * 0.45, smoothstep(1.0, float(radius) + 0.5, distance))
 				else:
 					alpha = 0.59
@@ -61,11 +61,15 @@ func update(game) -> void:
 		var pixel := y * image_width * 4 + 3
 		for x in range(image_width):
 			var column := x_columns[x]
-			var tx := x_weights[x]
 			var a := lights[row + column]
 			var b := lights[row + column + 1]
 			var c := lights[row + width + column]
 			var d := lights[row + width + column + 1]
+			if a == b and a == c and a == d:
+				samples[pixel] = 255 if a >= 0.97 else roundi(a * 255.0)
+				pixel += 4
+				continue
+			var tx := x_weights[x]
 			var alpha := lerpf(lerpf(a, b, tx), lerpf(c, d, tx), ty)
 			var unknown := lerpf(lerpf(float(a >= 0.97), float(b >= 0.97), tx), lerpf(float(c >= 0.97), float(d >= 0.97), tx), ty)
 			alpha = lerpf(alpha, 1.0, smoothstep(0.0, 0.52, unknown))

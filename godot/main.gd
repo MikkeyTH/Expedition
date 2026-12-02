@@ -245,6 +245,12 @@ const CLOUD_FADE_TIME := 0.86
 var door_vfx_floor := []
 var previous_doors := {}
 var door_close_at := {}
+var render_state_dirty := true
+var render_sight := {}
+var render_sight_radius := 0
+var render_theme := -1
+var cloud_coverage := {}
+var cloud_coverage_dirty := true
 var cloud_vfx := {}
 var cloud_floor := []
 
@@ -411,6 +417,8 @@ func _ready():
 	refresh()
 
 func refresh():
+	render_state_dirty = true
+	cloud_coverage_dirty = true
 	sync_door_floor()
 	previous_doors = game.doors.duplicate()
 	sync_cloud_vfx()
@@ -2863,6 +2871,7 @@ func _process(delta):
 		var fading: float = cloud_vfx[center].fading
 		if fading >= 0 and clock >= fading + CLOUD_FADE_TIME:
 			cloud_vfx.erase(center)
+			cloud_coverage_dirty = true
 	if sliding:
 		var phase := clampf((clock - step_started) / step_duration, 0.0, 1.0)
 		show_hero(slide_from.lerp(slide_to, phase))
@@ -3095,6 +3104,32 @@ func panel(bounds: Rect2):
 	draw_rect(bounds, Color("82705b"), false, 1)
 	draw_line(bounds.position + Vector2(5, 1), bounds.position + Vector2(bounds.size.x - 5, 1), Color("bc9c72"))
 
+func prepare_dungeon_render() -> void:
+	if render_state_dirty:
+		render_state_dirty = false
+		render_sight.clear()
+		render_sight_radius = game.sight_radius()
+		render_theme = Model.Dungeon.campaign_material(game.run_id, game.floor_no) if game.campaign_mode else -1
+		update_decor()
+		dungeon_lighting.update(game)
+	if cloud_coverage_dirty:
+		cloud_coverage_dirty = false
+		cloud_coverage.clear()
+		for center: Vector2i in cloud_vfx:
+			for y in range(-1, 2):
+				for x in range(-1, 2):
+					var cell := center + Vector2i(x, y)
+					if not game.cloud_reaches(center, cell):
+						continue
+					if not cloud_coverage.has(cell):
+						cloud_coverage[cell] = []
+					cloud_coverage[cell].append(center)
+
+func render_visible(cell: Vector2i) -> bool:
+	if not render_sight.has(cell):
+		render_sight[cell] = game.visible(cell, render_sight_radius)
+	return render_sight[cell]
+
 func _draw():
 	draw_rect(get_viewport_rect(), HUD_INK)
 	draw_rect(world_rect(), DungeonLighting.SHADE if not game.base or death_replay() else Color("151d19"))
@@ -3320,8 +3355,7 @@ func draw_hud():
 	if is_portrait() and (not game.base or death_replay()):
 		location = locale.text("Этаж %d · %s") % [game.floor_no, locale.text(World.biome(game.route_kind, game.floor_no))]
 	if game.campaign_mode:
-		var theme := Model.Dungeon.campaign_material(game.run_id, game.floor_no)
-		location = "Дом-пещера" if game.base else ("%d/50 · %s" % [Campaign.local_floor(game.floor_no), DUNGEON_BIOMES[theme]])
+		location = "Дом-пещера" if game.base else ("%d/50 · %s" % [Campaign.local_floor(game.floor_no), DUNGEON_BIOMES[render_theme]])
 	label_at(Vector2(location_x, 28), location, 19, location_width)
 	var status: String
 	if game.base:
@@ -3772,7 +3806,7 @@ func draw_boss_hud() -> void:
 		return
 	for cell in game.enemies:
 		var boss: Dictionary = game.enemies[cell]
-		if not boss.has("boss_profile") or not (game.visible(cell) or game.special_room.has_point(game.hero)):
+		if not boss.has("boss_profile") or not (render_visible(cell) or game.special_room.has_point(game.hero)):
 			continue
 		var enraged: bool = boss.hp * 2 <= boss.max_hp
 		var text: String = Campaign.attack_name(game.floor_no, boss.get("boss_warning_profile", boss.boss_profile)) + " · уклонитесь" if boss.has("boss_warning") else ("Ярость" if enraged else "Босс")
@@ -5300,7 +5334,7 @@ func retro_combat_frame(cell: Vector2i, is_hero: bool, enemy_id = null) -> int:
 
 func draw_enemy_deaths() -> void:
 	for event in effects:
-		if not event.get("defeated", false) or not game.visible(event.to):
+		if not event.get("defeated", false) or not render_visible(event.to):
 			continue
 		var since_hit: float = clock - event.impact
 		var dissolve := smoothstep(0.10, 0.46, since_hit)
@@ -5386,7 +5420,7 @@ func draw_particles() -> void:
 		var age := clock - float(burst.time)
 		if age < 0.0:
 			continue
-		if not game.base and not game.visible(burst.cell) and burst.cell != game.hero:
+		if not game.base and not render_visible(burst.cell) and burst.cell != game.hero:
 			continue
 		var profile: Array = Particles.PROFILES[burst.kind]
 		var phase := age / float(profile[1])
@@ -5424,7 +5458,7 @@ func draw_combat():
 				var axis := (target - origin).normalized()
 				if axis.is_zero_approx():
 					axis = Vector2.RIGHT
-				if game.visible(event.from):
+				if render_visible(event.from):
 					var trail := Color("bba0e6") if event.style == 2 else Color("d9d4ad")
 					if event.has("potion"):
 						trail = Color(Equipment.POTIONS[event.potion][0])
@@ -5852,12 +5886,14 @@ func sync_cloud_vfx() -> void:
 	var floor_key := [game.run_id, game.floor_no, viewing_town]
 	if floor_key != cloud_floor:
 		cloud_vfx.clear()
+		cloud_coverage_dirty = true
 		cloud_floor = floor_key
 	if viewing_town:
 		return
 	for center in game.potion_clouds:
 		var state: Dictionary = game.potion_clouds[center]
 		if not cloud_vfx.has(center) or cloud_vfx[center].item != state.item or cloud_vfx[center].fading >= 0:
+			cloud_coverage_dirty = true
 			cloud_vfx[center] = {"item": state.item, "started": clock, "fading": -1.0}
 	for center in cloud_vfx:
 		if not game.potion_clouds.has(center) and cloud_vfx[center].fading < 0:
@@ -5869,11 +5905,9 @@ func cloud_opacity(started: float, fading: float, now: float, delay := 0.0) -> f
 	return grow * fade
 
 func draw_potion_mist(at: Vector2, cell: Vector2i, terrain_hash: int) -> void:
-	for center: Vector2i in cloud_vfx:
+	for center: Vector2i in cloud_coverage[cell]:
 		var state: Dictionary = cloud_vfx[center]
 		var range_steps := center.distance_squared_to(cell)
-		if not game.cloud_reaches(center, cell):
-			continue
 		var presence := cloud_opacity(state.started, state.fading, clock, sqrt(range_steps) * 0.08)
 		if presence <= 0:
 			continue
@@ -5889,6 +5923,7 @@ func draw_potion_mist(at: Vector2, cell: Vector2i, terrain_hash: int) -> void:
 			draw_texture_rect(SOFT_LIGHT, Rect2(at + drift - Vector2.ONE * radius, Vector2.ONE * radius * 2), false, Color(color, presence * strength))
 
 func draw_dungeon():
+	prepare_dungeon_render()
 	draw_set_transform(map_origin() * (1.0 - dungeon_scale), 0, Vector2.ONE * dungeon_scale)
 	draw_rect(Rect2(map_origin(), view_cells() * TILE), DungeonLighting.SHADE)
 	var mossy_caves: bool = game.route_kind == World.Route.CAVERNS
@@ -5909,11 +5944,10 @@ func draw_dungeon():
 		themed_floor = 11
 	elif game.route_kind == World.Route.ABYSS:
 		themed_floor = 13
-	var theme := Model.Dungeon.campaign_material(game.run_id, game.floor_no) if game.campaign_mode else -1
+	var theme := render_theme
 	var floor_theme := theme
 	if floor_theme < 0:
 		floor_theme = 3 if mushroom_gallery else (0 if mossy_caves else {6: 10, 11: 7, 13: 9}.get(themed_floor, biome))
-	update_decor()
 	var lamps: Array[Vector2i] = []
 	for y in range(first.y, last.y):
 		for x in range(first.x, last.x):
@@ -5936,7 +5970,7 @@ func draw_dungeon():
 						pixel_a_tile(at, posmod(terrain_hash, 8), 1)
 					else:
 						draw_texture_rect_region(MATERIAL_ART, Rect2(at + Vector2(0, 6), Vector2(32, 26)), Rect2(posmod(x, 2) * 48, 96, 48, 63), Color("b8a58e"))
-					if posmod(terrain_hash, 11) < 2 and game.visible(pos):
+					if posmod(terrain_hash, 11) < 2 and render_visible(pos):
 						lamps.append(pos)
 					elif posmod(terrain_hash, 5) == 1:
 						world_sprite(at, 3, 6)
@@ -5995,7 +6029,8 @@ func draw_dungeon():
 					draw_rect(Rect2(at + point, Vector2(2, 2)), Color("938686"))
 			if game.is_water(pos):
 				draw_water(at, pos, terrain_hash)
-			draw_potion_mist(at, pos, terrain_hash)
+			if cloud_coverage.has(pos):
+				draw_potion_mist(at, pos, terrain_hash)
 			if game.locked_door(pos):
 				draw_lock_marker(at + Vector2(16, 16))
 			if game.chests.has(pos) and not game.chests[pos].opened:
@@ -6075,7 +6110,6 @@ func draw_dungeon():
 			pixel_a_tile(at + Vector2(0, 5), 2, 2)
 		else:
 			torch(at + Vector2(0, 7), pos.x + pos.y)
-	dungeon_lighting.update(game)
 	draw_texture_rect(dungeon_lighting.texture, Rect2(tile_position(Vector2i(-1, -1)), Vector2(Model.W + 2, Model.H + 2) * TILE), false)
 	draw_enemy_deaths()
 	for boss in game.enemies.values():
@@ -6083,19 +6117,19 @@ func draw_dungeon():
 			continue
 		var danger := Color(Campaign.BOSS_COLORS[boss.get("boss_warning_profile", boss.boss_profile)])
 		for cell in boss.boss_warning:
-			if game.visible(cell):
+			if render_visible(cell):
 				var marker := Rect2(tile_position(cell) + Vector2.ONE * 2, Vector2.ONE * (TILE - 4))
 				draw_rect(marker, Color(danger, 0.24 + 0.07 * sin(clock * 10)))
 				draw_rect(marker, Color(danger, 0.86), false, 1.5)
 	for pos in game.enemies:
 		var at := tile_position(pos)
 		var sprite_at := at
-		var lit: bool = game.visible(pos)
+		var lit: bool = render_visible(pos)
 		if enemy_motion.has(pos):
 			var trace: Array = enemy_motion[pos]
 			var progress := enemy_motion_progress(trace)
 			sprite_at = at + (Vector2(trace[0]) - Vector2(pos)) * TILE * (1.0 - progress)
-			lit = lit or (progress < 1.0 and game.visible(Vector2i(Vector2(trace[0]).round())))
+			lit = lit or (progress < 1.0 and render_visible(Vector2i(Vector2(trace[0]).round())))
 		if not lit or game.enemies[pos].get("invisible", 0) > 0:
 			continue
 		var arena_boss: Dictionary = game.enemies[pos]
@@ -6197,13 +6231,13 @@ func draw_dungeon():
 	if not game.base and game.tutorial_step == 5 and not (main_menu or inventory_open or ability_open or subclass_open or bestiary_open):
 		for direction in DIRECTIONS:
 			var nearby: Vector2i = game.hero + direction
-			if game.legal(game.hero, nearby) and game.visible(nearby) and not game.enemies.has(nearby):
+			if game.legal(game.hero, nearby) and render_visible(nearby) and not game.enemies.has(nearby):
 				var target := tile_position(nearby)
 				if world_rect().grow(-20).has_point(map_origin() + (target - map_origin()) * dungeon_scale):
 					tutorial_focus(Rect2(target, Vector2(32, 32)))
 					break
 	var elapsed := clock - impact_time
-	if elapsed < 0.28 and game.visible(impact_at):
+	if elapsed < 0.28 and render_visible(impact_at):
 		var hit := tile_position(impact_at) + Vector2(16, 16)
 		for i in range(7):
 			var offset := Vector2.from_angle(i * TAU / 7) * (5 + elapsed * 65)

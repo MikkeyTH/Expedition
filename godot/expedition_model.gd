@@ -875,8 +875,9 @@ func validate_doors():
 		if not pos is Vector2i or door_axis(pos) == 0:
 			doors.erase(pos)
 
-func visible(pos: Vector2i) -> bool:
-	return hero.distance_to(pos) <= sight_radius() and clear_sight(hero, pos)
+func visible(pos: Vector2i, radius := -1) -> bool:
+	var reach := sight_radius() if radius < 0 else radius
+	return hero.distance_squared_to(pos) <= reach * reach and clear_sight(hero, pos)
 
 func clear_sight(origin: Vector2i, pos: Vector2i) -> bool:
 	var count := maxi(absi(pos.x - origin.x), absi(pos.y - origin.y))
