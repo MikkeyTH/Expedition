@@ -413,8 +413,6 @@ func refresh():
 	buttons[KEY_ESCAPE].visible = true
 	if not main_menu and game.base and game.hero_class < 0:
 		choosing = true
-	if not camera_panned:
-		follow_camera()
 	buttons[KEY_I].visible = not choosing
 	buttons[KEY_M].visible = game.base and not choosing and not game.saved_dungeon.is_empty()
 	buttons[KEY_ENTER].visible = false
@@ -441,7 +439,7 @@ func update_screen() -> void:
 	update_safe_area()
 	place_hud()
 	if not game.base and not camera_panned:
-		camera_cell = clamp_camera(hero_display - view_cells() / 2.0)
+		camera_cell = clamp_camera(hero_display + Vector2(0.5, 0.5) - view_cells() / 2.0)
 	queue_redraw()
 
 static func hud_safe_insets(safe_area: Rect2i, window_area: Rect2i, logical_size: Vector2) -> Vector4:
@@ -577,8 +575,16 @@ func world_rect() -> Rect2:
 func view_cells() -> Vector2:
 	return world_rect().size / (TILE * dungeon_scale)
 
-func follow_camera():
-	camera_cell = clamp_camera(hero_display + Vector2(0.5, 0.5) - view_cells() / 2.0)
+func follow_camera(delta: float) -> void:
+	var size := view_cells()
+	var center := camera_cell + size / 2.0
+	var offset := hero_display + Vector2(0.5, 0.5) - center
+	var padding := (size * 0.16).min(Vector2(2.0, 2.0))
+	var correction := offset - offset.clamp(-padding, padding)
+	var edge := size * 0.37
+	var near_edge := absf(offset.x) > edge.x or absf(offset.y) > edge.y
+	var weight := 1.0 - exp(-delta * (17.0 if near_edge else 8.0))
+	camera_cell = clamp_camera(camera_cell + correction * weight)
 
 func clamp_camera(value: Vector2) -> Vector2:
 	return value.clamp(Vector2(-32768, -32768), Vector2(32768, 32768))
@@ -738,7 +744,6 @@ func command(key):
 		return
 	if key == KEY_P and not game.base:
 		camera_panned = false
-		follow_camera()
 		if route_paused:
 			route = find_path(destination)
 			route_paused = false
@@ -833,7 +838,7 @@ func command(key):
 		selected = NO_PLOT
 		hero_display = Vector2(town_hero if game.base else game.hero)
 		if not game.base:
-			camera_cell = clamp_camera(hero_display - view_cells() / 2.0)
+			camera_cell = clamp_camera(hero_display + Vector2(0.5, 0.5) - view_cells() / 2.0)
 	elif before != game.hero:
 		slide(before)
 		if game.tutorial_step == 5:
@@ -878,9 +883,7 @@ func slide(from_cell: Vector2i):
 
 func show_hero(pos: Vector2):
 	hero_display = pos
-	if not game.base and not camera_panned:
-		follow_camera()
-	elif game.base:
+	if game.base:
 		var point := town_view() * (Vector2(OLD_TOWN_ORIGIN) + (pos + Vector2(0.5, 0.5)) * TILE)
 		var room := world_rect().grow(-54)
 		town_pan = clamp_town_pan(town_pan + point.clamp(room.position, room.end) - point)
@@ -2635,6 +2638,8 @@ func _process(delta):
 		var phase := clampf((clock - step_started) / step_duration, 0.0, 1.0)
 		show_hero(slide_from.lerp(slide_to, phase))
 		sliding = phase < 1.0
+	if not game.base and not camera_panned:
+		follow_camera(delta)
 	if OS.has_feature("android"):
 		safe_area_elapsed += delta
 		if safe_area_elapsed >= 0.5:
