@@ -865,7 +865,7 @@ func check_first_descent() -> void:
 	game.save_path = "user://first-descent.dat"
 	game.campaign_mode = true
 	game.start_run()
-	for depth in [2, 5, 8]:
+	for depth in [2, 5, 8, 15]:
 		game.floor_no = depth
 		for sample in range(18):
 			game.generate(sample)
@@ -930,6 +930,37 @@ func check_weapon_preview() -> void:
 	verify(game.equip_item(57), "Could not equip selected weapon")
 	verify(weapon.melee == game.normal_attack_damage(game.attack_power(), 0) and weapon.ranged == game.normal_attack_damage(game.attack_power(), 2), "Preview diverged from equipped attack damage")
 
+func check_salt_fork() -> void:
+	var game := Model.new()
+	game.campaign_mode = true
+	game.save_path = "user://salt-fork.dat"
+	game.start_run()
+	game.floor_no = 15
+	game.generate(44)
+	game.hero = game.features.find_key(game.FirstDescent.SALT_FORK)
+	verify(game.resolve_first_descent(2) and game.floor_no == 15, "Leaving the salt fork changed floors")
+	verify(game.resolve_first_descent(1) and game.floor_no == 16 and game.branch, "Salt fork did not lead to the mine")
+	var chest: Vector2i = game.special_room.get_center() + Vector2i(1, -1)
+	verify(game.chests[chest].item == 55 and game.chests[chest].sealed, "Mine did not contain its advertised reward")
+	verify(game.open_floor_chest(chest).is_empty(), "Mine chest opened before defeating the sentry")
+	var guard: Vector2i = game.enemies.keys().filter(func(cell): return game.enemies[cell].get("reliquary_guard", false))[0]
+	game.defeat_enemy(guard)
+	verify(not game.open_floor_chest(chest).is_empty() and game.chests[chest].opened, "Mine reward could not be collected")
+	verify(game.save_game() == OK, "Could not save chosen branch")
+	var restored := Model.new()
+	restored.campaign_mode = true
+	restored.save_path = game.save_path
+	restored.load_game()
+	verify(restored.branch and restored.open_floor_chest(chest).is_empty(), "Mine reward reset after reload")
+	restored.enter_floor(20, false)
+	var queen: Vector2i = restored.special_room.get_center()
+	restored.defeat_enemy(queen)
+	verify(restored.ground[queen].get(57) == 1 and restored.ground_traits[queen][57][0].expedition == game.FirstDescent.QUEEN_EFFECT, "Queen trophy did not drop")
+	restored.hero = queen
+	verify(restored.pick_ground_item(), "Could not pick up Queen trophy")
+	restored.load_game()
+	verify(restored.pack_trait(57, 0).get("expedition") == game.FirstDescent.QUEEN_EFFECT, "Queen trophy property lost on reload")
+
 func check_descent_weapon_effects() -> void:
 	var game := Model.new()
 	game.save_path = "user://descent-weapons.dat"
@@ -959,6 +990,17 @@ func check_descent_weapon_effects() -> void:
 	game.enemies[primary].frozen_turns = 1
 	game.resolve_attack(primary, 10, 2, false, false, 56)
 	verify(game.combat[0].get("proc") == "Раскол" and game.combat[0].damage >= 15, "Staff did not shatter the frozen target")
+	game.hands[0] = 57
+	var royal := game.Traits.create(game.rng)
+	royal.expedition = game.FirstDescent.QUEEN_EFFECT
+	game.set_worn_trait(0, royal)
+	game.enemies[primary].frost = 3
+	game.resolve_attack(primary, 10, 2, false, false, 57)
+	verify(game.combat.any(func(hit): return hit.get("proc") == "Осколки Королевы" and hit.to == secondary), "Queen trophy did not strike behind frozen target")
+	game.enemies[primary].erase("frost")
+	game.enemies[primary].erase("frozen_turns")
+	game.resolve_attack(primary, 10, 2, false, false, 57)
+	verify(not game.combat.any(func(hit): return hit.get("proc") == "Осколки Королевы"), "Queen trophy activated against an unfrozen target")
 	game.hands[0] = Balance.Item.BLADE
 	var ambush := game.Traits.create(game.rng)
 	ambush.expedition = "ambush"
@@ -1347,6 +1389,7 @@ func _initialize():
 	check_campaign()
 	check_first_descent()
 	check_descent_weapon_effects()
+	check_salt_fork()
 	check_weapon_preview()
 	check_first_descent_rooms()
 	check_boss_telegraphs()

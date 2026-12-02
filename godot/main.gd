@@ -3284,7 +3284,7 @@ func draw_encounter() -> void:
 		draw_hunt_npc(Vector2(53, 212), 88)
 		draw_wrapped(Vector2(156, 216), dialogue[0], 17, 303)
 	elif descent:
-		item_sprite(Vector2(56, 221), {2: 54, 5: 56, 8: 47}[game.floor_no], Vector2(70, 70))
+		item_sprite(Vector2(56, 221), {2: 54, 5: 56, 8: 47, FirstDescent.SALT_FORK_FLOOR: FirstDescent.SALT_REWARD}[game.floor_no], Vector2(70, 70))
 		draw_wrapped(Vector2(143, 211), dialogue[0], 16, 312)
 	elif index == 3:
 		draw_texture_rect(BELL_ART, Rect2(48, 212, 93, 93), false)
@@ -5118,8 +5118,8 @@ func draw_dungeon():
 							var phase := clampf((elapsed - pulse * 0.17) / 1.0, 0.0, 1.0)
 							if phase > 0 and phase < 1:
 								draw_arc(at + Vector2(16, 14), 8 + phase * 40, 0, TAU, 36, Color(0.96, 0.79, 0.48, (1.0 - phase) * 0.72), 1.4)
-				"descent_cache", "descent_fork", "descent_spores":
-					var event_icon: int = {2: 54, 5: 56, 8: 47}[game.floor_no]
+				"descent_cache", "descent_fork", "descent_spores", FirstDescent.SALT_FORK:
+					var event_icon: int = {2: 54, 5: 56, 8: 47, FirstDescent.SALT_FORK_FLOOR: FirstDescent.SALT_REWARD}[game.floor_no]
 					draw_rect(Rect2(at + Vector2(5, 5), Vector2(22, 22)), Color("30253a"))
 					draw_rect(Rect2(at + Vector2(5, 5), Vector2(22, 22)), Color("e4b579"), false, 2)
 					item_sprite(at + Vector2(4, 4), event_icon, Vector2(24, 24))

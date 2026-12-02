@@ -219,7 +219,7 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 		chests[chest_pos].item = 56
 		chests[chest_pos].item_trait = Traits.create(rng)
 		chests[chest_pos].item_trait.expedition = "shatter"
-	if reliquary and not (campaign and (Campaign.is_boss(floor_no) or (branch and floor_no == 6))):
+	if reliquary and not (campaign and (Campaign.is_boss(floor_no) or floor_no == FirstDescent.SALT_MINE_FLOOR or (branch and floor_no == 6))):
 		chests[chest_pos].sealed = true
 		chests[chest_pos].item = LootQuality.roll_item(rng, floor_no, LootQuality.Source.VAULT) if campaign else roll_item(rng, [4, 9, 11, 12])
 		var sentry: Vector2i = special.get_center() + Vector2i(-1, 1)
@@ -229,6 +229,30 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 		enemies[sentry].behavior = Depths.behavior(guardian_species)
 		enemies[sentry].reliquary_guard = true
 		enemies[sentry].elite = true
+	if campaign and floor_no == FirstDescent.SALT_MINE_FLOOR:
+		var sentry := special.get_center() + Vector2i(2, 1)
+		var species: int = roster[1] if branch else 17
+		add_enemy(enemies, sentry, Depths.role(species), floor_no, level, run_id)
+		var guard: Dictionary = enemies[sentry]
+		guard.species = species
+		guard.behavior = Depths.behavior(species)
+		guard.room_sentry = true
+		guard.aimed_shot = guard.kind == 1
+		if branch:
+			chests[chest_pos].item = FirstDescent.SALT_REWARD
+			chests[chest_pos].sealed = true
+			chests[chest_pos].item_trait = LootQuality.roll_profile(rng, FirstDescent.SALT_REWARD, floor_no, LootQuality.Source.VAULT)
+			guard.reliquary_guard = true
+			guard.elite = true
+		else:
+			var lookout := special.get_center() + Vector2i(2, -1)
+			add_enemy(enemies, lookout, 1, floor_no, level, run_id)
+			enemies[lookout].species = species
+			enemies[lookout].behavior = Depths.behavior(species)
+			enemies[lookout].room_sentry = true
+			enemies[lookout].aimed_shot = true
+			guard.facing = Vector2i.LEFT
+			enemies[lookout].facing = Vector2i.LEFT
 	if not campaign:
 		for offset in [Vector2i(-2, 1), Vector2i(2, 1)]:
 			traps[special.get_center() + offset] = true
@@ -355,7 +379,10 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 		add_water(tiles, features, centers, [doors, chests, traps, ground, loot, grass, {exit_pos: true, stairs: true}], floor_no, water)
 		var chapter_data := Campaign.chapter(floor_no)
 		if not chapter_data.is_empty():
-			room_kind = chapter_data[0] + " · " + room_kind
+			var chapter_room: String = chapter_data[0]
+			if floor_no == FirstDescent.SALT_MINE_FLOOR and branch:
+				chapter_room = "Заброшенная соляная штольня"
+			room_kind = chapter_room + " · " + room_kind
 			if not Campaign.is_boss(floor_no):
 				place_chapter_hazards(floor_no, special, tiles, features, [enemies, loot, ground, traps, doors, chests, grass, {exit_pos: true, stairs: true}])
 		place_campaign_traps(traps, cells, tiles, exit_pos, stairs, floor_no, [doors, chests, loot, ground, features, grass, enemies, arena])

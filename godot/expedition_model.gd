@@ -1949,7 +1949,8 @@ func resolve_attack(target: Vector2i, damage: int, style: int, interrupts := fal
 			mana = mini(max_mana(), mana + 1)
 		message = "Внезапный удар · цель застигнута врасплох"
 	var property: String = worn_traits().get(0, {}).get("expedition", "")
-	var shatter: bool = property == "shatter" and source_item == 56 and style == 2 and (enemy.get("frost", 0) > 0 or enemy.get("frozen_turns", 0) > 0)
+	var royal_staff := property == FirstDescent.QUEEN_EFFECT and source_item == FirstDescent.QUEEN_TROPHY
+	var shatter: bool = style == 2 and (royal_staff or (property == "shatter" and source_item == 56)) and (enemy.get("frost", 0) > 0 or enemy.get("frozen_turns", 0) > 0)
 	if shatter:
 		damage += maxi(3, damage / 2)
 		enemy.erase("frost")
@@ -1980,7 +1981,7 @@ func resolve_attack(target: Vector2i, damage: int, style: int, interrupts := fal
 	enemies[target].hp -= damage
 	if enemies[target].hp <= 0:
 		defeat_enemy(target, style)
-	if property == "pierce" and source_item == 54 and style == 1 and not thrown:
+	if (property == "pierce" and source_item == 54 and style == 1 and not thrown) or (royal_staff and shatter):
 		var delta: Vector2i = target - hero
 		var direction := delta.sign()
 		if delta.x == 0 or delta.y == 0 or absi(delta.x) == absi(delta.y):
@@ -1989,7 +1990,7 @@ func resolve_attack(target: Vector2i, damage: int, style: int, interrupts := fal
 				if not sight_open(second) or not clear_sight(target, second) or not visible(second):
 					break
 				if enemies.has(second):
-					damage_dungeon_enemy(second, maxi(1, damage / 2), target, 1, "Пробитие")
+					damage_dungeon_enemy(second, maxi(1, damage / 2), target, style, "Осколки Королевы" if royal_staff else "Пробитие")
 					break
 	turn(false)
 
@@ -2028,7 +2029,8 @@ func defeat_enemy(target: Vector2i, style := -1) -> void:
 		if is_elite:
 			pending += 4
 		var source := LootQuality.Source.BOSS if kind == 3 else LootQuality.Source.ELITE
-		var reward := LootQuality.roll_item(rng, floor_no, source) if campaign_mode else 5 + rng.randi_range(0, 7)
+		var queen: bool = campaign_mode and kind == 3 and floor_no == FirstDescent.QUEEN_FLOOR
+		var reward := FirstDescent.QUEEN_TROPHY if queen else (LootQuality.roll_item(rng, floor_no, source) if campaign_mode else 5 + rng.randi_range(0, 7))
 		var stack: Dictionary = ground.get(target, {})
 		stack[reward] = stack.get(reward, 0) + 1
 		ground[target] = stack
@@ -2036,6 +2038,8 @@ func defeat_enemy(target: Vector2i, style := -1) -> void:
 			ground_traits[target] = {}
 		if not Equipment.is_supply(reward):
 			var profile := LootQuality.roll_profile(rng, reward, floor_no, source) if campaign_mode else Traits.create(rng)
+			if queen:
+				profile.expedition = FirstDescent.QUEEN_EFFECT
 			append_trait(ground_traits[target], reward, profile)
 	enemies.erase(target)
 	advance_contract(Contracts.Kind.HUNT)
@@ -2244,14 +2248,18 @@ func resolve_first_descent(option: int) -> bool:
 				message = "Перевязка: +10 здоровья, зелье получено"
 			features[hero] = "spent"
 			save_game()
-		"descent_fork":
+		"descent_fork", FirstDescent.SALT_FORK:
 			if option == 2:
 				return true
 			if floors.has(floor_no + 1):
 				message = "Маршрут выбран. Используйте обычную лестницу."
 				return false
+			var salt: bool = features[hero] == FirstDescent.SALT_FORK
 			features[hero] = "spent"
 			enter_floor(floor_no + 1, false, option == 1)
+			if salt:
+				message = "Штольня · победите стража, чтобы открыть сундук" if option == 1 else "Батарея лучников · держитесь укрытий"
+				return true
 			message = "Боковая крипта · найдите сундук с посохом" if option == 1 else "Вы спустились по служебной лестнице"
 		"descent_spores":
 			if option == 1:
