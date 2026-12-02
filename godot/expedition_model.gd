@@ -21,7 +21,9 @@ var enemies = {}
 var loot = {}
 var hero = Vector2i(2,2)
 var exit_pos = Vector2i(2,2)
-var stairs = Vector2i(22,16)
+const LEGACY_STAIRS := Vector2i(22, 16)
+const LEGACY_CAMPAIGN_STAIRS := Vector2i(34, 24)
+var stairs := LEGACY_STAIRS
 var floor_no = 1
 var hp = Balance.START_HP
 var level = 1
@@ -216,6 +218,8 @@ func save_game() -> Error:
 		"banked_supplies": banked_supplies, "carried_supplies": carried_supplies, "doors": doors, "equipment": equipment, "worn": worn, "gear": gear,
 		"perks": perks, "learned_talents": learned_talents, "quiet_turns": quiet_turns, "study_xp_remainder": study_xp_remainder, "floors": floors, "plots": plots, "ore": ore, "production": production,
 	}
+	if tiles.has(stairs):
+		state["stairs"] = stairs
 	var snapshot := var_to_bytes(state)
 	last_save_error = SaveStore.write_payload(save_path, snapshot)
 	if last_save_error == OK:
@@ -512,7 +516,6 @@ func restore(state: Dictionary) -> bool:
 		ensure_zone_portal()
 	message = "Поселение" if base else "Вылазка восстановлена"
 	if campaign_mode:
-		stairs = Vector2i(34, 24)
 		campaign_entry = clampi(int(state.get("campaign_entry", 1)), 1, Campaign.FLOORS)
 		run_experience = maxi(0, int(state.get("run_experience", 0)))
 		saved_dungeon.clear()
@@ -778,7 +781,7 @@ func generate(seed_value = null):
 		rng.seed = seed_value
 	if run_id.is_empty():
 		run_id = new_run_id()
-	var floor_data := Dungeon.generate(rng, exit_pos, stairs, floor_no, level, run_id, route_kind, branch, campaign_mode)
+	var floor_data := Dungeon.generate(rng, exit_pos, LEGACY_CAMPAIGN_STAIRS if campaign_mode else LEGACY_STAIRS, floor_no, level, run_id, route_kind, branch, campaign_mode)
 	tiles = floor_data.tiles
 	enemies = floor_data.enemies
 	loot = floor_data.loot
@@ -790,6 +793,7 @@ func generate(seed_value = null):
 	update_seen()
 
 func read_floor_features(record: Dictionary) -> void:
+	stairs = record.get("stairs", LEGACY_CAMPAIGN_STAIRS if campaign_mode else LEGACY_STAIRS)
 	potion_clouds = record.get("potion_clouds", {})
 	tall_grass = record.get("tall_grass", {})
 	for cell in record.get("enemies", {}):
@@ -859,10 +863,14 @@ func ensure_zone_portal() -> void:
 		Dungeon.place_zone_portal(tiles, features, stairs, exit_pos, [doors, enemies, chests, traps, loot, ground, tall_grass])
 
 func floor_snapshot() -> Dictionary:
-	return {
+	var snapshot := {
 		"tiles": tiles, "seen": seen, "loot": loot, "ground": ground, "doors": doors, "enemies": enemies,
 		"chests": chests, "traps": traps, "special_room": special_room, "room_kind": room_kind, "ground_traits": ground_traits, "features": features, "tall_grass": tall_grass, "branch": branch, "potion_clouds": potion_clouds,
 	}
+
+	if tiles.has(stairs):
+		snapshot["stairs"] = stairs
+	return snapshot
 
 func new_run_id() -> String:
 	return Crypto.new().generate_random_bytes(16).hex_encode()
@@ -909,7 +917,6 @@ func start_run(resume := false):
 	portal_sent_items.clear()
 	combat_log.clear()
 	if campaign_mode:
-		stairs = Vector2i(34, 24)
 		resume = false
 		next_route = World.Route.CAVERNS
 		saved_dungeon.clear()
@@ -1260,7 +1267,7 @@ func enemy_can_step(from: Vector2i, to: Vector2i) -> bool:
 	return not locked_door(to) and legal(from, to) and (not enemies.has(from) or enemy_arena_allows(to, enemies[from]))
 
 func trap_visible(cell: Vector2i) -> bool:
-	return perks[Balance.CLEAR_VISION_PERK] > 0 and seen.has(cell) and traps.has(cell)
+	return seen.has(cell) and traps.has(cell) and (not traps[cell] or perks[Balance.CLEAR_VISION_PERK] > 0)
 
 func step(d:Vector2i):
 	var p=hero+d
@@ -1309,12 +1316,8 @@ func step(d:Vector2i):
 			features[p] = key + "_taken"
 			message = "Найден ключ от тайника" if key == "vault_key" else "Найден ключ от сундука"
 		if traps.get(p, false):
-			traps[p] = false
-			var damage: int = maxi(1, Balance.TRAP_DAMAGE[mini(3, floor_no) - 1] - 3 * int(perks[Balance.CLEAR_VISION_PERK]) - talent_bonus("trap_guard"))
-			hp -= damage
 			combat.clear()
-			combat.append({"from": p, "to": p, "damage": damage, "style": 0, "hero_hit": true, "proc": "Плита-ловушка", "fatal": hp <= 0})
-			message = "Плита-ловушка · −%d HP" % damage
+			trigger_plate(p)
 			if hp <= 0:
 				return_base(false)
 			else:
@@ -1967,8 +1970,9 @@ func item_action(item: int, action: String, target: Vector2i) -> bool:
 		attack(target, false, knife_damage)
 	else:
 		combat.clear()
-		combat.append({"from": hero, "to": target, "damage": 0, "style": 1, "hero_hit": false, "thrown": true})
+		combat.append({"from": hero, "to": target, "damage": 0, "style": 1, "hero_hit": false, "thrown": true, "source_item": item})
 		message = "Шум от броска привлёк врагов"
+		trigger_plate(target)
 		lure_enemies(target, 5.0)
 		turn(false)
 	return true
@@ -1997,6 +2001,8 @@ func use_alchemical_potion(item: int, thrown: bool, target: Vector2i) -> bool:
 	if not thrown or cloud.is_empty():
 		apply_potion_to_cell(potion, target, potion_healing() if item == 0 else int(potion[2]))
 	message = str(potion[3])
+	if thrown:
+		trigger_plate(target)
 	turn(false)
 	return true
 
@@ -2259,6 +2265,8 @@ func resolve_attack(target: Vector2i, damage: int, style: int, interrupts := fal
 				if enemies.has(second):
 					damage_dungeon_enemy(second, maxi(1, damage / 2), target, style, "Осколки Королевы" if royal_staff else "Пробитие")
 					break
+	if thrown:
+		trigger_plate(target)
 	turn(false)
 
 func damage_dungeon_enemy(cell: Vector2i, amount: int, from: Vector2i, style: int, cause: String, hazard := false) -> void:
@@ -2270,10 +2278,28 @@ func damage_dungeon_enemy(cell: Vector2i, amount: int, from: Vector2i, style: in
 	if enemy.hp <= 0:
 		defeat_enemy(cell, style)
 
+func trigger_plate(cell: Vector2i) -> void:
+	if not traps.get(cell, false):
+		return
+	traps[cell] = false
+	var damage: int = Balance.TRAP_DAMAGE[mini(3, floor_no) - 1]
+	message = "Плита-ловушка сработала"
+	if cell == hero:
+		damage = maxi(1, damage - 3 * int(perks[Balance.CLEAR_VISION_PERK]) - talent_bonus("trap_guard"))
+		hp -= damage
+		message = "Плита-ловушка · −%d HP" % damage
+		combat.append({"from": cell, "to": cell, "damage": damage, "style": 0, "hero_hit": true,
+			"proc": "Плита-ловушка", "fatal": hp <= 0, "hazard": true, "plate": true})
+	elif enemies.has(cell):
+		damage_dungeon_enemy(cell, damage, cell, 0, "Плита-ловушка", true)
+		combat.back()["plate"] = true
+	else:
+		combat.append({"from": cell, "to": cell, "damage": 0, "style": 0, "hero_hit": false,
+			"proc": "Плита-ловушка", "hazard": true, "plate": true})
+
 func trigger_enemy_plate(cell: Vector2i) -> void:
-	if campaign_mode and Campaign.local_floor(floor_no) <= 10 and traps.get(cell, false):
-		traps[cell] = false
-		damage_dungeon_enemy(cell, Balance.TRAP_DAMAGE[mini(3, floor_no) - 1], cell, 0, "Враг наступил на плиту", true)
+	if campaign_mode and Campaign.local_floor(floor_no) <= 10:
+		trigger_plate(cell)
 
 func defeat_enemy(target: Vector2i, style := -1) -> void:
 	var enemy: Dictionary = enemies[target]

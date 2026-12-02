@@ -1348,11 +1348,13 @@ func check_campaign_trap_placement() -> void:
 func check_campaign_floor_variety() -> void:
 	var dungeon = Model.Dungeon
 	var entrance := Vector2i(2, 2)
-	var stairs := Vector2i(34, 24)
+	var legacy_stairs := Vector2i(34, 24)
 	for run_id in ["variety-alpha", "variety-beta", "variety-gamma"]:
 		var previous_theme := -1
 		var themes := {}
 		var footprints := {}
+		var stair_quadrants := {}
+		var stair_cells := {}
 		for floor_number in range(1, 151):
 			var theme: int = dungeon.campaign_material(run_id, floor_number)
 			verify(theme != previous_theme, "Adjacent floors reused a visual set")
@@ -1360,8 +1362,13 @@ func check_campaign_floor_variety() -> void:
 			themes[theme] = true
 			var rng := RandomNumberGenerator.new()
 			rng.seed = ("%s/%s" % [run_id, floor_number]).hash()
-			var floor_data: Dictionary = dungeon.generate(rng, entrance, stairs, floor_number, 1, run_id, 0, false, true)
+			var floor_data: Dictionary = dungeon.generate(rng, entrance, legacy_stairs, floor_number, 1, run_id, 0, false, true)
 			var tiles: Dictionary = floor_data.tiles
+			var stairs: Vector2i = floor_data.stairs
+			stair_cells[stairs] = true
+			stair_quadrants[Vector2i(int(stairs.x >= Model.W / 2), int(stairs.y >= Model.H / 2))] = true
+			for layer in [floor_data.doors, floor_data.chests, floor_data.enemies, floor_data.features, floor_data.traps]:
+				verify(not layer.has(stairs), "Stairs overlap an encounter or obstacle")
 			var coordinates := tiles.keys()
 			coordinates.sort()
 			footprints[coordinates.hash()] = true
@@ -1376,7 +1383,44 @@ func check_campaign_floor_variety() -> void:
 			for cell in floor_data.features:
 				if floor_data.features[cell] in ["vault_key", "chest_key", "boss_portal"]:
 					verify(unlocked.has(cell), "Randomized vault blocked a mandatory feature")
+		verify(stair_cells.size() > 40 and stair_quadrants.size() == 4, "Downstairs are clustered into one part of the map")
 		verify(themes.size() == 12 and footprints.size() == 150, "Randomized floor series lacked texture or geometry variety")
+
+func check_stair_persistence_and_thrown_traps() -> void:
+	var game := Model.new()
+	game.campaign_mode = true
+	game.save_path = "user://variable-stairs-smoke.dat"
+	game.start_run()
+	var first_stairs := game.stairs
+	game.enter_floor(2, false)
+	var second_stairs := game.stairs
+	var restored := Model.new()
+	restored.campaign_mode = true
+	restored.save_path = game.save_path
+	restored.load_game()
+	verify(restored.stairs == second_stairs and restored.floor_no == 2, "Current staircase moved on reload")
+	restored.enter_floor(1, true)
+	verify(restored.stairs == first_stairs and restored.hero == first_stairs, "Ascent missed the saved staircase")
+
+	var trial := Model.new()
+	trial.save_path = "user://thrown-traps-smoke.dat"
+	trial.base = false
+	trial.hero = Vector2i(2, 2)
+	var cell := Vector2i(3, 2)
+	trial.tiles = {trial.hero: true, cell: true}
+	trial.traps = {trial.hero: true, cell: true}
+	trial.update_seen()
+	trial.give_pack_item(41, {})
+	verify(trial.item_action(41, "drop", trial.hero) and trial.traps[trial.hero], "Dropping an item activated the trap")
+	trial.give_pack_item(47, {})
+	verify(trial.item_action(47, "throw", cell) and not trial.traps[cell], "Thrown potion did not activate an empty trap")
+	verify(trial.combat.any(func(event): return event.get("plate", false) and event.to == cell), "Trap activation lacked an impact event")
+	verify(trial.trap_visible(cell) and not trial.trap_visible(trial.hero), "Spent trap was not distinguishable from a hidden armed trap")
+	trial.traps[cell] = true
+	trial.enemies[cell] = {"id": 8, "kind": 0, "hp": 100, "damage": 2, "facing": Vector2i.LEFT}
+	trial.give_pack_item(1, {})
+	verify(trial.item_action(1, "throw", cell) and not trial.traps[cell], "Knife hitting an enemy did not activate its trap")
+	verify(trial.combat.any(func(event): return event.get("plate", false) and event.damage > 0), "Trap did not damage the enemy on the plate")
 
 func check_frost_combat_actions() -> void:
 	var game := Model.new()
@@ -1620,6 +1664,7 @@ func _initialize():
 	check_boss_telegraphs()
 	check_deep_chapters()
 	check_campaign_floor_variety()
+	check_stair_persistence_and_thrown_traps()
 	check_campaign_trap_placement()
 	check_hud_safe_area()
 	check_living_dungeon()

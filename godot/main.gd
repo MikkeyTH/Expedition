@@ -5462,6 +5462,8 @@ func add_combat_particles(event: Dictionary) -> void:
 		particles.emit("magic" if event.style == 2 else "launch", event.from, event.start, color, direction)
 	if not (event.hero_hit or game.visible(event.to)):
 		return
+	if event.get("plate", false):
+		particles.emit("impact", event.to, event.impact, Color("dcb286"), Vector2.UP)
 	if event.has("potion"):
 		particles.emit("splash", event.to, event.impact, color)
 	elif event.get("dodged", false):

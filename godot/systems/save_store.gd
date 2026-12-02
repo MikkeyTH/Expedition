@@ -78,6 +78,8 @@ static func valid_floor(record: Dictionary, require_terrain: bool) -> bool:
 	for key in ["tiles", "seen", "enemies", "loot"]:
 		if (require_terrain or record.has(key)) and not record.get(key) is Dictionary:
 			return false
+	if record.has("stairs") and (not record.stairs is Vector2i or not record.get("tiles", {}).has(record.stairs)):
+		return false
 	for pos in record.get("enemies", {}):
 		var enemy = record.enemies[pos]
 		if not pos is Vector2i or not record.get("tiles", {}).has(pos) or not enemy is Dictionary:

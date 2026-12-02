@@ -426,11 +426,20 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 			room_kind = chapter_room + " · " + room_kind
 			if not Campaign.is_boss(floor_no):
 				place_chapter_hazards(floor_no, special, tiles, features, [enemies, loot, ground, traps, doors, chests, grass, {exit_pos: true, stairs: true}])
+		# The shuffled cells were collected before optional locked vaults were carved.
+		var stair_blockers := [doors, chests, loot, ground, features, grass, enemies]
+		for cell: Vector2i in cells:
+			if cell.distance_squared_to(exit_pos) < 100 or special.has_point(cell):
+				continue
+			if stair_blockers.any(func(layer): return layer.has(cell)):
+				continue
+			stairs = cell
+			break
 		place_campaign_traps(traps, cells, tiles, exit_pos, stairs, floor_no, [doors, chests, loot, ground, features, grass, enemies, arena])
 	for enemy in enemies.values():
 		enemy.max_hp = enemy.hp
 	return {
-		"tall_grass": grass,
+		"tall_grass": grass, "stairs": stairs,
 		"tiles": tiles, "enemies": enemies, "loot": loot, "ground": ground, "ground_traits": ground_traits, "doors": doors,
 		"chests": chests, "traps": traps, "special_room": special, "room_kind": room_kind, "features": features, "branch": branch,
 	}
