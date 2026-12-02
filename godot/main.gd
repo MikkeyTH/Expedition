@@ -8,6 +8,10 @@ const STEALTH = preload("res://systems/stealth.gd")
 const GRASS_ART = preload("res://art/tall_grass_48.png")
 const CRYPT_ART = preload("res://art/crypt_48.png")
 const CAMPAIGN_BOSS_ART = preload("res://art/campaign_bosses_64.png")
+const Particles = preload("res://systems/particles.gd")
+var particles := Particles.new()
+var particle_floor := []
+var next_status_particles := 0.0
 const DUNGEON_DETAILS = preload("res://art/dungeon_details_48.png")
 const DUNGEON_PROPS = preload("res://art/dungeon_props_48.png")
 const DungeonDecor = preload("res://systems/dungeon_decor.gd")
@@ -406,6 +410,8 @@ func _ready():
 func refresh():
 	sync_cloud_vfx()
 	if observed_level >= 0 and game.level > observed_level:
+		sync_particle_floor()
+		particles.emit("level", town_hero if game.base else game.hero, clock, Color("f6d683"))
 		level_notice_until = clock + 4.0
 	observed_level = game.level
 	game.prepare_campaign_home()
@@ -976,6 +982,8 @@ func command(key):
 			route.clear()
 			route_paused = false
 			if game.pick_ground_item():
+				sync_particle_floor()
+				particles.emit("loot", game.hero, clock, Color("e6c187"), Vector2.UP)
 				play_sound("loot")
 			refresh()
 		return
@@ -1073,6 +1081,14 @@ static func duration_for_step(delta: Vector2) -> float:
 	return STEP_TIME * maxf(1.0, delta.length())
 
 func slide(from_cell: Vector2i):
+	sync_particle_floor()
+	var walking_to: Vector2i = town_hero if game.base else game.hero
+	var water: bool = not game.base and game.is_water(walking_to)
+	var moving := Vector2(walking_to - from_cell).normalized()
+	particles.emit("water" if water else "foot", walking_to if water else from_cell, clock + (0.08 if water else 0.0),
+		Color("83c8d6") if water else Color("adab89"), -moving, Vector2(16, 26))
+	if not game.base and game.doors.has(walking_to):
+		particles.emit("door", walking_to, clock + 0.05, Color("d1a26d"))
 	camera_panned = false
 	var destination_cell := Vector2(town_hero if game.base else game.hero)
 	var horizontal := destination_cell.x - hero_display.x
@@ -2830,6 +2846,9 @@ func advance_attack() -> void:
 
 func _process(delta):
 	clock += delta
+	sync_particle_floor()
+	particles.expire(clock)
+	update_status_particles()
 	if game.base and not main_menu and not choosing and not death_replay() and not game.run_report.is_empty() and report_seen != game.run_report.get("id", ""):
 		report_seen = game.run_report.id
 		open_run_overlay("report")
@@ -2869,13 +2888,17 @@ func _process(delta):
 			elif event.damage > 0 or event.hero_hit:
 				play_sound("impact" if event.damage > 0 else "dodge")
 	effects = effects.filter(func(event): return clock < event.impact + (1.1 if event.get("defeated", false) and not event.get("boss_name", "").is_empty() else 0.48))
-	if sliding or not enemy_motion.is_empty() or not effects.is_empty() or redraw_elapsed >= 1.0 / frame_limit:
+	if sliding or not enemy_motion.is_empty() or not effects.is_empty() or not particles.bursts.is_empty() or redraw_elapsed >= 1.0 / frame_limit:
 		redraw_elapsed = fmod(redraw_elapsed, 1.0 / frame_limit)
 		queue_redraw()
 	town_seconds += delta
 	if town_seconds >= 1.0:
 		town_seconds -= 1.0
+		var had_order: bool = not game.artisan_tasks.is_empty()
+		var order_count: int = game.artisan_tasks.size()
 		if game.settle_town() or (game.base and not game.town_job.is_empty()):
+			if game.base and had_order and game.artisan_tasks.size() < order_count:
+				particles.emit("loot", Vector2i(10, 6), clock, Color("e5b47c"), Vector2.UP)
 			queue_redraw()
 	if attack_target != null and not game.base and run_overlay.is_empty() and not (inventory_open or main_menu or choosing or ability_open or subclass_open or bestiary_open or encounter_open >= 0 or chest_open):
 		if clock >= maxf(next_step, effects_until):
@@ -3075,6 +3098,7 @@ func _draw():
 	else:
 		draw_dungeon()
 		draw_combat()
+	draw_particles()
 	var bounds := world_rect()
 	var viewport := get_viewport_rect().size
 	draw_rect(Rect2(0, 0, viewport.x, bounds.position.y), HUD_INK)
@@ -3183,6 +3207,8 @@ func chest_tap(at: Vector2) -> void:
 			var take_item := mission_button(0).has_point(at)
 			var loot: Array[String] = game.open_floor_chest(game.hero, take_item, not take_item)
 			if not loot.is_empty():
+				sync_particle_floor()
+				particles.emit("loot", game.hero, clock, Color("e6c187"), Vector2.UP)
 				chest_open = not game.chests[game.hero].opened
 				game.message = "Подобрано: " + ", ".join(loot)
 				game.turn()
@@ -5131,15 +5157,19 @@ func draw_class_info(index: int) -> void:
 		draw_wrapped(row.at, row.text, row.size, row.width, row.color)
 
 func play_combat():
+	sync_particle_floor()
 	if class_potion_tick != game.potion_visual_tick:
 		class_potion_tick = game.potion_visual_tick
 		if game.potion_visual_tick > 0:
 			class_potion_at = clock
+			var palette: Array = Equipment.POTIONS.get(game.last_potion_visual, Equipment.POTIONS[0])
+			particles.emit("drink", game.hero, clock, Color(palette[0]), Vector2.UP, Vector2(16, 17))
 			play_sound("potion")
 	if class_brace_tick != game.brace_visual_tick:
 		class_brace_tick = game.brace_visual_tick
 		if game.brace_visual_tick > 0:
 			class_brace_at = clock
+			particles.emit("guard", game.hero, clock, Color("b8e4ea"), Vector2(hero_facing, 0), Vector2(19, 16))
 	if not game.combat.is_empty():
 		var first: Dictionary = game.combat[0]
 		if not first.hero_hit and first.from.x != first.to.x:
@@ -5151,6 +5181,7 @@ func play_combat():
 	enemy_motion = {}
 	var delay := 0.0
 	var impacts := {}
+	var motion_bursts := 0
 	var turn_end := clock
 	var new_combat: bool = not game.combat.is_empty() and not is_same(last_logged_combat, game.combat[0])
 	if new_combat:
@@ -5166,6 +5197,8 @@ func play_combat():
 		item.start = clock + delay
 		item.flight = [0.0, 0.20, 0.28][clampi(event.style, 0, 2)]
 		item.impact = item.start + (0.10 if event.style == 0 else item.flight)
+		if new_combat:
+			add_combat_particles(item)
 		if event.has("potion") and game.potion_clouds.has(event.to):
 			sync_cloud_vfx()
 			if cloud_vfx.has(event.to) and cloud_vfx[event.to].item == event.potion:
@@ -5200,6 +5233,11 @@ func play_combat():
 			var foot: int = 1 - int(enemy_gait.get(id, 1))
 			enemy_gait[id] = foot
 			enemy_motion[pos] = [origin, start, duration, id, foot]
+			if motion_bursts < 2 and pos.distance_squared_to(game.hero) <= 25 and game.visible(pos):
+				var wet: bool = game.is_water(pos)
+				particles.emit("water" if wet else "foot", pos, start + duration * 0.6,
+					Color("76b6c0") if wet else Color("a39c88"), Vector2.ZERO, Vector2(16, 25))
+				motion_bursts += 1
 		elif previous_motion.has(pos) and previous_motion[pos].size() > 3 and previous_motion[pos][3] == id and enemy_motion_progress(previous_motion[pos]) < 1.0:
 			enemy_motion[pos] = previous_motion[pos]
 	effects_until = maxf(effects_until, turn_end)
@@ -5265,6 +5303,80 @@ func draw_enemy_deaths() -> void:
 func death_replay() -> bool:
 	return game.base and game.message.begins_with("Гибель") and clock < effects_until
 
+func sync_particle_floor() -> void:
+	var key := [game.run_id, game.floor_no, game.base]
+	if key != particle_floor:
+		particles.bursts.clear()
+		particle_floor = key
+		next_status_particles = clock
+
+func update_status_particles() -> void:
+	if game.base or clock < next_status_particles:
+		return
+	next_status_particles = clock + 0.22
+	for effect in ["fire", "poison", "frost"]:
+		if game.hero_status.get(effect, 0) > 0:
+			var ink := Color({"fire": "de8351", "poison": "91b75c", "frost": "87cce7"}[effect])
+			particles.emit("status", game.hero, clock, ink, Vector2.UP, Vector2(16, 23))
+			break
+
+func add_combat_particles(event: Dictionary) -> void:
+	var direction := Vector2(event.to - event.from).normalized()
+	var color := Color("bd9be9") if event.style == 2 else Color("e3cb96")
+	if event.has("potion"):
+		color = Color(Equipment.POTIONS[event.potion][0])
+	if event.from != event.to and game.visible(event.from):
+		particles.emit("magic" if event.style == 2 else "launch", event.from, event.start, color, direction)
+	if not (event.hero_hit or game.visible(event.to)):
+		return
+	if event.has("potion"):
+		particles.emit("splash", event.to, event.impact, color)
+	elif event.get("dodged", false):
+		particles.emit("dodge", event.to, event.impact, Color("c2d8e2"), -direction)
+	else:
+		if event.damage > 0:
+			var impact := Color("d98476") if event.hero_hit else color
+			particles.emit("critical" if event.get("critical", false) else "impact", event.to, event.impact, impact, direction)
+		if event.get("armor_blocked", 0) > 0 or event.get("guard_blocked", 0) > 0:
+			particles.emit("guard", event.to, event.impact, Color("bce0ed"), -direction)
+		var proc := str(event.get("proc", ""))
+		if "Заморозка" in proc or "Раскол" in proc:
+			particles.emit("magic", event.to, event.impact, Color("91d8f6"))
+		elif "Вампиризм" in proc:
+			particles.emit("drink", event.from, event.impact, Color("db8fa1"), Vector2.UP)
+		elif "Оглушение" in proc:
+			particles.emit("guard", event.to, event.impact, Color("f4d378"))
+
+func draw_particles() -> void:
+	var view := world_rect().grow(-5)
+	var scale := town_scale if game.base else dungeon_scale
+	for burst in particles.bursts:
+		var age := clock - float(burst.time)
+		if age < 0.0:
+			continue
+		if not game.base and not game.visible(burst.cell) and burst.cell != game.hero:
+			continue
+		var profile: Array = Particles.PROFILES[burst.kind]
+		var phase := age / float(profile[1])
+		if phase >= 1.0:
+			continue
+		var offset: Vector2 = burst.offset
+		var anchor := town_view() * (Vector2(OLD_TOWN_ORIGIN) + Vector2(burst.cell) * TILE + offset) if game.base else map_origin() + (tile_position(burst.cell) + offset - map_origin()) * scale
+		if not view.grow(40).has_point(anchor):
+			continue
+		for index in int(profile[0]):
+			var ray := Particles.speck(burst.seed, index, burst.direction)
+			var position := anchor + (ray * (4.0 + float(profile[2]) * age) + Vector2(0, float(profile[3]) * age * age)) * scale
+			if not view.has_point(position):
+				continue
+			var opacity := pow(1.0 - phase, 1.6) * (0.7 if index % 3 == 0 else 0.91)
+			var foreground := Color(burst.color, opacity)
+			if profile[4] and index % 3 == 0 and view.has_point(position - ray * 7.0):
+				draw_line(position - ray * 7.0, position, foreground, 1.3)
+			else:
+				var radius := 1.2 + (index % 2) * 0.8 * (1.0 - phase)
+				draw_rect(Rect2(position - Vector2.ONE * radius / 2.0, Vector2.ONE * radius), foreground)
+
 func draw_combat():
 	for event in effects:
 		var elapsed: float = clock - event.start
@@ -5280,6 +5392,15 @@ func draw_combat():
 				var axis := (target - origin).normalized()
 				if axis.is_zero_approx():
 					axis = Vector2.RIGHT
+				if game.visible(event.from):
+					var trail := Color("bba0e6") if event.style == 2 else Color("d9d4ad")
+					if event.has("potion"):
+						trail = Color(Equipment.POTIONS[event.potion][0])
+					for index in range(1, 5):
+						var back := clampf(progress - index * 0.044, 0.0, 1.0)
+						var mote := origin.lerp(target, back) + axis.orthogonal() * sin(elapsed * 24.0 + index * 1.8) * index
+						if back > 0.0 and world_rect().has_point(mote):
+							draw_rect(Rect2(mote, Vector2.ONE * (2.8 - index * 0.35)), Color(trail, 0.66 - index * 0.10))
 				if event.has("potion"):
 					item_sprite(point - Vector2(8, 8), event.potion, Vector2(16, 16))
 				else:
@@ -5315,17 +5436,7 @@ func draw_combat():
 				draw_circle(target, 7 + hit * 20, Color(color, 0.27 * (1.0 - hit / 0.46)))
 				draw_string(font, target + Vector2(-12, -14 - hit * 44), "−%d" % event.damage, HORIZONTAL_ALIGNMENT_LEFT, -1, 20, color)
 
-			if event.get("armor_blocked", 0) > 0 and hit < 0.28:
-				var reflection := hit / 0.28
-				for spark in 4:
-					var ray := Vector2.from_angle(-PI + spark * PI / 3.0)
-					var tip := target + ray * (8.0 + reflection * 20.0)
-					draw_line(tip, tip + ray * (4.0 - reflection * 3.0), Color(0.98, 0.81, 0.51, 1.0 - reflection), 1.5)
-			if event.has("potion"):
-				var splash := Color(Equipment.POTIONS[event.potion][0])
-				for shard in 8:
-					var direction := Vector2.from_angle(shard * TAU / 8.0)
-					draw_circle(target + direction * hit * 80.0, 2.0, Color(splash, 1.0 - hit / 0.46))
+
 			var notice := combat_event_notice(event)
 			if not notice.is_empty():
 				var width := font.get_string_size(notice, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x

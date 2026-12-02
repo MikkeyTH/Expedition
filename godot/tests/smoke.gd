@@ -2313,6 +2313,23 @@ func check_scene():
 	DirAccess.remove_absolute(scene.game.save_path)
 	DirAccess.remove_absolute(scene.game.save_path + ".bak")
 	root.add_child(scene)
+	var particle_test = scene.Particles.new()
+	for sample in 100:
+		particle_test.emit("impact", Vector2i(sample, 1), 0.1, Color.WHITE)
+	verify(particle_test.bursts.size() == scene.Particles.LIMIT and particle_test.bursts.back().cell == Vector2i(99, 1), "Particle bursts exceeded their cap")
+	particle_test.emit("splash", Vector2i(3, 5), 1.0, Color.CYAN)
+	particle_test.expire(0.9)
+	verify(particle_test.bursts.size() == 1 and particle_test.bursts[0].kind == "splash", "Scheduled burst expired too early")
+	particle_test.expire(2.0)
+	verify(particle_test.bursts.is_empty(), "Particles persisted after their lifetime")
+	scene.add_combat_particles({"from": Vector2i(1, 1), "to": Vector2i(1, 1), "style": 0, "hero_hit": true, "damage": 3, "impact": 0.1, "armor_blocked": 2})
+	verify(scene.particles.bursts.size() == 2 and scene.particles.bursts.back().kind == "guard", "Blocked hit did not create its own effects")
+	scene.add_combat_particles({"from": Vector2i(1, 1), "to": Vector2i(1, 1), "style": 1, "hero_hit": true, "damage": 0, "impact": 0.1, "potion": 43})
+	verify(scene.particles.bursts.back().kind == "splash" and scene.particles.bursts.back().color == Color(scene.Equipment.POTIONS[43][0]), "Thrown potion did not retain its palette")
+	var visible_bursts: int = scene.particles.bursts.size()
+	scene.add_combat_particles({"from": Vector2i(300, 300), "to": Vector2i(300, 300), "style": 0, "hero_hit": false, "damage": 9, "impact": 0.1})
+	verify(scene.particles.bursts.size() == visible_bursts, "Hidden attack emitted particles")
+	scene.particles.bursts.clear()
 	var bandit: int = scene.Depths.BANDIT
 	var bandit_entry := scene.bestiary_enemy(scene.Bestiary.KEYS.size() + bandit) as Vector2i
 	var sentinel_entry := scene.bestiary_enemy(2) as Vector2i

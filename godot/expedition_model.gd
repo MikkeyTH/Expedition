@@ -1990,6 +1990,7 @@ func use_alchemical_potion(item: int, thrown: bool, target: Vector2i) -> bool:
 			potion_clouds[target] = {"item": item, "turns": int(potion[2]) + 1}
 	else:
 		potion_visual_tick += 1
+		last_potion_visual = item
 		target = hero
 	if not thrown or potion[1] not in ["frost", "fire"]:
 		apply_potion_to_cell(potion, target, potion_healing() if item == 0 else int(potion[2]))
@@ -2375,6 +2376,7 @@ func upgrade_weapon() -> void:
 	save_game()
 
 var potion_visual_tick := 0
+var last_potion_visual := 0
 var brace_visual_tick := 0
 
 func update_quiet_recovery(before_health: int) -> void:
@@ -2416,6 +2418,7 @@ func drink_potion() -> void:
 		ward_turns = maxi(ward_turns, 2)
 	train(Progression.Practice.ALCHEMY)
 	potion_visual_tick += 1
+	last_potion_visual = Balance.Item.POTION
 	message = "Зелье выпито"
 	turn()
 
