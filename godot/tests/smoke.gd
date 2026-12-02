@@ -2216,9 +2216,30 @@ func check_scene():
 	DirAccess.remove_absolute(scene.game.save_path)
 	DirAccess.remove_absolute(scene.game.save_path + ".bak")
 	root.add_child(scene)
+	# Check the pixels selected by the real renderer, including non-inventory materials.
+	var icons := {}
+	var textures := {}
+	var item_ids := range(Balance.ITEM_NAMES.size()) + range(112, 128)
+	for item in item_ids:
+		var region: Array = scene.item_art_region(item)
+		if not textures.has(region[0]):
+			textures[region[0]] = region[0].get_image()
+		var atlas: Image = textures[region[0]]
+		verify(Rect2i(Vector2i.ZERO, atlas.get_size()).encloses(region[1]), "Item icon outside its atlas: %d" % item)
+		var tile := atlas.get_region(region[1])
+		tile.convert(Image.FORMAT_RGBA8)
+		verify(tile.get_used_rect().has_area(), "Missing item icon: %d" % item)
+		var pixels := tile.get_data()
+		for offset in range(0, pixels.size(), 4):
+			if pixels[offset + 3] == 0:
+				pixels[offset] = 0
+				pixels[offset + 1] = 0
+				pixels[offset + 2] = 0
+		verify(not icons.has(pixels), "Duplicate item sprites: %d and %d" % [item, icons.get(pixels, -1)])
+		icons[pixels] = item
 	for item in Balance.ITEM_POWER:
 		verify(scene.weapon_sprite_index(item) >= 0, "Missing weapon sprite for %d" % item)
-	verify(scene.weapon_sprite_index(1) >= 0 and scene.WEAPON_ART.get_size() == Vector2(240, 144), "Weapon atlas omitted the throwing knife")
+	verify(scene.weapon_sprite_index(1) >= 0, "Weapon atlas omitted the throwing knife")
 	verify(scene.cloud_opacity(10.0, -1, 10.0) == 0.0 and scene.cloud_opacity(10.0, -1, 10.2) > 0.0 and scene.cloud_opacity(10.0, -1, 11.0) == 1.0, "Potion cloud had no growth phase")
 	verify(scene.cloud_opacity(10.0, 12.0, 12.0) == 1.0 and scene.cloud_opacity(10.0, 12.0, 12.4) < 1.0 and scene.cloud_opacity(10.0, 12.0, 13.0) == 0.0, "Potion cloud had no fade phase")
 	var original_model = scene.game

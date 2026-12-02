@@ -33,19 +33,27 @@ const Depths = preload("res://systems/depths.gd")
 const ITEM_ART = preload("res://art/retro_items_48.png")
 const REN_ART = preload("res://art/ren_48.png")
 const POTION_ART = preload("res://art/potions_48.png")
+const ITEM_DETAILS_ART = preload("res://art/item_details_48.png")
+const ICON_ORE := 119
+const ICON_INGOT := 123
+const ICON_PLANK := 124
+const ICON_RECIPE_BOOK := 125
+const ICON_RUNE_II := 126
+const ICON_GEM_II := 127
 const BENCH_CARDS := [
-	[["Рецепты", 121], ["Лечебное зелье", 0], ["Печать", 12], ["Свиток чар", 112], ["Руна I", 121], ["Камень I", 122], ["Руна II", 121], ["Камень II", 122]],
-	[["Доска", 117], ["Слиток", 123], ["Плащ тени", 9], ["Шлем дозора", 5]],
+	[["Рецепты", ICON_RECIPE_BOOK], ["Лечебное зелье", 0], ["Печать", 116], ["Свиток чар", 112], ["Руна I", 121], ["Камень I", 122], ["Руна II", ICON_RUNE_II], ["Камень II", ICON_GEM_II]],
+	[["Доска", ICON_PLANK], ["Слиток", ICON_INGOT], ["Плащ тени", 9], ["Шлем дозора", 5]],
 ]
-const BENCH_MATERIALS := [["Дерево", 117], ["Камень", 118], ["Золото", 115], ["Руда", 123], ["Доски", 117], ["Слитки", 123], ["Руны I", 121], ["Камни I", 122]]
+const BENCH_MATERIALS := [["Дерево", 117], ["Камень", 118], ["Золото", 115], ["Руда", ICON_ORE], ["Доски", ICON_PLANK], ["Слитки", ICON_INGOT], ["Руны I", 121], ["Камни I", 122]]
 var bench_selection := [0, 0]
 const ARTISAN_RECIPES := ["research", "potion", "seal", "scroll"]
 const WEAPON_ART = preload("res://art/weapons_48.png")
-const WEAPON_SPRITES := [1, 2, 4, 13, 14, 15, 16, 33, 34, 52, 53, 54, 55, 56, 57]
+const WEAPON_SPRITES := [1, 2, 4, 13, 14, 15, 16, 33, 34, 52, 53, 54, 55, 56, 57, 113, 114]
 const WEAPON_GRIPS := [
 	Vector2(13, 36), Vector2(14, 35), Vector2(13, 36), Vector2(15, 35), Vector2(16, 34),
 	Vector2(14, 35), Vector2(13, 35), Vector2(16, 34), Vector2(16, 34), Vector2(29, 26),
 	Vector2(29, 26), Vector2(21, 30), Vector2(21, 30), Vector2(20, 31), Vector2(20, 31),
+	Vector2(22, 24), Vector2(23, 24),
 ]
 const MATERIAL_ART = preload("res://art/ashen_materials_96.png")
 const WARDROBE_LAYER_NAMES := ["mail", "helmet", "gloves", "greaves", "boots", "cloak", "pendant", "ring_left", "ring_right", "talisman"]
@@ -110,7 +118,7 @@ const HOME_BENCH_SWITCH := Rect2(340, 458, 125, 35)
 const HOME_RELIC_TO_BENCH := Rect2(55, 350, 399, 51)
 const HOME_TRADE_SUPPLIES := Rect2(221, 193, 137, 27)
 const HOME_SUPPLY_NAMES := ["Дерево ×3", "Камень ×3", "Руда ×2"]
-const HOME_SUPPLY_ICONS := [117, 118, 123]
+const HOME_SUPPLY_ICONS := [117, 118, ICON_ORE]
 const HOME_REBIRTH_ACTION := Rect2(61, 390, 390, 51)
 const HOME_COMPANION_ACTIONS := [4, 5, 6, 7, 10]
 
@@ -1482,22 +1490,25 @@ func pack_bounds(index: int) -> Rect2:
 func resource_sprite(point: Vector2, kind: int, size: Vector2) -> void:
 	item_sprite(point, 115 if kind == 0 else 116 + kind, size)
 
-func item_sprite(point: Vector2, item: int, size := Vector2(32, 32), tint := Color.WHITE, mirror := false) -> void:
+func item_art_region(item: int) -> Array:
 	if Equipment.POTIONS.has(item):
 		var index := 0 if item == Balance.Item.POTION else item - 40
-		draw_texture_rect_region(POTION_ART, Rect2(point.round(), size), Rect2(index * ART_TILE, 0, ART_TILE, ART_TILE), tint)
-		return
+		return [POTION_ART, Rect2i(index * ART_TILE, 0, ART_TILE, ART_TILE)]
+	if item == 112:
+		return [ITEM_DETAILS_ART, Rect2i(10 * ART_TILE, 0, ART_TILE, ART_TILE)]
 	var weapon_index := weapon_sprite_index(item)
 	if weapon_index >= 0:
-		draw_weapon_sprite(point, size, weapon_index, tint, -1 if mirror else 1)
-		return
-	var variants := {35: 20, 36: 21, 37: 19, 38: 24, 39: 27, 40: 29}
-	if variants.has(item):
-		tint *= Color("9bd0d3") if item in [36, 39, 40] else Color("ccad87")
-		item = variants[item]
+		return [WEAPON_ART, weapon_art_region(weapon_index)]
+	if item in range(35, 41):
+		return [ITEM_DETAILS_ART, Rect2i((item - 31) * ART_TILE, 0, ART_TILE, ART_TILE)]
+	if item in range(ICON_PLANK, ICON_GEM_II + 1):
+		return [ITEM_DETAILS_ART, Rect2i((item - ICON_PLANK) * ART_TILE, 0, ART_TILE, ART_TILE)]
 	var sprite := item - 100 if item >= 100 else (item + 11 if Equipment.NEW_ITEMS.has(item) else item)
-	var source := Rect2((sprite % 8) * ART_TILE, (sprite / 8) * ART_TILE, ART_TILE, ART_TILE)
-	draw_texture_rect_region(ITEM_ART, Rect2(point.round(), Vector2(-size.x, size.y) if mirror else size), source, tint)
+	return [ITEM_ART, Rect2i((sprite % 8) * ART_TILE, (sprite / 8) * ART_TILE, ART_TILE, ART_TILE)]
+
+func item_sprite(point: Vector2, item: int, size := Vector2(32, 32), tint := Color.WHITE, mirror := false) -> void:
+	var art := item_art_region(item)
+	draw_texture_rect_region(art[0], Rect2(point.round(), Vector2(-size.x, size.y) if mirror else size), art[1], tint)
 
 func draw_quickbar_editor() -> void:
 	draw_inventory_close()
@@ -1848,15 +1859,17 @@ func wardrobe_icon(point: Vector2, item: int, size: float) -> void:
 		item_sprite(point, icons.get(item, item), Vector2.ONE * size)
 
 func weapon_sprite_index(item: int) -> int:
-	if item in [GearMark.BOW, 113]:
-		item = 52
-	elif item in [GearMark.STAFF, 114]:
-		item = 56
+	if item == GearMark.BOW:
+		item = 113
+	elif item == GearMark.STAFF:
+		item = 114
 	return WEAPON_SPRITES.find(item)
 
+func weapon_art_region(index: int) -> Rect2i:
+	return Rect2i(index % 5 * ART_TILE, (index / 5) * ART_TILE, ART_TILE, ART_TILE)
+
 func draw_weapon_sprite(at: Vector2, size: Vector2, index: int, tint: Color, facing: int) -> void:
-	var source := Rect2(index % 5 * ART_TILE, (index / 5) * ART_TILE, ART_TILE, ART_TILE)
-	draw_texture_rect_region(WEAPON_ART, Rect2(at.round(), Vector2(size.x * facing, size.y)), source, tint)
+	draw_texture_rect_region(WEAPON_ART, Rect2(at.round(), Vector2(size.x * facing, size.y)), weapon_art_region(index), tint)
 
 func held_gear(point: Vector2, item: int, size: float, tint: Color, frame: int, facing: int) -> void:
 	var index := weapon_sprite_index(item)
@@ -3765,10 +3778,10 @@ func draw_shop() -> void:
 		var highlighted: bool = shop_page == 2 and index < Forge.ACTIONS.size() and not Forge.block(game, index, shop_socket).is_empty()
 		var icons := [
 			[],
-			[121, 0, 112, 112, 0, 121, 122, 121, 122],
+			[ICON_RECIPE_BOOK, 0, 116, 112, 0, 121, 122, ICON_RUNE_II, ICON_GEM_II],
 			[2, 2, 11, 11, 104, 112, 121, 122, 122, 121, 122, 12],
 			[112, 112, 112, 112, 12, 12, 12, 108, 112, 12, 108, 112],
-			[117, 123, 9, 5, 112, 117, 118, 123],
+			[ICON_PLANK, ICON_INGOT, 9, 5, 112, 117, 118, ICON_ORE],
 		]
 		var icon: int = icons[shop_page][index]
 		item_sprite(bounds.position + Vector2(5, 6), icon, Vector2(25, 25))
