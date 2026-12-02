@@ -27,6 +27,12 @@ var hp = Balance.START_HP
 var level = 1
 var xp = 0
 var gold = 0
+const PORTAL_STACK_LIMIT := 3
+var portal_shipments := {}
+var portal_sent_items := {}
+var run_report := {}
+var combat_log: Array = []
+var incoming_detail := {}
 var pending = 0
 var weapon = Balance.START_WEAPON
 var scroll = 1
@@ -179,6 +185,7 @@ func save_game() -> Error:
 	var state := {
 		"version": SaveStore.VERSION, "campaign": campaign_mode, "campaign_entry": campaign_entry, "run_experience": run_experience, "run_contract": run_contract, "contract_progress": contract_progress, "courier_following": courier_following, "courier_cell": courier_cell, "courier_home": courier_home, "run_id": run_id, "level": level, "xp": xp, "gold": gold, "weapon": weapon,
 		"base": base, "floor_no": floor_no, "pending": pending, "scroll": scroll,
+		"portal_shipments": portal_shipments, "portal_sent_items": portal_sent_items, "run_report": run_report,
 		"hp": hp, "hero": hero, "hero_status": hero_status, "potion_clouds": potion_clouds, "chill_skip": chill_skip, "tiles": tiles, "seen": seen, "enemies": enemies,
 		"loot": loot, "rng_state": rng.state,
 		"wood": wood, "stone": stone, "pending_wood": pending_wood,
@@ -414,6 +421,10 @@ func restore(state: Dictionary) -> bool:
 	route_kind = loaded_route
 	next_route = clampi(int(state.get("next_route", 0)), 0, World.ROUTES.size() - 1)
 	highest_floor = maxi(state.floor_no, int(state.get("highest_floor", 1)))
+	portal_shipments = state.get("portal_shipments", {}) if state.get("portal_shipments") is Dictionary else {}
+	portal_sent_items = state.get("portal_sent_items", {}) if state.get("portal_sent_items") is Dictionary else {}
+	run_report = state.get("run_report", {}) if state.get("run_report") is Dictionary else {}
+	combat_log.clear()
 	frontier_cleared = state.get("frontier_cleared", false) == true
 	pending_frontier_clear = state.get("pending_frontier_clear", false) == true
 	egg = int(state.get("egg", 0))
@@ -891,6 +902,9 @@ func update_seen():
 			if visible(pos):
 				seen[pos] = true
 func start_run(resume := false):
+	portal_shipments.clear()
+	portal_sent_items.clear()
+	combat_log.clear()
 	if campaign_mode:
 		stairs = Vector2i(34, 24)
 		resume = false
@@ -976,12 +990,137 @@ func use_return_scroll() -> bool:
 	return_base(true)
 	return true
 
+func portal_is_open() -> bool:
+	return campaign_mode and not base and Campaign.is_boss(floor_no) and features.get(hero) == "boss_portal" and not enemies.values().any(func(enemy): return enemy.kind == 3)
+
+func equipped_item_ids(permanent: bool) -> Dictionary:
+	var weapon_slots := banked_hands if permanent else hands
+	var armor_slots := equipment if permanent else worn
+	var loadout := banked_accessory_slots if permanent else accessory_slots
+	var ids := {0: weapon_slots[0], 1: Balance.Item.MAIL if armor_slots[1] else -1}
+	for slot in loadout:
+		ids[slot + 3] = loadout[slot]
+	return ids
+
+func new_run_copies(item: int, include_worn := false) -> Array:
+	var result := []
+	var permanent_count: int
+	match item:
+		0: permanent_count = maxi(banked_supplies[0], maxi(2, Balance.class_bonus(hero_class, "potions")))
+		1: permanent_count = maxi(banked_supplies[1], 2)
+		2, 3: permanent_count = banked_gear[item - 2]
+		4: permanent_count = banked_greatswords
+		_: permanent_count = banked_accessories.get(item, 0)
+	var profiles: Array = banked_traits.get(item, []).duplicate()
+	var permanent_equipped := equipped_item_ids(true)
+	for slot in permanent_equipped:
+		if permanent_equipped[slot] == item:
+			permanent_count += 1
+			var profile: Dictionary = banked_equipped_traits.get(slot, {})
+			if not profile.is_empty():
+				profiles.append(profile)
+	var known_uids := {}
+	for profile in profiles:
+		var uid: String = profile.get("uid", "")
+		if not uid.is_empty():
+			known_uids[uid] = true
+	var unidentified := permanent_count - known_uids.size()
+	var current: Array = []
+	for copy in item_count(item):
+		current.append([copy, pack_trait(item, copy)])
+	if include_worn:
+		var ids := equipped_item_ids(false)
+		for slot in ids:
+			if ids[slot] == item:
+				current.append([-1, equipped_traits.get(slot, {})])
+	for candidate in current:
+		var uid: String = candidate[1].get("uid", "")
+		if not uid.is_empty() and known_uids.has(uid):
+			continue
+		if uid.is_empty() and unidentified > 0:
+			unidentified -= 1
+		else:
+			result.append(candidate[0])
+	return result
+
+func portal_stacks() -> Array:
+	var candidates := {}
+	var result := []
+	for entry in pack_entries():
+		var item: int = entry[0]
+		if not candidates.has(item):
+			candidates[item] = new_run_copies(item)
+		var fresh: Array = stack_copies(item, entry[1]).filter(func(copy): return copy in candidates[item])
+		if not fresh.is_empty():
+			result.append([item, fresh])
+	return result
+
+func portal_stack_space() -> int:
+	return maxi(0, PORTAL_STACK_LIMIT - int(portal_shipments.get(floor_no, 0)))
+
+func ship_portal_stacks(selection: Array) -> bool:
+	if not portal_is_open() or selection.is_empty() or selection.size() > portal_stack_space():
+		message = "Доступно стопок для отправки: %d" % portal_stack_space()
+		return false
+	var entries := portal_stacks()
+	var copies := {}
+	for index in selection:
+		if not index is int or index < 0 or index >= entries.size():
+			return false
+		var entry: Array = entries[index]
+		if not copies.has(entry[0]):
+			copies[entry[0]] = []
+		for copy in entry[1]:
+			if copy in copies[entry[0]]:
+				return false
+			copies[entry[0]].append(copy)
+	var previous := [storage.duplicate(), stored_traits.duplicate(true), pack_traits.duplicate(true), accessories.duplicate(), gear.duplicate(), greatswords, potions, knives, selected_copy, portal_shipments.duplicate(), portal_sent_items.duplicate()]
+	var sent := 0
+	for item in copies:
+		copies[item].sort()
+		copies[item].reverse()
+		for copy in copies[item]:
+			selected_copy = copy
+			append_trait(stored_traits, item, take_pack_item(item))
+			storage[item] = int(storage.get(item, 0)) + 1
+			portal_sent_items[item] = int(portal_sent_items.get(item, 0)) + 1
+			sent += 1
+	portal_shipments[floor_no] = int(portal_shipments.get(floor_no, 0)) + selection.size()
+	if save_game() != OK:
+		storage = previous[0]
+		stored_traits = previous[1]
+		pack_traits = previous[2]
+		accessories = previous[3]
+		gear = previous[4]
+		greatswords = previous[5]
+		potions = previous[6]
+		knives = previous[7]
+		selected_copy = previous[8]
+		portal_shipments = previous[9]
+		portal_sent_items = previous[10]
+		message = "Не удалось сохранить отправку"
+		return false
+	message = "На склад отправлено: %d шт." % sent
+	return true
+
+func expedition_report(success: bool, earned: int) -> Dictionary:
+	var finds := {}
+	for item in Balance.ITEM_NAMES.size():
+		var count := new_run_copies(item, true).size()
+		if count > 0:
+			finds[item] = count
+	var shipped := 0
+	for count in portal_shipments.values():
+		shipped += int(count)
+	return {"id": run_id, "success": success, "depth": highest_floor, "xp": earned,
+		"gold": pending, "wood": pending_wood, "stone": pending_stone, "items": finds, "shipped": shipped, "sent_items": portal_sent_items.duplicate()}
+
 func return_base(success: bool, completed := false):
 	var earned := 0
 	if campaign_mode:
 		if base:
 			return
-		if success and (not Campaign.is_boss(floor_no) or features.get(hero) != "boss_portal" or enemies.values().any(func(enemy): return enemy.kind == 3)):
+		if success and not portal_is_open():
 			return
 		completed = true
 		saved_dungeon.clear()
@@ -1000,6 +1139,8 @@ func return_base(success: bool, completed := false):
 			Contracts.Kind.SCOUT: pending_stone += 6
 		run_contract = -1
 		contract_progress = 0
+	if campaign_mode:
+		run_report = expedition_report(success, earned)
 	if success and not completed:
 		saved_dungeon = floor_snapshot()
 		saved_dungeon.merge({

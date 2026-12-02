@@ -353,6 +353,42 @@ func check_pursuit_memory() -> void:
 	DirAccess.remove_absolute(game.save_path)
 	DirAccess.remove_absolute(game.save_path + ".bak")
 
+func check_portal_shipping() -> void:
+	var game := Model.new()
+	game.campaign_mode = true
+	game.save_path = "user://portal-shipping.dat"
+	game.choose_class(0)
+	var original := game.Traits.create(game.rng)
+	game.give_pack_item(13, original)
+	game.start_run()
+	game.floor_no = 10
+	game.highest_floor = 10
+	game.enemies = {}
+	game.features[game.hero] = "boss_portal"
+	game.run_experience = 23
+	game.pending = 7
+	var reward := game.Traits.create(game.rng)
+	reward.temper = 2
+	game.give_pack_item(13, reward)
+	game.give_pack_item(5, game.Traits.create(game.rng))
+	var choices := game.portal_stacks()
+	verify(choices.size() == 2 and choices.back() == [13, [1]], "Portal included inherited gear or starter supplies")
+	verify(not game.ship_portal_stacks([1, 1]) and game.item_count(13) == 2, "Duplicate selections removed items")
+	game.save_write_locked = true
+	verify(not game.ship_portal_stacks([1]) and game.item_count(13) == 2 and not game.storage.has(13) and game.portal_stack_space() == 3, "Failed portal save mutated the pack or the warehouse")
+	game.save_write_locked = false
+	verify(game.ship_portal_stacks([1]) and game.item_count(13) == 1 and game.storage[13] == 1 and game.stored_trait(13, 0).uid == reward.uid, "Portal shipment did not preserve the exact gear instance")
+	var restored := Model.new()
+	restored.campaign_mode = true
+	restored.save_path = game.save_path
+	restored.load_game()
+	verify(restored.portal_stack_space() == 2 and restored.storage[13] == 1, "Portal shipment did not survive reload")
+	restored.return_base(false)
+	verify(restored.run_report.get("depth") == 10 and restored.run_report.xp == 23 and restored.run_report.gold == 7 and restored.run_report.items.get(5) == 1, "Defeat report was inaccurate")
+	verify(restored.storage[13] == 1 and restored.item_count(13) == 1 and restored.item_count(5) == 0 and restored.run_report.sent_items[13] == 1, "Death did not preserve shipments or removed prior property")
+	var impact := Balance.campaign_impact(10, 2, 4, 1, 1)
+	verify(impact.damage + impact.armor_blocked + impact.guard_blocked == impact.force, "Combat journal reduction did not reconcile with received damage")
+
 func check_home_economy() -> void:
 	var game := Model.new()
 	game.campaign_mode = true
@@ -1484,6 +1520,7 @@ func _initialize():
 	check_fifty_floors()
 	check_settlement_redesign()
 	check_home_economy()
+	check_portal_shipping()
 	check_stealth_combat()
 	check_pursuit_memory()
 	check_distinct_progression()
@@ -3011,6 +3048,25 @@ func check_scene():
 	scene.game.tiles.erase(Vector2i(5, 5))
 	verify(scene.find_path(goal).is_empty(), "Path crossed a known trap when no detour existed")
 	verify(scene.find_path(armed) == [armed], "Intentional trap-cell selection became impossible")
+	scene.game.campaign_mode = true
+	scene.game.floor_no = 10
+	scene.game.highest_floor = 10
+	scene.game.features[scene.game.hero] = "boss_portal"
+	scene.game.enemies.clear()
+	scene.game.run_id = "portal-ui-test"
+	scene.game.hero_class = 0
+	scene.main_menu = false
+	scene.choosing = false
+	scene.command(KEY_ENTER)
+	verify(scene.run_overlay == "portal" and not scene.game.base, "Portal skipped its choices and evacuated")
+	scene.mission_tap(scene.mission_button(2).get_center())
+	verify(scene.run_overlay.is_empty() and not scene.game.base, "Continue unexpectedly ended the expedition")
+	scene.command(KEY_ENTER)
+	scene.mission_tap(scene.mission_button(0).get_center())
+	scene._process(0.01)
+	verify(scene.game.base and scene.run_overlay == "report", "Successful evacuation did not show a report: %s %s %s %s" % [scene.game.base, scene.run_overlay, scene.choosing, scene.game.run_report.get("id")])
+	scene.mission_tap(scene.mission_button(1).get_center())
+	verify(scene.inventory_open and scene.storage_tab, "Expedition report did not link to the warehouse")
 	DirAccess.remove_absolute(original_path)
 	DirAccess.remove_absolute(original_path + ".bak")
 	for slot in range(1, 3):

@@ -101,11 +101,17 @@ static func incoming_damage(power: int, mail: bool, hero_class: int, defense: in
 
 # Gear absorbs up to 55%. Talent guarding has its own budget, and timed blocks apply last.
 static func campaign_incoming_damage(power: int, floor_no: int, armor: int, block: int, training := 0) -> int:
+	return campaign_impact(power, floor_no, armor, block, training).damage
+
+static func campaign_impact(power: int, floor_no: int, armor: int, block: int, training: int) -> Dictionary:
 	var force := power + (2 if floor_no < 6 else 3)
 	var absorbed := mini(maxi(0, armor), force * 55 / 100)
 	var trained := mini(maxi(0, training), maxi(1, force * 22 / 100))
 	var pressure := maxi(2, ceili(force * 0.35))
-	return maxi(1, maxi(force - absorbed - trained, pressure) - block)
+	var armored := maxi(force - absorbed, pressure)
+	var guarded := maxi(force - absorbed - trained, pressure)
+	var damage := maxi(1, guarded - block)
+	return {"damage": damage, "force": maxi(force, pressure), "armor_blocked": maxi(0, force - armored), "guard_blocked": armored - damage}
 
 static func campaign_max_hp(level: int, vitality: int, hero_class: int) -> int:
 	var ranks := maxi(0, level - 1)

@@ -636,7 +636,178 @@ func use_quick_item(slot: int) -> void:
 		game.selected_copy = -1
 	refresh()
 
+var run_overlay := ""
+var overlay_page := 0
+var report_seen := ""
+var ship_choices: Array = []
+var last_logged_combat := {}
+
+func open_run_overlay(mode: String) -> void:
+	run_overlay = mode
+	overlay_page = 0
+	ship_choices.clear()
+	queue_redraw()
+
+func mission_button(index: int) -> Rect2:
+	var canvas := expanded_canvas().size
+	var width := (canvas.x - 42) / 3.0
+	return Rect2(13 + index * (width + 7), canvas.y - 63, width, 48)
+
+func mission_row(index: int) -> Rect2:
+	return Rect2(14, 131 + index * 44, expanded_canvas().size.x - 28, 41)
+
+func mission_pages(index: int) -> Rect2:
+	return Rect2(expanded_canvas().size.x - 107 + 46 * index, 76, 41, 38)
+
+func mission_rows() -> Array:
+	match run_overlay:
+		"portal": return game.portal_stacks()
+		"journal": return game.combat_log
+		"report":
+			var rows := []
+			var report: Dictionary = game.run_report
+			var sent: Dictionary = report.get("sent_items", {})
+			var unpacked: Dictionary = report.get("items", {})
+			for item in sent:
+				rows.append([item, sent[item], "На складе"])
+			for item in unpacked:
+				rows.append([item, unpacked[item], "Сохранено" if report.get("success", false) else "Потеряно"])
+			return rows
+	return []
+
+func mission_tap(at: Vector2) -> void:
+	var rows := mission_rows()
+	if not expanded_canvas().has_point(at) or Rect2(expanded_canvas().size.x - 61, 13, 47, 42).has_point(at):
+		run_overlay = ""
+	elif mission_pages(0).has_point(at):
+		overlay_page = maxi(0, overlay_page - 1)
+	elif mission_pages(1).has_point(at):
+		overlay_page = mini(overlay_page + 1, maxi(0, (rows.size() - 1) / 6))
+	elif run_overlay == "portal":
+		if mission_button(0).has_point(at):
+			game.combat.clear()
+			game.return_base(true)
+			if game.base:
+				effects.clear()
+				enemy_motion.clear()
+				effects_until = clock
+				run_overlay = ""
+				reset_town_after_route()
+		elif mission_button(1).has_point(at):
+			if game.ship_portal_stacks(ship_choices):
+				ship_choices.clear()
+				overlay_page = 0
+		else:
+			for row in 6:
+				var index := overlay_page * 6 + row
+				if index < rows.size() and mission_row(row).has_point(at):
+					if index in ship_choices:
+						ship_choices.erase(index)
+					elif ship_choices.size() < game.portal_stack_space():
+						ship_choices.append(index)
+	elif run_overlay == "report":
+		if mission_button(0).has_point(at) or mission_button(1).has_point(at):
+			var storage := mission_button(1).has_point(at)
+			run_overlay = ""
+			command(KEY_I)
+			if inventory_open:
+				if storage:
+					open_storage()
+				else:
+					inventory_page = InventoryPage.DEVELOPMENT
+					attribute_tab = false
+	elif run_overlay == "journal" and mission_button(0).has_point(at) and game.base and not game.run_report.is_empty():
+		open_run_overlay("report")
+	if mission_button(2).has_point(at):
+		run_overlay = ""
+	refresh()
+
+func combat_event_notice(event: Dictionary) -> String:
+	var notice := "Уклонение" if event.get("dodged", false) else str(event.get("proc", ""))
+	if event.get("surprise", false):
+		notice = "Удар из засады" if notice.is_empty() else "Засада · " + notice
+	if event.get("critical", false):
+		notice = "Критический удар" if notice.is_empty() else "Крит · " + notice
+	return notice
+
+func draw_mission() -> void:
+	var canvas := expanded_canvas()
+	panel(canvas)
+	var title := "Журнал боя"
+	var subtitle := "Последние события вылазки"
+	var extra := ""
+	var captions := ["Итог вылазки" if game.base and not game.run_report.is_empty() else "", "", "Закрыть"]
+	if run_overlay == "portal":
+		title = "Портал босса"
+		subtitle = "Выберите новые находки для отправки на склад."
+		extra = "Выбрано %d / %d стопок" % [ship_choices.size(), game.portal_stack_space()]
+		captions = ["Домой", "Отправить", "Продолжить"]
+	elif run_overlay == "report":
+		var report: Dictionary = game.run_report
+		title = "Вылазка завершена" if report.get("success", false) else "Гибель в подземелье"
+		subtitle = "Этаж %d · опыт +%d · на склад отправлено %d стопок" % [report.get("depth", 0), report.get("xp", 0), report.get("shipped", 0)]
+		extra = "%s: %d зол. · %d дерева · %d камня" % ["Сохранено" if report.get("success", false) else "Потеряно", report.get("gold", 0), report.get("wood", 0), report.get("stone", 0)]
+		captions = ["Дерево навыков", "Склад", "Закрыть"]
+	label_at(Vector2(15, 44), title, 26, canvas.size.x - 81)
+	label_at(Vector2(15, 71), subtitle, 15, canvas.size.x - 30)
+	label_at(Vector2(15, 103), extra, 15, canvas.size.x - 126, Color("e6c187"))
+	var close := Rect2(canvas.size.x - 61, 13, 47, 42)
+	panel(close)
+	label_at(close.position + Vector2(15, 27), "×", 21)
+	var rows := mission_rows()
+	if rows.size() > 6:
+		for index in 2:
+			var button := mission_pages(index)
+			panel(button)
+			label_at(button.position + Vector2(13, 25), ["‹", "›"][index], 19)
+	if rows.is_empty():
+		var empty := "Нет записей о боях" if run_overlay == "journal" else ("Нет новых вещей для отправки" if run_overlay == "portal" else "Новых вещей в рюкзаке не осталось")
+		label_at(Vector2(15, 158), empty, 17, canvas.size.x - 30)
+	for row in 6:
+		var index := overlay_page * 6 + row
+		if index >= rows.size():
+			break
+		var bounds := mission_row(row)
+		panel(bounds)
+		if run_overlay == "journal":
+			var event: Dictionary = rows[index]
+			var text := "%s · %d урона" % ["По герою" if event.hero_hit else "По врагу", event.damage]
+			var notice := combat_event_notice(event)
+			if not notice.is_empty():
+				text += " · " + notice
+			label_at(bounds.position + Vector2(9, 17), text, 14, bounds.size.x - 18)
+			if event.has("force"):
+				label_at(bounds.position + Vector2(9, 34), "Удар %d · броня −%d · прочая защита −%d" % [event.force, event.armor_blocked, event.guard_blocked], 13, bounds.size.x - 18, Color("d2b88e"))
+		else:
+			var item: int = rows[index][0]
+			var count: int = rows[index][1].size() if run_overlay == "portal" else rows[index][1]
+			var suffix: String = "" if run_overlay == "portal" else " · " + rows[index][2]
+			if index in ship_choices:
+				draw_rect(bounds, Color("e4b976"), false, 2)
+			item_sprite(bounds.position + Vector2(7, 4), item, Vector2(34, 34))
+			label_at(bounds.position + Vector2(48, 26), "%s ×%d%s" % [Balance.ITEM_NAMES[item], count, suffix], 16, bounds.size.x - 59)
+	if run_overlay == "portal":
+		label_at(Vector2(15, canvas.size.y - 77), game.message, 14, canvas.size.x - 30)
+	for index in 3:
+		if captions[index].is_empty():
+			continue
+		var bounds := mission_button(index)
+		panel(bounds)
+		label_at(bounds.position + Vector2(8, 29), captions[index], 15, bounds.size.x - 14)
+
 func command(key):
+	if not run_overlay.is_empty():
+		if key == KEY_ESCAPE:
+			run_overlay = ""
+			refresh()
+		return
+	if key == KEY_L and not (main_menu or choosing):
+		open_run_overlay("journal")
+		return
+	if key == KEY_ENTER and game.portal_is_open():
+		route.clear()
+		open_run_overlay("portal")
+		return
 	if chest_open:
 		if key == KEY_ESCAPE:
 			chest_open = false
@@ -996,6 +1167,9 @@ func _unhandled_input(event):
 	if inventory_open:
 		inventory_tap(inventory_transform().affine_inverse() * event.position)
 		refresh()
+		return
+	if not run_overlay.is_empty():
+		mission_tap(expanded_transform().affine_inverse() * event.position)
 		return
 	var overlay_point: Vector2 = event.position - overlay_offset()
 	if chest_open:
@@ -2628,6 +2802,9 @@ func advance_attack() -> void:
 
 func _process(delta):
 	clock += delta
+	if game.base and not main_menu and not choosing and not death_replay() and not game.run_report.is_empty() and report_seen != game.run_report.get("id", ""):
+		report_seen = game.run_report.id
+		open_run_overlay("report")
 	if tree_is_open() and not tree_pressed and tree_touches.is_empty():
 		tree_pan = tree_pan.lerp(tree_goal, 1.0 - exp(-float(delta) * 13.0))
 	for center in cloud_vfx.keys():
@@ -2669,11 +2846,11 @@ func _process(delta):
 		town_seconds -= 1.0
 		if game.settle_town() or (game.base and not game.town_job.is_empty()):
 			queue_redraw()
-	if attack_target != null and not game.base and not (inventory_open or main_menu or choosing or ability_open or subclass_open or bestiary_open or encounter_open >= 0 or chest_open):
+	if attack_target != null and not game.base and run_overlay.is_empty() and not (inventory_open or main_menu or choosing or ability_open or subclass_open or bestiary_open or encounter_open >= 0 or chest_open):
 		if clock >= maxf(next_step, effects_until):
 			advance_attack()
 		return
-	if route.is_empty() or route_paused or inventory_open or main_menu or choosing or ability_open or subclass_open or bestiary_open or encounter_open >= 0 or chest_open:
+	if not run_overlay.is_empty() or route.is_empty() or route_paused or inventory_open or main_menu or choosing or ability_open or subclass_open or bestiary_open or encounter_open >= 0 or chest_open:
 		return
 	if clock < next_step or (not game.base and clock < effects_until):
 		return
@@ -2833,7 +3010,7 @@ func _draw():
 	draw_rect(Rect2(0, bounds.end.y, viewport.x, viewport.y - bounds.end.y), HUD_INK)
 	draw_hud()
 	draw_boss_hud()
-	if inventory_open or choosing or main_menu or ability_open or subclass_open or bestiary_open or encounter_open >= 0 or chest_open:
+	if not run_overlay.is_empty() or inventory_open or choosing or main_menu or ability_open or subclass_open or bestiary_open or encounter_open >= 0 or chest_open:
 		if main_menu or choosing:
 			var art_size := DUSK_ART.get_size()
 			var cover := maxf(viewport.x / art_size.x, viewport.y / art_size.y)
@@ -2843,7 +3020,10 @@ func _draw():
 		else:
 			draw_rect(get_viewport_rect(), Color("101824df"))
 		draw_set_transform(overlay_offset())
-		if chest_open:
+		if not run_overlay.is_empty():
+			draw_set_transform_matrix(expanded_transform())
+			draw_mission()
+		elif chest_open:
 			var chest: Dictionary = game.chests.get(game.hero, {})
 			panel(Rect2(40, 248, 432, 206))
 			label_at(Vector2(57, 279), "Сундук", 22, 388)
@@ -3432,6 +3612,10 @@ func bestiary_sprite(point: Vector2, index: int, size: float) -> void:
 	enemy_sprite(Rect2(point, Vector2.ONE * size), enemy.x, enemy.y)
 
 func bestiary_tap(at: Vector2) -> void:
+	if Rect2(298, 152, 108, 46).has_point(at):
+		bestiary_open = false
+		open_run_overlay("journal")
+		return
 	if Rect2(416, 151, 49, 48).has_point(at) or not Rect2(28, 146, 456, 409).has_point(at):
 		bestiary_open = false
 		refresh()
@@ -3452,6 +3636,8 @@ func bestiary_tap(at: Vector2) -> void:
 func draw_bestiary() -> void:
 	panel(Rect2(28, 146, 456, 409))
 	label_at(Vector2(48, 188), "Бестиарий", 24)
+	panel(Rect2(298, 152, 108, 46))
+	label_at(Vector2(310, 181), "Журнал боя", 14, 92)
 	if bestiary_entry < 0:
 		for row in range(7):
 			var index := bestiary_page * 7 + row
@@ -4798,7 +4984,14 @@ func play_combat():
 	var delay := 0.0
 	var impacts := {}
 	var turn_end := clock
+	var new_combat: bool = not game.combat.is_empty() and not is_same(last_logged_combat, game.combat[0])
+	if new_combat:
+		last_logged_combat = game.combat[0]
 	for event in game.combat:
+		if new_combat and (event.damage > 0 or event.get("dodged", false) or not combat_event_notice(event).is_empty()):
+			game.combat_log.push_front(event.duplicate())
+			if game.combat_log.size() > 48:
+				game.combat_log.pop_back()
 		if not event.hero_hit and not game.visible(event.from) and not (event.get("defeated", false) and not event.get("boss_name", "").is_empty()):
 			continue
 		var item: Dictionary = event.duplicate()
@@ -4944,9 +5137,7 @@ func draw_combat():
 				for shard in 8:
 					var direction := Vector2.from_angle(shard * TAU / 8.0)
 					draw_circle(target + direction * hit * 80.0, 2.0, Color(splash, 1.0 - hit / 0.46))
-			var notice := "Уклонение" if event.hero_hit and event.damage == 0 else str(event.get("proc", ""))
-			if event.get("critical", false):
-				notice = "Критический удар" if notice.is_empty() else "Крит · " + notice
+			var notice := combat_event_notice(event)
 			if not notice.is_empty():
 				var width := font.get_string_size(notice, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x
 				var left := clampf(target.x - width / 2, world_rect().position.x, world_rect().end.x - width)

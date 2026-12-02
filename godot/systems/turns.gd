@@ -103,7 +103,7 @@ static func resolve(game) -> bool:
 				game.hp -= shot
 				if shot > 0:
 					game.weakened_turns = maxi(0, 3 - int(game.attributes[2]))
-				game.combat.append({"from": p, "to": game.hero, "damage": shot, "style": 2, "hero_hit": true})
+				record_incoming(game, {"from": p, "to": game.hero, "damage": shot, "style": 2, "hero_hit": true})
 				if game.hp <= 0:
 					return false
 			continue
@@ -111,7 +111,7 @@ static func resolve(game) -> bool:
 			e.windup = false
 			if dist <= (3.25 if e.get("boss_style", 0) == 2 else 2.3) and detected:
 				var slam := incoming(game, e.damage + attack_modifier + 3 + int(e.get("experience", 0) / 6))
-				game.combat.append({"from": p, "to": game.hero, "damage": slam, "style": 0, "hero_hit": true})
+				record_incoming(game, {"from": p, "to": game.hero, "damage": slam, "style": 0, "hero_hit": true})
 				game.train(5)
 				game.hp -= slam
 				if game.hp <= 0:
@@ -142,7 +142,7 @@ static func resolve(game) -> bool:
 			game.train(5)
 			if caster and damage > 0:
 				game.weakened_turns = maxi(0, 3 - int(game.attributes[2]))
-			game.combat.append({"from": p, "to": game.hero, "damage": damage, "style": 2 if caster else 0, "hero_hit": true})
+			record_incoming(game, {"from": p, "to": game.hero, "damage": damage, "style": 2 if caster else 0, "hero_hit": true})
 			game.hp -= damage
 			if damage > 0 and e.get("behavior", -1) == 4 and game.mana > 0:
 				game.mana -= 1
@@ -201,7 +201,7 @@ static func resolve_boss_attack(game, pos: Vector2i, enemy: Dictionary, detected
 			if damage > 0 and game.floor_no > 10:
 				game.apply_chapter_hazard()
 			game.train(5)
-			game.combat.append({"from": pos, "to": game.hero, "damage": damage, "style": 2 if profile in [0, 1, 4] else 0,
+			record_incoming(game, {"from": pos, "to": game.hero, "damage": damage, "style": 2 if profile in [0, 1, 4] else 0,
 				"hero_hit": true, "proc": Campaign.attack_name(game.floor_no, profile)})
 		return true
 	if enemy.get("boss_recovery", 0) > 0:
@@ -285,12 +285,19 @@ static func patrol(game, pos: Vector2i, enemy: Dictionary) -> void:
 			game.trigger_enemy_plate(destination)
 		return
 
+static func record_incoming(game, event: Dictionary) -> void:
+	event.merge(game.incoming_detail)
+	game.combat.append(event)
+
 static func incoming(game, power: int) -> int:
+	game.incoming_detail = {}
 	if game.roll_equipment_effect("dodge"):
+		game.incoming_detail = {"dodged": true}
 		return 0
 	var block := (int(game.ward_block()) if game.ward_turns > 0 else 0) + (int(game.brace_block()) if game.bracing else 0)
 	if game.campaign_mode:
-		return game.defended_damage(power, block)
+		game.incoming_detail = Balance.campaign_impact(power, game.floor_no, game.passive_armor(), block, game.trained_guard())
+		return game.incoming_detail.damage
 	var armor: int = game.relic_guard() + game.accessory_defense() + int(game.companion_active and game.companion == 1) + game.trained_guard()
 	var damage: int = Balance.incoming_damage(power, game.worn[1], game.hero_class, game.perks[2], armor + block)
 	return maxi(damage, maxi(1, (game.floor_no - 2) / 3 + power / 5 - block) if game.floor_no >= 6 else 1)
