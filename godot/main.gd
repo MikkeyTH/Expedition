@@ -3378,6 +3378,18 @@ func draw_chest_card() -> void:
 		panel(button)
 		label_at(button.position + Vector2(7, 29), captions[index], 14, button.size.x - 14)
 
+const HEALTH_LABEL_SIZE := 17
+
+func health_label(current: int, maximum: int, width: float) -> String:
+	var values := "%d / %d" % [current, maximum]
+	var full := locale.text("Здоровье %d / %d") % [current, maximum]
+	if font.get_string_size(full, HORIZONTAL_ALIGNMENT_LEFT, -1, HEALTH_LABEL_SIZE).x <= width:
+		return full
+	var short := "HP " + values
+	if font.get_string_size(short, HORIZONTAL_ALIGNMENT_LEFT, -1, HEALTH_LABEL_SIZE).x <= width:
+		return short
+	return values
+
 func draw_hud():
 	var viewport := get_viewport_rect().size - Vector2(safe_insets.x + safe_insets.z, safe_insets.w)
 	draw_set_transform(Vector2(safe_insets.x, safe_insets.y))
@@ -3385,9 +3397,16 @@ func draw_hud():
 	hud_frame(Rect2(10, 9, 56, 58), brass)
 	hero_sprite(Vector2(16, 12), maxi(0, game.hero_class), 0, Vector2(44, 44))
 	label_at(Vector2(20, 57), "Ур. %d" % game.level, 13, 42)
-	var health_width := minf(218, viewport.x - 400)
-	hud_meter(Rect2(76, 11, health_width, 25), game.hp, game.max_hp(), Color("a44956"))
-	label_at(Vector2(84, 30), "Здоровье %d / %d" % [game.hp, game.max_hp()], 17, health_width - 14)
+	var location_x := 246.0 if is_portrait() else maxf(310, viewport.x - 455)
+	var health_width := minf(218, location_x - 88)
+	var max_health: int = game.max_hp()
+	hud_meter(Rect2(76, 11, health_width, 25), game.hp, max_health, Color("a44956"))
+	var text_width := health_width - 16
+	var health := health_label(game.hp, max_health, text_width)
+	var health_size := HEALTH_LABEL_SIZE
+	while font.get_string_size(health, HORIZONTAL_ALIGNMENT_LEFT, -1, health_size).x > text_width and health_size > 1:
+		health_size -= 1
+	draw_string(font, Vector2(84, 30), health, HORIZONTAL_ALIGNMENT_CENTER, text_width, health_size, Color("f4e6c3"))
 	hud_meter(Rect2(76, 42, 158, 20), game.mana, game.max_mana(), Color("2a677c"))
 	label_at(Vector2(84, 57), "Мана %d / %d" % [game.mana, game.max_mana()], 14, 142)
 
@@ -3398,7 +3417,6 @@ func draw_hud():
 		xp_text = "Новый уровень · %d" % game.level
 	label_at(Vector2(84, 80), xp_text, 13, 147, Color("fff0a8") if clock < level_notice_until else Color("f4e6c3"))
 
-	var location_x := 246.0 if is_portrait() else maxf(310, viewport.x - 455)
 	var location_width := viewport.x - location_x - 132
 	var location := "Убежище" if game.base and not death_replay() else locale.text("%s · этаж %d") % [locale.text(World.biome(game.route_kind, game.floor_no)), game.floor_no]
 	if is_portrait() and (not game.base or death_replay()):

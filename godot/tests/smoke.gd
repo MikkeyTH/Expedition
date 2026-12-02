@@ -3134,6 +3134,11 @@ func check_scene():
 	scene.game.workshop = old_workshop
 	scene.game.studied = old_studied
 	scene.game.wood = old_wood
+	for width in [142.0, 202.0]:
+		for sample in [[0, 999], [742, 999], [9999, 9999]]:
+			var label: String = scene.health_label(sample[0], sample[1], width)
+			verify(label.ends_with("%d / %d" % sample), "Health label cropped one of its values")
+			verify(scene.font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, scene.HEALTH_LABEL_SIZE).x <= width, "Health label overflowed its bar")
 	for screen_size in [Vector2i(560, 1008), Vector2i(1008, 560)]:
 		root.size = screen_size
 		scene.update_screen()
