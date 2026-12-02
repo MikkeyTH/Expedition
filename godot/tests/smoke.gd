@@ -2042,7 +2042,7 @@ func check_scene():
 	scene.development_tap(post)
 	verify(scene.tree_focus == "heal_0" and scene.tree_goal.length() > 0.0, "Branch shortcut did not focus the tree")
 	scene.tree_pan = scene.tree_goal
-	var start_drag: Vector2 = scene.TREE_MAP.get_center()
+	var start_drag: Vector2 = scene.tree_map().get_center()
 	var down := InputEventMouseButton.new()
 	down.button_index = MOUSE_BUTTON_LEFT
 	down.pressed = true
@@ -2056,7 +2056,20 @@ func check_scene():
 	down.position = motion.position
 	scene._unhandled_input(down)
 	verify(scene.tree_pan.x > pan_before.x and scene.tree_focus == "heal_0", "Dragging selected a node or failed to pan")
-	scene.development_tap(scene.TREE_LEARN.get_center())
+	var pinch_origin: Vector2 = scene.tree_map().get_center()
+	for index in 2:
+		var touch := InputEventScreenTouch.new()
+		touch.index = index
+		touch.pressed = true
+		touch.position = scene.expanded_transform() * (pinch_origin + Vector2(30 * (2 * index - 1), 0))
+		verify(scene.tree_touch_input(touch), "Tree ignored a pinch finger")
+	var before_zoom: float = scene.tree_zoom
+	var pinch_drag := InputEventScreenDrag.new()
+	pinch_drag.index = 1
+	pinch_drag.position = scene.expanded_transform() * (pinch_origin + Vector2(85, 0))
+	verify(scene.tree_touch_input(pinch_drag) and scene.tree_zoom > before_zoom, "Pinch did not zoom the tree")
+	scene.tree_touches.clear()
+	scene.development_tap(scene.tree_control("learn").get_center())
 	verify(scene.game.learned_talents.has("heal_0"), "Learn button did not purchase the focused talent")
 	scene.inventory_open = false
 	scene.inventory_page = 0
@@ -2360,7 +2373,7 @@ func check_scene():
 			scene.command(KEY_I)
 			tap.position = scene.inventory_transform() * scene.inventory_tab_bounds(1).get_center()
 			scene._unhandled_input(tap)
-			tap.position = scene.inventory_transform() * scene.SUBCLASS_BUTTON.get_center()
+			tap.position = scene.inventory_transform() * scene.tree_control("subclass").get_center()
 			scene._unhandled_input(tap)
 			verify(scene.subclass_open, "Character pane did not open subclasses")
 			tap.position = scene.overlay_offset() + scene.subclass_bounds(1).get_center()
@@ -2660,6 +2673,13 @@ func check_scene():
 	scene.shop_tap(scene.HOME_BACK.get_center())
 	verify(scene.shop_page == -1, "Back link did not open the directory")
 	scene.open_home_service(Vector2i(7, 6))
+	scene.game.gold = 12
+	var bought: int = scene.game.item_count(0)
+	var buy_cost: int = scene.game.buy_price(0)
+	scene.trade_grid_tap(scene.trade_slot(0, 0).get_center())
+	verify(scene.game.item_count(0) == bought and not scene.trade_drafts[0].is_empty(), "Selection purchased a merchant item before confirmation")
+	scene.trade_grid_tap(scene.trade_stage(0).get_center())
+	verify(scene.game.item_count(0) == bought + 1 and scene.game.gold == 12 - buy_cost and scene.trade_drafts[0].is_empty(), "Trade confirmation failed")
 	scene.shop_tap(scene.HOME_TRADE_SUPPLIES.get_center())
 	verify(scene.shop_page == 6, "Mira did not open the materials shop")
 	scene.game.gold = 12

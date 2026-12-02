@@ -12,13 +12,7 @@ const DUNGEON_PROPS = preload("res://art/dungeon_props_48.png")
 const DungeonDecor = preload("res://systems/dungeon_decor.gd")
 const TalentTree = preload("res://systems/talent_tree.gd")
 const TALENT_ICONS = preload("res://art/talent_icons.png")
-const TREE_MAP := Rect2(46, 224, 420, 238)
-const TREE_LEARN := Rect2(259, 561, 205, 40)
 const STAT_SUMMARY := Rect2(49, 154, 174, 37)
-const TREE_ATTRIBUTES := Rect2(226, 154, 132, 37)
-const TREE_ZOOM_OUT := Rect2(48, 562, 44, 38)
-const TREE_ZOOM_IN := Rect2(98, 562, 44, 38)
-const TREE_OVERVIEW := Rect2(148, 562, 102, 38)
 const LEGACY_BRANCHES := [0, 3, 2, 5, 3, 2, 7, 7, 5]
 const LEGACY_PARENTS := {4: 1, 5: 2, 6: 3, 8: 3}
 const TALENT_EFFECT_ICONS := {
@@ -325,6 +319,10 @@ var tree_focus := "force_0"
 var tree_zoom := 0.72
 var tree_pan := Vector2.ZERO
 var tree_goal := Vector2.ZERO
+var tree_touches := {}
+var tree_touch_panned := false
+var tree_touch_origin := Vector2.ZERO
+var tree_suppress_mouse_until := -1.0
 var tree_pressed := false
 var tree_dragged := false
 var tree_press := Vector2.ZERO
@@ -456,7 +454,37 @@ func map_origin() -> Vector2:
 func overlay_offset() -> Vector2:
 	return (get_viewport_rect().size - Vector2(LANDSCAPE_SIZE)) / 2.0 + Vector2(248, -72)
 
+func expanded_canvas() -> Rect2:
+	return Rect2(Vector2.ZERO, Vector2(512, 800) if is_portrait() else Vector2(928, 504))
+
+func expanded_transform() -> Transform2D:
+	var display := get_viewport_rect().size
+	var area := Rect2(Vector2(safe_insets.x + 8, safe_insets.y + 8),
+		display - Vector2(safe_insets.x + safe_insets.z + 16, safe_insets.y + safe_insets.w + 16))
+	var canvas := expanded_canvas()
+	var factor := minf(area.size.x / canvas.size.x, area.size.y / canvas.size.y)
+	return Transform2D(0.0, Vector2.ONE * factor, 0.0, area.get_center() - canvas.get_center() * factor)
+
+func tree_map() -> Rect2:
+	return Rect2(14, 88, 484, 551) if is_portrait() else Rect2(14, 88, 611, 402)
+
+func tree_control(key: String) -> Rect2:
+	var end := expanded_canvas().size.x
+	match key:
+		"close": return Rect2(end - 58, 12, 44, 35)
+		"attributes": return Rect2(end - 190, 12, 126, 35)
+		"subclass": return Rect2(end - 295, 12, 100, 35)
+		"back": return Rect2(14, 12, 94, 35)
+	var at := Vector2(14, 742) if is_portrait() else Vector2(640, 423)
+	match key:
+		"minus": return Rect2(at, Vector2(48, 41))
+		"plus": return Rect2(at + Vector2(55, 0), Vector2(48, 41))
+		"overview": return Rect2(at + Vector2(110, 0), Vector2(125 if is_portrait() else 163, 41))
+	return Rect2(258, 742, 240, 41) if is_portrait() else Rect2(640, 470, 274, 24)
+
 func inventory_transform() -> Transform2D:
+	if tree_is_open():
+		return expanded_transform()
 	var viewport := get_viewport_rect().size
 	var scale := Vector2(1.19, 1.19) if is_portrait() else (Vector2(1.045, 1.045) if weapon_inspect or tree_is_open() else Vector2(1.48, 1.045))
 	return Transform2D(0.0, scale, 0.0, viewport / 2.0 - INVENTORY_PANEL.get_center() * scale)
@@ -706,6 +734,8 @@ func command(key):
 		compare_open = false
 		weapon_inspect = false
 		stats_summary_open = false
+		tree_touches.clear()
+		tree_pressed = false
 		inventory_open = not inventory_open
 		if inventory_open and game.tutorial_step == 2:
 			inventory_page = InventoryPage.PACK
@@ -840,6 +870,9 @@ func _unhandled_key_input(event):
 		command(event.keycode)
 
 func _input(event):
+	if tree_is_open() and tree_touch_input(event):
+		get_viewport().set_input_as_handled()
+		return
 	if event is InputEventScreenTouch and not event.pressed:
 		touches.erase(event.index)
 		return
@@ -970,7 +1003,10 @@ func _unhandled_input(event):
 			gate_tap(overlay_point)
 			return
 		if game.base:
-			shop_tap(overlay_point)
+			if game.campaign_mode and shop_page == 0:
+				trade_grid_tap(expanded_transform().affine_inverse() * event.position)
+			else:
+				shop_tap(overlay_point)
 			return
 		for action in range(5):
 			if ability_bounds(action).has_point(overlay_point):
@@ -1300,6 +1336,9 @@ func visible_pack_slots() -> Array[int]:
 	return slots
 
 func inventory_tap(at: Vector2):
+	if tree_is_open():
+		development_tap(at)
+		return
 	if compare_open:
 		var back := WEAPON_BACK if weapon_inspect else Rect2(47, 147, 151, 43)
 		if INVENTORY_CLOSE.has_point(at) or back.has_point(at) or not INVENTORY_PANEL.has_point(at):
@@ -1521,6 +1560,9 @@ func draw_storage() -> void:
 		item_sprite(storage_pointer - Vector2(19, 19), storage_pressed.y, Vector2(38, 38))
 
 func draw_inventory():
+	if tree_is_open():
+		draw_talent_tree()
+		return
 	panel(INVENTORY_PANEL)
 	if weapon_inspect:
 		if compare_open:
@@ -1923,26 +1965,67 @@ func draw_gear_details() -> void:
 func tree_is_open() -> bool:
 	return inventory_open and inventory_page == InventoryPage.DEVELOPMENT and not attribute_tab and not stats_summary_open
 
+func tree_touch_input(event: InputEvent) -> bool:
+	if not (event is InputEventScreenTouch or event is InputEventScreenDrag):
+		return false
+	var at: Vector2 = expanded_transform().affine_inverse() * event.position
+	if event is InputEventScreenTouch:
+		if event.pressed:
+			if not tree_map().has_point(at) or tree_touches.size() >= 2:
+				return false
+			if tree_touches.is_empty():
+				tree_touch_origin = at
+				tree_touch_panned = false
+			else:
+				tree_touch_panned = true
+			tree_touches[event.index] = at
+		elif tree_touches.has(event.index):
+			tree_touches.erase(event.index)
+			if tree_touches.is_empty() and not tree_touch_panned:
+				development_tap(at)
+		else:
+			return false
+	elif tree_touches.has(event.index):
+		var last: Vector2 = tree_touches[event.index]
+		if tree_touches.size() == 2:
+			var other: Vector2 = tree_touches.values()[1] if tree_touches.keys()[0] == event.index else tree_touches.values()[0]
+			tree_change_zoom(at.distance_to(other) / maxf(1, last.distance_to(other)), (last + other) / 2.0)
+			tree_pan += (at - last) / 2.0
+		else:
+			tree_touch_panned = tree_touch_panned or tree_touch_origin.distance_to(at) > 5.0
+			if tree_touch_panned:
+				tree_pan += at - last
+		tree_pan = tree_pan.clamp(Vector2.ONE * -520, Vector2.ONE * 520)
+		tree_goal = tree_pan
+		tree_touches[event.index] = at
+	else:
+		return false
+	tree_suppress_mouse_until = clock + 0.12
+	queue_redraw()
+	return true
+
 func tree_pointer_input(event: InputEvent) -> bool:
+	if event.device == InputEvent.DEVICE_ID_EMULATION and (not tree_touches.is_empty() or clock < tree_suppress_mouse_until):
+		return true
 	if event is InputEventMouseMotion and tree_pressed:
 		var point: Vector2 = inventory_transform().affine_inverse() * event.position
 		var delta := point - tree_press
 		if delta.length() > 5.0:
 			tree_dragged = true
 		if tree_dragged:
-			tree_pan = (tree_press_pan + delta).clamp(Vector2.ONE * -390, Vector2.ONE * 390)
+			tree_pan = (tree_press_pan + delta).clamp(Vector2.ONE * -520, Vector2.ONE * 520)
 			tree_goal = tree_pan
 			queue_redraw()
 		return true
 	if not event is InputEventMouseButton:
 		return false
 	var at: Vector2 = inventory_transform().affine_inverse() * event.position
-	if event.pressed and TREE_MAP.has_point(at) and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+	if event.pressed and tree_map().has_point(at) and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 		tree_change_zoom(1.18 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 0.85, at)
 		return true
 	if event.button_index != MOUSE_BUTTON_LEFT:
 		return false
-	if event.pressed and TREE_MAP.has_point(at):
+	if event.pressed and tree_map().has_point(at):
 		tree_pressed = true
 		tree_dragged = false
 		tree_press = at
@@ -1958,16 +2041,17 @@ func tree_pointer_input(event: InputEvent) -> bool:
 	return false
 
 func tree_change_zoom(multiplier: float, anchor: Vector2) -> void:
-	var position := anchor - TREE_MAP.get_center() - tree_pan
+	var position := anchor - tree_map().get_center() - tree_pan
 	var old := tree_zoom
-	tree_zoom = clampf(tree_zoom * multiplier, 0.24, 1.18)
+	tree_zoom = clampf(tree_zoom * multiplier, 0.24, 1.48)
 	tree_pan += position * (1.0 - tree_zoom / old)
-	tree_pan = tree_pan.clamp(Vector2.ONE * -390, Vector2.ONE * 390)
+	tree_pan = tree_pan.clamp(Vector2.ONE * -520, Vector2.ONE * 520)
 	tree_goal = tree_pan
 	queue_redraw()
 
 func tree_branch_bounds(index: int) -> Rect2:
-	return Rect2(47 + 52 * index, 195, 50, 26)
+	var width := (tree_map().size.x - 7 * 4) / 8.0
+	return Rect2(14 + (width + 4) * index, 52, width, 31)
 
 func tree_position(id: String) -> Vector2:
 	if id.begins_with("old_"):
@@ -1978,7 +2062,7 @@ func tree_position(id: String) -> Vector2:
 	return TalentTree.nodes()[id].point
 
 func tree_screen_point(id: String) -> Vector2:
-	return TREE_MAP.get_center() + tree_pan + tree_position(id) * tree_zoom
+	return tree_map().get_center() + tree_pan + tree_position(id) * tree_zoom
 
 func tree_all_ids() -> Array:
 	var result := TalentTree.nodes().keys()
@@ -1997,7 +2081,14 @@ func tree_available(id: String) -> bool:
 	return game.talent_block(id).is_empty()
 
 func development_tap(at: Vector2) -> void:
-	if SUBCLASS_BUTTON.has_point(at) and game.hero_class >= 0:
+	if tree_is_open() and tree_control("close").has_point(at):
+		tree_touches.clear()
+		inventory_open = false
+		return
+	if tree_is_open() and tree_control("back").has_point(at):
+		inventory_page = InventoryPage.PACK
+		return
+	if (tree_control("subclass") if tree_is_open() else SUBCLASS_BUTTON).has_point(at) and game.hero_class >= 0:
 		inventory_open = false
 		open_subclass()
 		return
@@ -2008,7 +2099,7 @@ func development_tap(at: Vector2) -> void:
 		if stats_summary_open:
 			return
 	if not attribute_tab:
-		if TREE_ATTRIBUTES.has_point(at):
+		if tree_control("attributes").has_point(at):
 			attribute_tab = true
 			return
 		for branch in TalentTree.BRANCHES.size():
@@ -2017,22 +2108,22 @@ func development_tap(at: Vector2) -> void:
 				tree_zoom = 0.8
 				tree_goal = -tree_position(tree_focus).normalized() * 247 * tree_zoom
 				return
-		if TREE_ZOOM_OUT.has_point(at) or TREE_ZOOM_IN.has_point(at):
-			tree_change_zoom(0.82 if TREE_ZOOM_OUT.has_point(at) else 1.22, TREE_MAP.get_center())
-		elif TREE_OVERVIEW.has_point(at):
-			tree_zoom = 0.245
+		if tree_control("minus").has_point(at) or tree_control("plus").has_point(at):
+			tree_change_zoom(0.82 if tree_control("minus").has_point(at) else 1.22, tree_map().get_center())
+		elif tree_control("overview").has_point(at):
+			tree_zoom = 0.53 if is_portrait() else 0.43
 			tree_goal = Vector2.ZERO
-		elif TREE_LEARN.has_point(at) and tree_available(tree_focus):
+		elif tree_control("learn").has_point(at) and tree_available(tree_focus):
 			if tree_focus.begins_with("old_"):
 				game.spend_perk(int(tree_focus.substr(4)))
 			else:
 				game.learn_talent(tree_focus)
 			tree_unlock_at = clock
-		elif TREE_MAP.has_point(at):
+		elif tree_map().has_point(at):
 			var distance := 19.0
 			for id in tree_all_ids():
 				var point := tree_screen_point(id)
-				if not TREE_MAP.grow(-8).has_point(point):
+				if not tree_map().grow(-8).has_point(point):
 					continue
 				var candidate := point.distance_to(at)
 				if candidate < distance:
@@ -2062,7 +2153,7 @@ func talent_detail(index: int) -> String:
 	return Balance.PERK_INFO[index]
 
 func draw_tree_link(from: Vector2, to: Vector2, color: Color, width: float) -> void:
-	var clip := TREE_MAP.grow(-4)
+	var clip := tree_map().grow(-4)
 	if not clip.has_point(from) or not clip.has_point(to):
 		var points: Array[Vector2] = []
 		if clip.has_point(from):
@@ -2085,18 +2176,20 @@ func draw_talent_icon(at: Vector2, branch: int, size: float, tint := Color.WHITE
 		Rect2(branch * 24, 0, 24, 24), tint)
 
 func draw_talent_tree() -> void:
-	label_at(Vector2(49, 179), "Дерево · %d очк." % game.free_perks(), 17, 171)
-	panel(TREE_ATTRIBUTES)
-	label_at(TREE_ATTRIBUTES.position + Vector2(8, 24), "Характеристики", 13, 118)
-	draw_development_subclass()
+	panel(expanded_canvas())
+	label_at(Vector2(117, 36), "Дерево · %d" % game.free_perks(), 15, 98)
+	for entry in [["back", "‹ Рюкзак"], ["attributes", "Характеристики"], ["subclass", "Подкласс"], ["close", "×"]]:
+		var button := tree_control(entry[0])
+		panel(button)
+		label_at(button.position + Vector2(8, 23), entry[1], 13, button.size.x - 14)
 	for branch in TalentTree.BRANCHES.size():
 		var tab := tree_branch_bounds(branch)
 		draw_rect(tab, Color("25232e"))
 		draw_rect(tab, Color(TalentTree.COLORS[branch]), false)
-		label_at(tab.position + Vector2(3, 18), TalentTree.SHORT_NAMES[branch], 10, 44)
-	panel(TREE_MAP)
-	draw_rect(TREE_MAP.grow(-3), Color("171722"))
-	var center := TREE_MAP.get_center() + tree_pan
+		label_at(tab.position + Vector2(4, 20), TalentTree.SHORT_NAMES[branch], 11, tab.size.x - 7)
+	panel(tree_map())
+	draw_rect(tree_map().grow(-3), Color("171722"))
+	var center := tree_map().get_center() + tree_pan
 	var ids := tree_all_ids()
 	for id in ids:
 		var target := tree_screen_point(id)
@@ -2112,7 +2205,7 @@ func draw_talent_tree() -> void:
 		for parent in parents:
 			var live := tree_learned(id) and tree_learned(parent)
 			draw_tree_link(tree_screen_point(parent), target, Color("b19566") if live else Color("524553"), 2.0 if live else 1.0)
-	if TREE_MAP.grow(-12).has_point(center):
+	if tree_map().grow(-12).has_point(center):
 		draw_circle(center, maxf(5, 13 * tree_zoom), Color("885f4c"))
 		draw_circle(center, maxf(3, 8 * tree_zoom), Color("e4b779"))
 	for id in ids:
@@ -2122,7 +2215,7 @@ func draw_talent_tree() -> void:
 		var available := tree_available(id)
 		var branch: int = LEGACY_BRANCHES[int(id.substr(4))] if legacy else TalentTree.nodes()[id].branch
 		var radius := maxf(5, (20 if not legacy and TalentTree.nodes()[id].major else 15) * tree_zoom)
-		if not TREE_MAP.grow(-radius - 6).has_point(at):
+		if not tree_map().grow(-radius - 6).has_point(at):
 			continue
 		var color := Color(TalentTree.COLORS[branch])
 		draw_circle(at, radius + 1.5, Color(color, 0.95 if learned or available else 0.40))
@@ -2141,7 +2234,7 @@ func draw_talent_tree() -> void:
 	draw_tree_details()
 
 func draw_tree_details() -> void:
-	var selected := Rect2(46, 470, 420, 86)
+	var selected := Rect2(14, 648, 484, 87) if is_portrait() else Rect2(640, 88, 274, 324)
 	panel(selected)
 	var title: String
 	var description := PackedStringArray()
@@ -2163,14 +2256,17 @@ func draw_tree_details() -> void:
 		for effect in node.effects:
 			description.append(TalentTree.EFFECT_LABELS[effect] % node.effects[effect])
 		requirement = game.talent_block(tree_focus)
-	label_at(Vector2(55, 489), title, 17, 393, Color("f3d9a4"))
-	draw_fitted_note(Vector2(55, 507), " · ".join(description), 14, 397, 33)
+	var at := selected.position + Vector2(11, 0)
+	var width := selected.size.x - 22
+	draw_wrapped(at + Vector2(0, 20), title, 17, width, Color("f3d9a4"))
+	var offset := 41.0 if is_portrait() else 76.0
+	draw_wrapped(at + Vector2(0, offset), " · ".join(description), 14, width)
 	if not requirement.is_empty():
-		label_at(Vector2(55, 548), requirement, 12, 397, Color("cdb7aa"))
-	for button in [[TREE_ZOOM_OUT, "−"], [TREE_ZOOM_IN, "+"], [TREE_OVERVIEW, "Весь план"], [TREE_LEARN, "Изучить · 1 очко" if tree_available(tree_focus) else ("Изучено" if tree_learned(tree_focus) else "Недоступно")]]:
+		draw_fitted_note(at + Vector2(0, 68 if is_portrait() else 155), requirement, 12, width, 27)
+	for button in [[tree_control("minus"), "−"], [tree_control("plus"), "+"], [tree_control("overview"), "Весь план"], [tree_control("learn"), "Изучить · 1 очко" if tree_available(tree_focus) else ("Изучено" if tree_learned(tree_focus) else "Недоступно")]]:
 		var rect: Rect2 = button[0]
 		panel(rect)
-		label_at(rect.position + Vector2(9, 25), button[1], 14, rect.size.x - 16)
+		label_at(rect.position + Vector2(9, mini(25, int(rect.size.y) - 6)), button[1], 14, rect.size.x - 16)
 
 func draw_development_subclass() -> void:
 	panel(SUBCLASS_BUTTON)
@@ -2304,8 +2400,11 @@ func open_home_service(cell: Vector2i) -> void:
 		ability_open = true
 		gate_open = false
 		shop_page = service[2]
-		if shop_page == 0 and game.tutorial_step == 1:
-			set_tutorial_step(2)
+		if shop_page == 0:
+			trade_drafts = [[], []]
+			trade_pages = [0, 0]
+			if game.tutorial_step == 1:
+				set_tutorial_step(2)
 	else:
 		ability_open = false
 		command(KEY_I)
@@ -2494,7 +2593,7 @@ func advance_attack() -> void:
 
 func _process(delta):
 	clock += delta
-	if tree_is_open() and not tree_pressed:
+	if tree_is_open() and not tree_pressed and tree_touches.is_empty():
 		tree_pan = tree_pan.lerp(tree_goal, 1.0 - exp(-float(delta) * 13.0))
 	for center in cloud_vfx.keys():
 		var fading: float = cloud_vfx[center].fading
@@ -2742,7 +2841,11 @@ func _draw():
 			if gate_open:
 				draw_gate()
 			elif game.base:
-				draw_shop()
+				if game.campaign_mode and shop_page == 0:
+					draw_set_transform_matrix(expanded_transform())
+					draw_trade_grid()
+				else:
+					draw_shop()
 			else:
 				draw_abilities()
 		elif inventory_open:
@@ -3554,103 +3657,169 @@ func draw_shop_close() -> void:
 	panel(bounds)
 	label_at(bounds.position + Vector2(10, 25), "×", 23)
 
+const TRADE_PAGE_SIZE := 16
+
 func trade_region(side: int) -> Rect2:
 	if is_portrait():
-		return Rect2(52, 211 if side == 0 else 365, 408, 80)
-	return Rect2(48 if side == 0 else 304, 236, 160, 180)
+		return Rect2(14, 58, 484, 117) if side == 0 else Rect2(14, 542, 484, 243)
+	return Rect2(14 if side == 0 else 656, 58, 258, 431)
 
 func trade_slot(side: int, index: int) -> Rect2:
 	var region := trade_region(side)
 	var columns := 8 if is_portrait() else 4
-	var step := 48 if is_portrait() else 40
-	return Rect2(region.position + Vector2((index % columns) * step, 32 + (index / columns) * 40), Vector2(step - 3, 38))
+	var step := 58 if is_portrait() else 61
+	return Rect2(region.position + Vector2(10 + (index % columns) * step, 45 + (index / columns) * 62), Vector2(step - 5, 56))
+
+func trade_deal(side: int) -> Rect2:
+	if is_portrait():
+		return Rect2(14 + side * 247, 215, 237, 247)
+	return Rect2(284, 99, 360, 144) if side == 0 else Rect2(284, 251, 360, 169)
 
 func trade_stage(side: int) -> Rect2:
-	if is_portrait():
-		return Rect2(52 + side * 207, 303, 201, 52)
-	return Rect2(213, 271 + side * 63, 86, 57)
+	var deal := trade_deal(side)
+	return Rect2(deal.position + Vector2(10, deal.size.y - 47), Vector2(deal.size.x - 20, 37))
 
 func trade_entries(side: int) -> Array:
 	var entries := []
 	if side == 0:
 		for item in Economy.BUY:
-			entries.append([item, 0])
+			entries.append([item, 0, 0])
 	else:
 		for entry in game.pack_entries():
-			entries.append([entry[0], entry[1]])
+			entries.append([entry[0], entry[1], entry[2]])
 	return entries
 
-func trade_next(side: int) -> Rect2:
+func trade_pager(side: int, forward: bool) -> Rect2:
 	var region := trade_region(side)
-	return Rect2(region.end.x - 42, region.position.y, 42, 30)
-
-func trade_grid_tap(at: Vector2) -> void:
-	for side in 2:
-		var entries := trade_entries(side)
-		if trade_next(side).has_point(at):
-			trade_pages[side] = (trade_pages[side] + 1) % maxi(1, ceili(entries.size() / 8.0))
-			return
-		if side == 1 and trade_protect_bounds().has_point(at) and not trade_drafts[side].is_empty():
-			var item: int = trade_drafts[side][0]
-			game.toggle_item_protection(item)
-			game.message = game.trade_block(item, side, trade_drafts[side][1])
-			return
-		if trade_stage(side).has_point(at) and not trade_drafts[side].is_empty():
-			var entry: Array = trade_drafts[side]
-			if game.trade(entry[0], side, entry[1]):
-				trade_drafts = [[], []]
-				trade_pages[side] = mini(trade_pages[side], maxi(0, (trade_entries(side).size() - 1) / 8))
-			return
-		for slot in 8:
-			var index: int = trade_pages[side] * 8 + slot
-			if index < entries.size() and trade_slot(side, slot).has_point(at):
-				var entry: Array = entries[index]
-				trade_drafts[side] = [] if trade_drafts[side] == entry else entry
-				game.message = "" if trade_drafts[side].is_empty() else game.trade_block(entry[0], side, entry[1])
-				return
+	return Rect2(region.end.x - (48 if forward else 97), region.position.y + 7, 37, 29)
 
 func trade_protect_bounds() -> Rect2:
-	return Rect2(300, 454 if is_portrait() else 410, 160, 34)
+	var deal := trade_deal(1)
+	return Rect2(deal.position + Vector2(10, deal.size.y - 76), Vector2(deal.size.x - 20, 25))
+
+func trade_header_button(index: int) -> Rect2:
+	var right := expanded_canvas().size.x - 14
+	return Rect2(right - [241, 150, 42][index], 12, [85, 101, 42][index], 34)
+
+func trade_grid_tap(at: Vector2) -> void:
+	if not expanded_canvas().has_point(at) or trade_header_button(2).has_point(at):
+		ability_open = false
+		trade_drafts = [[], []]
+		trade_pages = [0, 0]
+		refresh()
+		return
+	if trade_header_button(0).has_point(at) or trade_header_button(1).has_point(at):
+		shop_page = -1 if trade_header_button(0).has_point(at) else 6
+		game.message = ""
+		refresh()
+		return
+	for side in 2:
+		var entries := trade_entries(side)
+		var last_page := maxi(0, (entries.size() - 1) / TRADE_PAGE_SIZE)
+		for forward in [false, true]:
+			if last_page > 0 and trade_pager(side, forward).has_point(at):
+				trade_pages[side] = clampi(trade_pages[side] + (1 if forward else -1), 0, last_page)
+				queue_redraw()
+				return
+		var draft: Array = trade_drafts[side]
+		if side == 1 and trade_protect_bounds().has_point(at) and not draft.is_empty():
+			game.toggle_item_protection(draft[0])
+			game.message = ""
+			queue_redraw()
+			return
+		if trade_stage(side).has_point(at) and not draft.is_empty():
+			if game.trade(draft[0], side, draft[1]):
+				trade_drafts = [[], []]
+				for column in 2:
+					trade_pages[column] = mini(trade_pages[column], maxi(0, (trade_entries(column).size() - 1) / TRADE_PAGE_SIZE))
+			refresh()
+			return
+		var slots := 8 if is_portrait() and side == 0 else TRADE_PAGE_SIZE
+		for slot in slots:
+			var index: int = trade_pages[side] * TRADE_PAGE_SIZE + slot
+			if index < entries.size() and trade_slot(side, slot).has_point(at):
+				var entry: Array = entries[index]
+				trade_drafts[side] = [] if draft == entry else entry
+				game.message = ""
+				queue_redraw()
+				return
+
+func trade_price(side: int, entry: Array) -> int:
+	return game.buy_price(entry[0]) if side == 0 else game.sale_price(entry[0], entry[1])
+
+func draw_trade_deal(side: int) -> void:
+	var area := trade_deal(side)
+	var draft: Array = trade_drafts[side]
+	panel(area)
+	label_at(area.position + Vector2(10, 21), "Покупка" if side == 0 else "Продажа", 15, area.size.x - 20, Color("e8c588"))
+	var action := trade_stage(side)
+	panel(action)
+	if draft.is_empty():
+		draw_wrapped(area.position + Vector2(10, 48), "Выберите товар Миры" if side == 0 else "Выберите вещь в рюкзаке", 16, area.size.x - 20, Color("cdb6a1"))
+		label_at(action.position + Vector2(10, 24), "Купить" if side == 0 else "Продать", 16, action.size.x - 20, Color("a69791"))
+		return
+	var icon_size := 37 if is_portrait() else 31
+	item_sprite(area.position + Vector2(9, 29), draft[0], Vector2(icon_size, icon_size))
+	draw_wrapped(area.position + Vector2(53, 47), Balance.ITEM_NAMES[draft[0]], 15, area.size.x - 64)
+	var block: String = game.trade_block(draft[0], side, draft[1])
+	if is_portrait():
+		var detail: String
+		if Equipment.POTIONS.has(draft[0]):
+			detail = Equipment.potion_detail(draft[0])
+		elif draft[0] == Balance.Item.KNIFE:
+			detail = "Метательное оружие"
+		else:
+			detail = Equipment.item_detail(draft[0])
+		if not detail.is_empty():
+			draw_wrapped(area.position + Vector2(10, 96), detail, 13, area.size.x - 20, Color("cdb6a1"))
+	if not block.is_empty():
+		draw_fitted_note(area.position + Vector2(10, (147 if is_portrait() else (85 if side == 0 else 73))), block, 12, area.size.x - 20, 29)
+	if side == 1:
+		var protect := trade_protect_bounds()
+		panel(protect)
+		label_at(protect.position + Vector2(8, 17), "Снять защиту" if game.protected_item(draft[0]) else "Защитить тип", 12, protect.size.x - 12)
+	var caption := ("Купить · %d зол." if side == 0 else "Продать · %d зол.") % trade_price(side, draft)
+	if block.is_empty():
+		draw_rect(action, Color("b4976d"), false, 1)
+	label_at(action.position + Vector2(10, 24), caption, 16, action.size.x - 20, Color("ffd397") if block.is_empty() else Color("ad9f97"))
 
 func draw_trade_grid() -> void:
-	label_at(Vector2(51, 224 if not is_portrait() else 493), "Золото %d" % game.gold, 17, 150)
+	panel(expanded_canvas())
+	label_at(Vector2(19, 34), "Мира · %d зол." % game.gold, 19, expanded_canvas().size.x - 265, Color("f0cea0"))
+	for index in 3:
+		var button := trade_header_button(index)
+		panel(button)
+		label_at(button.position + Vector2(7, 22), ["Станции", "Материалы", "×"][index], 13, button.size.x - 12)
 	for side in 2:
 		var region := trade_region(side)
-		label_at(region.position + Vector2(2, 21), "Мира" if side == 0 else "Рюкзак", 16, region.size.x - 45)
-		var next := trade_next(side)
-		panel(next)
-		label_at(next.position + Vector2(7, 21), "%d ›" % (trade_pages[side] + 1), 14, 33)
+		panel(region)
+		label_at(region.position + Vector2(10, 27), "Товары Миры" if side == 0 else "Рюкзак · %d сл." % game.pack_slots().size(), 18, region.size.x - 112)
 		var entries := trade_entries(side)
-		for slot in 8:
+		if entries.size() > TRADE_PAGE_SIZE:
+			for forward in [false, true]:
+				var button := trade_pager(side, forward)
+				panel(button)
+				label_at(button.position + Vector2(7, 20), "›" if forward else "‹", 17)
+		var slots := 8 if is_portrait() and side == 0 else TRADE_PAGE_SIZE
+		for slot in slots:
 			var bounds := trade_slot(side, slot)
 			panel(bounds)
-			var index: int = trade_pages[side] * 8 + slot
+			var index: int = trade_pages[side] * TRADE_PAGE_SIZE + slot
 			if index >= entries.size():
 				continue
 			var entry: Array = entries[index]
-			item_sprite(bounds.position + Vector2(5, 4), entry[0], Vector2(30, 30))
+			item_sprite(bounds.position + Vector2(10, 12), entry[0], Vector2(34, 34))
+			label_at(bounds.position + Vector2(4, 12), "%dз" % trade_price(side, entry), 10, bounds.size.x - 8, Color("dfbb78"))
+			if entry[2] > 1:
+				label_at(bounds.position + Vector2(4, 50), "×%d" % entry[2], 11, bounds.size.x - 8)
 			if trade_drafts[side] == entry:
-				draw_rect(bounds, Color("dab287"), false, 2)
-		var stage := trade_stage(side)
-		panel(stage)
-		var verb := "Купить" if side == 0 else "Продать"
-		var draft: Array = trade_drafts[side]
-		if not draft.is_empty():
-			item_sprite(stage.position + Vector2(4, 25), draft[0], Vector2(25, 25))
-			var price: int = game.buy_price(draft[0]) if side == 0 else game.sale_price(draft[0], draft[1])
-			verb += " · %d" % price
-		label_at(stage.position + Vector2(5, 20), verb, 14, stage.size.x - 10)
-	if not trade_drafts[1].is_empty():
-		var protection := trade_protect_bounds()
-		panel(protection)
-		label_at(protection.position + Vector2(7, 23), "Снять защиту" if game.protected_item(trade_drafts[1][0]) else "Защитить тип", 14, 145)
-	var notice: String = game.message
+				draw_rect(bounds, Color("ebc289"), false, 2)
+	label_at(Vector2(16, 200) if is_portrait() else Vector2(285, 82), "Сделка", 20, 280)
 	for side in 2:
-		var draft: Array = trade_drafts[side]
-		if not draft.is_empty() and notice.is_empty():
-			notice = Balance.ITEM_NAMES[draft[0]]
-	draw_fitted_note(Vector2(51, 511 if is_portrait() else 470), "Выберите вещь, затем подтвердите сделку" if notice.is_empty() else notice, 14, 369, 35)
-	draw_shop_close()
+		draw_trade_deal(side)
+	if not game.message.is_empty():
+		var at := Vector2(17, 492) if is_portrait() else Vector2(286, 432)
+		draw_fitted_note(at, game.message, 14, 465 if is_portrait() else 350, 44)
 
 func draw_merchant() -> void:
 	if game.campaign_mode:
