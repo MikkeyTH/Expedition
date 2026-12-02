@@ -642,7 +642,7 @@ func follow_camera(delta: float) -> void:
 	var size := view_cells()
 	var center := camera_cell + size / 2.0
 	var offset := hero_display + Vector2(0.5, 0.5) - center
-	var padding := (size * 0.16).min(Vector2(2.0, 2.0))
+	var padding := (size * Vector2(0.13, 0.16)).min(Vector2(1.65, 2.0))
 	var correction := offset - offset.clamp(-padding, padding)
 	var edge := size * 0.37
 	var near_edge := absf(offset.x) > edge.x or absf(offset.y) > edge.y

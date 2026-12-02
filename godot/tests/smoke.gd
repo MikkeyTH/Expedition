@@ -3154,7 +3154,7 @@ func check_scene():
 		verify(scene.camera_cell.x > origin.x and scene.camera_cell.x < origin.x + 2.0, "Camera did not ease when the hero left the central zone")
 		for _frame in 90:
 			scene.follow_camera(1.0 / 60.0)
-		verify(absf(scene.camera_cell.x + scene.view_cells().x / 2.0 - 22.5) <= 2.01, "Camera did not settle with hero in the central zone")
+		verify(absf(scene.camera_cell.x + scene.view_cells().x / 2.0 - 22.5) <= 1.66, "Camera did not settle within the tighter horizontal zone")
 		var settled: Vector2 = scene.camera_cell
 		scene.follow_camera(1.0 / 60.0)
 		verify(scene.camera_cell.is_equal_approx(settled), "Camera did not settle smoothly")
