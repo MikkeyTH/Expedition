@@ -115,6 +115,37 @@ func check_cloud_combat_and_doors() -> void:
 	restored.turn()
 	verify(restored.base and restored.doors[portal], "Door closed during hero death")
 
+func check_poison_cloud() -> void:
+	var game := Model.new()
+	game.save_path = "user://poison-cloud-smoke.dat"
+	game.base = false
+	game.hero = Vector2i(3, 5)
+	var aim := Vector2i(6, 5)
+	for y in range(3, 8):
+		for x in range(2, 10):
+			game.tiles[Vector2i(x, y)] = true
+	game.give_pack_item(47, {})
+	verify(game.item_action(47, "throw", aim), "Could not throw poison at an empty tile")
+	verify(game.item_count(47) == 0 and game.potion_clouds.get(aim, {}).get("turns", 0) == 7, "Poison throw did not consume the potion and leave a seven-turn cloud")
+	var edge := aim + Vector2i(1, 1)
+	var outside := aim + Vector2i(2, 0)
+	game.enemies[edge] = {"species": 2}
+	game.enemies[outside] = {}
+	game.apply_clouds_at(edge)
+	game.apply_clouds_at(outside)
+	verify(game.enemies[edge].get("poison", 0) == 3 and not game.enemies[outside].has("poison"), "Poison cloud did not cover its diagonal or hit outside its footprint")
+	verify(game.status_damage(game.enemies[edge]) > 0, "Cloud poison did not deal damage over time")
+	game.features[edge] = "water_pool"
+	game.apply_clouds_at(edge)
+	verify(not game.enemies[edge].has("poison"), "Water did not clear poison cloud status")
+	game.enemies.clear()
+	game.give_pack_item(47, {})
+	verify(game.item_action(47, "use", game.hero), "Could not drink poison")
+	verify(game.hero_status.get("poison", 0) == 2 and not game.potion_clouds.has(game.hero), "Drinking poison should affect the hero without making a cloud")
+	for step in 6:
+		game.turn()
+	verify(not game.potion_clouds.has(aim), "Poison cloud did not expire after seven additional turns")
+
 func check_patrol_and_doors() -> void:
 	var game := Model.new()
 	game.save_path = "user://doors-patrol-smoke.dat"
@@ -1611,6 +1642,7 @@ func _initialize():
 	check_contracts()
 	check_patrol_and_doors()
 	check_cloud_combat_and_doors()
+	check_poison_cloud()
 	check_dungeon_lighting()
 	check_dungeon_decor()
 	check_save_upgrade()

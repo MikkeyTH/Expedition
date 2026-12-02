@@ -5941,9 +5941,10 @@ func sync_cloud_vfx() -> void:
 		return
 	for center in game.potion_clouds:
 		var state: Dictionary = game.potion_clouds[center]
-		if not cloud_vfx.has(center) or cloud_vfx[center].item != state.item or cloud_vfx[center].fading >= 0:
+		var spores: bool = state.get("spores", false)
+		if not cloud_vfx.has(center) or cloud_vfx[center].item != state.item or cloud_vfx[center].spores != spores or cloud_vfx[center].fading >= 0:
 			cloud_coverage_dirty = true
-			cloud_vfx[center] = {"item": state.item, "started": clock, "fading": -1.0}
+			cloud_vfx[center] = {"item": state.item, "spores": spores, "started": clock, "fading": -1.0}
 	for center in cloud_vfx:
 		if not game.potion_clouds.has(center) and cloud_vfx[center].fading < 0:
 			cloud_vfx[center].fading = clock
@@ -5962,7 +5963,7 @@ func draw_potion_mist(at: Vector2, cell: Vector2i, terrain_hash: int) -> void:
 			continue
 		var color := Color(Equipment.POTIONS[state.item][0])
 		var heat: bool = state.item == 51
-		var strength := 0.58 if Equipment.POTION_CLOUDS.has(state.item) else 0.48
+		var strength := 0.48 if state.spores else 0.58
 		var age: float = clock - state.started
 		for mote in 5:
 			var phase := age * (2.2 if heat else 1.5) + mote * 1.7 + terrain_hash * 0.1

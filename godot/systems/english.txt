@@ -632,3 +632,5 @@ HP %d/%d · ур. %d|HP %d/%d · Lv. %d
 Выберите станцию|Choose a station
 Снаряжение ›|Gear ›
 ‹ Зелья и руны|‹ Potions and runes
+
+Отравляет цель. При броске: ядовитое облако 3×3 на 7 ходов|Poisons the target. When thrown: a 3×3 poison cloud for 7 turns.

@@ -1977,6 +1977,7 @@ func use_alchemical_potion(item: int, thrown: bool, target: Vector2i) -> bool:
 	if base or not Equipment.POTIONS.has(item) or item_count(item) <= 0 or (thrown and not can_throw_at(target)):
 		return false
 	var potion: Array = Equipment.POTIONS[item]
+	var cloud: Dictionary = Equipment.POTION_CLOUDS.get(item, {})
 	if not thrown and item == Balance.Item.POTION and hp < max_hp():
 		drink_potion()
 		return true
@@ -1987,13 +1988,13 @@ func use_alchemical_potion(item: int, thrown: bool, target: Vector2i) -> bool:
 	if thrown:
 		combat.append({"from": hero, "to": target, "damage": 0, "style": 1, "hero_hit": false,
 			"thrown": true, "potion": item, "proc": potion[3]})
-		if potion[1] in ["frost", "fire"]:
-			potion_clouds[target] = {"item": item, "turns": int(Equipment.POTION_CLOUDS[item].turns) + 1}
+		if not cloud.is_empty():
+			potion_clouds[target] = {"item": item, "turns": int(cloud.turns) + 1}
 	else:
 		potion_visual_tick += 1
 		last_potion_visual = item
 		target = hero
-	if not thrown or potion[1] not in ["frost", "fire"]:
+	if not thrown or cloud.is_empty():
 		apply_potion_to_cell(potion, target, potion_healing() if item == 0 else int(potion[2]))
 	message = str(potion[3])
 	turn(false)
@@ -2060,15 +2061,20 @@ func apply_clouds_at(cell: Vector2i) -> Dictionary:
 	for center in potion_clouds:
 		var cloud: Dictionary = potion_clouds[center]
 		var item: int = cloud.item
-		if not cloud_reaches(center, cell) or applied.has(item):
+		if not cloud_reaches(center, cell):
 			continue
-		if cloud.get("spores", false) and cell != hero and enemies.get(cell, {}).get("species", -1) in [2, 3]:
+		var spores: bool = cloud.get("spores", false)
+		if spores:
+			if cell == hero or enemies.get(cell, {}).get("species", -1) not in [2, 3]:
+				apply_potion_to_cell(Equipment.POTIONS[item], cell, 2)
+			continue
+		if applied.has(item):
 			continue
 		var potion: Array = Equipment.POTIONS[item]
 		var strength: Dictionary = Equipment.POTION_CLOUDS.get(item, {})
 		apply_potion_to_cell(potion, cell, strength.get("status", 2))
 		applied[item] = true
-		if not strength.is_empty():
+		if strength.has("damage"):
 			damage += int(strength.damage) + (floor_no / 45 if campaign_mode else 0)
 			source = potion[3] if source.is_empty() else "Огонь и мороз"
 	return {"damage": damage, "proc": source} if damage > 0 else {}

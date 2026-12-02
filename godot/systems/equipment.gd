@@ -96,6 +96,7 @@ static func base_stats(item: int) -> Array:
 
 const POTION_CLOUDS := {
 	43: {"turns": 9, "status": 3, "damage": 3},
+	47: {"turns": 7, "status": 3},
 	51: {"turns": 8, "status": 4, "damage": 5},
 }
 
@@ -109,7 +110,7 @@ static func potion_detail(item: int) -> String:
 		"dull": return "Снижает урон цели на 2 на несколько ходов"
 		"ward": return "Снижает входящий урон"
 		"cleanse": return "Снимает огонь, яд и замедление"
-		"poison": return "Отравляет цель"
+		"poison": return "Отравляет цель. При броске: ядовитое облако 3×3 на 7 ходов"
 		"frost": return "Замедляет. При броске: облако 3×3 на 9 ходов, заморозка и урон"
 		"fire": return "Поджигает. При броске: облако 3×3 на 8 ходов и усиленный урон"
 		"invisible": return "На время скрывает цель"
