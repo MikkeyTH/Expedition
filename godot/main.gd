@@ -33,6 +33,12 @@ const Depths = preload("res://systems/depths.gd")
 const ITEM_ART = preload("res://art/retro_items_48.png")
 const REN_ART = preload("res://art/ren_48.png")
 const POTION_ART = preload("res://art/potions_48.png")
+const BENCH_CARDS := [
+	[["Рецепты", 121], ["Лечебное зелье", 0], ["Печать", 12], ["Свиток чар", 112], ["Руна I", 121], ["Камень I", 122], ["Руна II", 121], ["Камень II", 122]],
+	[["Доска", 117], ["Слиток", 123], ["Плащ тени", 9], ["Шлем дозора", 5]],
+]
+const BENCH_MATERIALS := [["Дерево", 117], ["Камень", 118], ["Золото", 115], ["Руда", 123], ["Доски", 117], ["Слитки", 123], ["Руны I", 121], ["Камни I", 122]]
+var bench_selection := [0, 0]
 const ARTISAN_RECIPES := ["research", "potion", "seal", "scroll"]
 const WEAPON_ART = preload("res://art/weapons_48.png")
 const WEAPON_SPRITES := [1, 2, 4, 13, 14, 15, 16, 33, 34, 52, 53, 54, 55, 56, 57]
@@ -1006,6 +1012,8 @@ func _unhandled_input(event):
 		if game.base:
 			if game.campaign_mode and shop_page == 0:
 				trade_grid_tap(expanded_transform().affine_inverse() * event.position)
+			elif game.campaign_mode and shop_page in [1, 4]:
+				bench_tap(expanded_transform().affine_inverse() * event.position)
 			else:
 				shop_tap(overlay_point)
 			return
@@ -2845,6 +2853,9 @@ func _draw():
 				if game.campaign_mode and shop_page == 0:
 					draw_set_transform_matrix(expanded_transform())
 					draw_trade_grid()
+				elif game.campaign_mode and shop_page in [1, 4]:
+					draw_set_transform_matrix(expanded_transform())
+					draw_bench()
 				else:
 					draw_shop()
 			else:
@@ -3496,6 +3507,188 @@ func draw_material_vendor() -> void:
 		label_at(card.position + Vector2(285, 34), "Купить · %d зол." % Economy.MATERIAL_PRICES[index], 14, 122, Color("ebc78a"))
 	draw_fitted_note(Vector2(49, 507), game.message, 14, 368, 29)
 	draw_shop_close()
+
+func bench_card(index: int) -> Rect2:
+	var width := 116 if is_portrait() else 112
+	return Rect2(16 + (index % 4) * width, 105 + (index / 4) * 91, width - 7, 83)
+
+func bench_result() -> Rect2:
+	return Rect2(16, 297, 480, 268) if is_portrait() else Rect2(483, 62, 429, 269)
+
+func bench_action() -> Rect2:
+	var result := bench_result()
+	return Rect2(result.position + Vector2(12, 208), Vector2(result.size.x - 24, 48))
+
+func bench_queue() -> Rect2:
+	return Rect2(16, 575, 480, 209) if is_portrait() else Rect2(16, 341, 896, 147)
+
+func bench_tabs(index: int) -> Rect2:
+	return Rect2(16 + index * 159, 55, 152, 40)
+
+func bench_header(index: int) -> Rect2:
+	var right := expanded_canvas().size.x
+	return [Rect2(right - 264, 12, 105, 38), Rect2(right - 152, 12, 96, 38), Rect2(right - 48, 12, 32, 38)][index]
+
+func bench_collect(index: int) -> Rect2:
+	var area := bench_queue()
+	return Rect2(area.position + Vector2(11 + index * area.size.x / 2, 99), Vector2(area.size.x / 2 - 22, 38))
+
+func bench_recipe(tab: int, index: int) -> String:
+	if tab == 1:
+		return Economy.BENCH_RECIPES[index]
+	return ARTISAN_RECIPES[index] if index < ARTISAN_RECIPES.size() else ""
+
+func bench_ingredients(tab: int, index: int) -> Array:
+	var recipe := bench_recipe(tab, index)
+	var counts: Array = [game.wood, game.stone, game.gold, game.ore, game.planks, game.ingots, game.inserts[0][0], game.inserts[1][0]]
+	var needs: Array
+	if not recipe.is_empty():
+		var cost: Vector3i = Economy.ORDERS[recipe].cost
+		needs = [cost.x, cost.y, cost.z, int(recipe == "ingot"), 2 * int(recipe == "cloak"), 2 * int(recipe == "helmet"), 0, 0]
+	elif index < 6:
+		needs = [0, 1, 3, 1, 0, 0, 0, 0]
+	else:
+		needs = [0, 0, 0, 0, 0, 0, 2 * int(index == 6), 2 * int(index == 7)]
+	var result := []
+	for id in needs.size():
+		if needs[id] > 0:
+			result.append([id, counts[id], needs[id]])
+	return result
+
+func bench_block(tab: int, index: int) -> String:
+	var recipe := bench_recipe(tab, index)
+	if not recipe.is_empty():
+		return game.artisan_block(recipe)
+	if not game.studied or not game.plots.values().has(3):
+		return "Нужны изученные рецепты и кузница"
+	for ingredient in bench_ingredients(tab, index):
+		if ingredient[1] < ingredient[2]:
+			return "Не хватает материалов"
+	return ""
+
+func bench_tap(at: Vector2) -> void:
+	if not expanded_canvas().has_point(at) or bench_header(2).has_point(at):
+		ability_open = false
+		refresh()
+		return
+	if bench_header(0).has_point(at) or bench_header(1).has_point(at):
+		shop_page = -1 if bench_header(0).has_point(at) else 6
+		game.message = ""
+		refresh()
+		return
+	for tab in 2:
+		if bench_tabs(tab).has_point(at):
+			shop_page = 1 if tab == 0 else 4
+			game.message = ""
+			queue_redraw()
+			return
+	var tab := int(shop_page == 4)
+	for index in BENCH_CARDS[tab].size():
+		if bench_card(index).has_point(at):
+			bench_selection[tab] = index
+			game.message = ""
+			queue_redraw()
+			return
+	if bench_action().has_point(at):
+		var index: int = bench_selection[tab]
+		var recipe := bench_recipe(tab, index)
+		game.settle_town()
+		var block := bench_block(tab, index)
+		if not block.is_empty():
+			game.message = block
+		elif not recipe.is_empty():
+			game.queue_artisan(recipe)
+		else:
+			game.craft_insert((index - 4) % 2, index >= 6)
+	for index in 2:
+		if bench_collect(index).has_point(at):
+			if not (game.claim_potion() if index == 0 else game.claim_craft()):
+				game.message = "Рюкзак заполнен" if (game.finished_potions > 0 if index == 0 else not game.craft_outputs.is_empty()) else "Пока ничего не готово"
+	refresh()
+
+func draw_bench() -> void:
+	panel(expanded_canvas())
+	label_at(Vector2(17, 38), "Верстак", 25, 201)
+	for index in 3:
+		var button := bench_header(index)
+		panel(button)
+		label_at(button.position + Vector2(8, 24), ["Станции", "Материалы", "×"][index], 14, button.size.x - 11)
+	var tab := int(shop_page == 4)
+	for index in 2:
+		var button := bench_tabs(index)
+		panel(button)
+		if index == tab:
+			draw_rect(button, Color("d9b786"), false, 2)
+		label_at(button.position + Vector2(10, 25), ["Зелья и руны", "Снаряжение"][index], 16, 135)
+	for index in BENCH_CARDS[tab].size():
+		var card := bench_card(index)
+		var entry: Array = BENCH_CARDS[tab][index]
+		panel(card)
+		item_sprite(card.position + Vector2((card.size.x - 42) / 2, 7), entry[1], Vector2(42, 42))
+		draw_fitted_note(card.position + Vector2(7, 64), entry[0], 14, card.size.x - 13, 19)
+		if index == bench_selection[tab]:
+			draw_rect(card, Color("e4b976"), false, 2)
+	if tab == 1:
+		for slot in 2:
+			var stock := Rect2(16 + slot * 219, 199, 210, 77)
+			var material: Array = BENCH_MATERIALS[slot + 4]
+			panel(stock)
+			item_sprite(stock.position + Vector2(9, 15), material[1], Vector2(45, 45))
+			label_at(stock.position + Vector2(63, 31), material[0], 16, 136)
+			label_at(stock.position + Vector2(63, 55), "В запасе · %d" % [game.planks, game.ingots][slot], 14, 136, Color("dbb58c"))
+	var index: int = bench_selection[tab]
+	var item: Array = BENCH_CARDS[tab][index]
+	var recipe := bench_recipe(tab, index)
+	var area := bench_result()
+	panel(area)
+	item_sprite(area.position + Vector2(13, 10), item[1], Vector2(53, 53))
+	label_at(area.position + Vector2(76, 33), item[0], 22, area.size.x - 88)
+	var result_hint: String = {"research": "Открывает рецепты", "seal": "Постоянная печать", "cloak": "Обзор +1", "helmet": "Защита +1"}.get(recipe, "1 шт.")
+	var duration := "%d сек." % game.artisan_duration(recipe) if not recipe.is_empty() else "Сразу"
+	label_at(area.position + Vector2(76, 56), duration + " · " + result_hint, 15, area.size.x - 90, Color("dbb58c"))
+	label_at(area.position + Vector2(13, 87), "Материалы · есть / нужно", 16, area.size.x - 27)
+	var ingredients := bench_ingredients(tab, index)
+	var width := (area.size.x - 24) / maxf(1, ingredients.size())
+	for slot in ingredients.size():
+		var ingredient: Array = ingredients[slot]
+		var material: Array = BENCH_MATERIALS[ingredient[0]]
+		var bounds := Rect2(area.position + Vector2(12 + slot * width, 94), Vector2(width - 5, 76))
+		var enough: bool = ingredient[1] >= ingredient[2]
+		panel(bounds)
+		item_sprite(bounds.position + Vector2(6, 6), material[1], Vector2(28, 28))
+		label_at(bounds.position + Vector2(6, 49), material[0], 14, bounds.size.x - 11)
+		label_at(bounds.position + Vector2(6, 68), "%d / %d" % [ingredient[1], ingredient[2]], 15, bounds.size.x - 11, Color("a9d296") if enough else Color("ef927b"))
+	var action := bench_action()
+	var block := bench_block(tab, index)
+	draw_fitted_note(area.position + Vector2(13, 191), block, 14, area.size.x - 24, 19)
+	panel(action)
+	if block.is_empty():
+		draw_rect(action, Color("d9b786"), false, 2)
+	label_at(action.position + Vector2(12, 30), "Изготовить" if recipe.is_empty() else "Добавить в очередь", 18, action.size.x - 24, Color("f6dcac") if block.is_empty() else Color("ac9f95"))
+	draw_bench_queue()
+
+func draw_bench_queue() -> void:
+	var area := bench_queue()
+	panel(area)
+	label_at(area.position + Vector2(12, 25), "В работе · %d" % game.artisan_tasks.size(), 17, area.size.x - 20)
+	if not game.artisan_tasks.is_empty():
+		var task: Dictionary = game.artisan_tasks[0]
+		var now := int(Time.get_unix_time_from_system())
+		var remaining := maxi(0, int(task.end) - now)
+		var progress := clampf(float(now - int(task.start)) / maxi(1, int(task.end) - int(task.start)), 0, 1)
+		var bar := Rect2(area.position + Vector2(12, 56), Vector2(area.size.x - 24, 7))
+		var label: String = {"research": "Рецепты", "potion": "Лечебное зелье", "seal": "Печать", "scroll": "Свиток чар", "plank": "Доска", "ingot": "Слиток", "cloak": "Плащ тени", "helmet": "Шлем дозора"}.get(task.kind, "")
+		label_at(area.position + Vector2(12, 48), "%s · %d сек." % [label, remaining], 14, area.size.x - 22)
+		draw_rect(bar, Color("4a3a2f"))
+		bar.size.x *= progress
+		draw_rect(bar, Color("cda36c"))
+	draw_fitted_note(area.position + Vector2(12, 85), game.message, 14, area.size.x - 24, 21)
+	for index in 2:
+		var button := bench_collect(index)
+		var count: int = game.finished_potions if index == 0 else game.craft_outputs.size()
+		panel(button)
+		item_sprite(button.position + Vector2(7, 6), 0 if index == 0 else (game.craft_outputs[0] if count > 0 else 5), Vector2(27, 27))
+		label_at(button.position + Vector2(43, 24), ("Забрать зелья · %d" if index == 0 else "Забрать вещи · %d") % count, 14, button.size.x - 47, Color("edd4ae") if count > 0 else Color("a99b91"))
 
 func draw_shop() -> void:
 	panel(Rect2(28, 146, 456, 409))

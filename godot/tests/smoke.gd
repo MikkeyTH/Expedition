@@ -2858,8 +2858,31 @@ func check_scene():
 	verify(stations.size() == 6 and scene.home_service(Vector2i(7, 6))[2] == 0, "Cave directory omitted a services tile")
 	scene.shop_tap(scene.home_service_row(stations.find(Vector2i(10, 6))).get_center())
 	verify(scene.shop_page == 1 and scene.ability_open, "Workshop did not open from the station directory")
-	scene.shop_tap(scene.HOME_BENCH_SWITCH.get_center())
+	scene.bench_tap(scene.bench_tabs(1).get_center())
 	verify(scene.shop_page == 4 and scene.shop_actions(4) == [0, 1, 2, 3, 4], "Workbench does not isolate recipes")
+	var old_studied: bool = scene.game.studied
+	var old_wood: int = scene.game.wood
+	var old_workshop: bool = scene.game.workshop
+	scene.game.studied = true
+	scene.game.workshop = true
+	scene.game.wood = 3
+	var old_tasks: int = scene.game.artisan_tasks.size()
+	scene.bench_tap(scene.bench_card(0).get_center())
+	verify(scene.game.wood == 3 and scene.game.artisan_tasks.size() == old_tasks, "Recipe selection spent resources")
+	scene.bench_tap(scene.bench_action().get_center())
+	verify(scene.game.wood == 0 and scene.game.artisan_tasks.size() == old_tasks + 1 and scene.game.artisan_tasks.back().kind == "plank", "Workbench did not confirm the selected recipe")
+	scene.game.artisan_tasks.pop_back()
+	scene.game.workshop = old_workshop
+	scene.game.studied = old_studied
+	scene.game.wood = old_wood
+	for screen_size in [Vector2i(560, 1008), Vector2i(1008, 560)]:
+		root.size = screen_size
+		scene.update_screen()
+		await process_frame
+		verify(scene.get_viewport_rect().encloses(scene.expanded_transform() * scene.expanded_canvas()), "Workbench outside viewport")
+		verify(not scene.bench_card(7).intersects(scene.bench_result()) and not scene.bench_result().intersects(scene.bench_queue()), "Workbench panels overlap")
+	root.size = original_size
+	scene.update_screen()
 	scene.shop_tap(scene.HOME_BACK.get_center())
 	verify(scene.shop_page == -1, "Back link did not open the directory")
 	scene.open_home_service(Vector2i(7, 6))
