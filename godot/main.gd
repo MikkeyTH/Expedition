@@ -14,6 +14,7 @@ const TalentTree = preload("res://systems/talent_tree.gd")
 const TALENT_ICONS = preload("res://art/talent_icons.png")
 const TREE_MAP := Rect2(46, 224, 420, 238)
 const TREE_LEARN := Rect2(259, 561, 205, 40)
+const STAT_SUMMARY := Rect2(49, 154, 174, 37)
 const TREE_ATTRIBUTES := Rect2(226, 154, 132, 37)
 const TREE_ZOOM_OUT := Rect2(48, 562, 44, 38)
 const TREE_ZOOM_IN := Rect2(98, 562, 44, 38)
@@ -278,6 +279,7 @@ const Forge = preload("res://systems/forge.gd")
 var pending_ability := -1
 var ability_notice := ""
 var attribute_tab := false
+var stats_summary_open := false
 var redraw_elapsed := 0.0
 var audio_muted := false
 var sfx: AudioStreamPlayer
@@ -703,6 +705,7 @@ func command(key):
 		quickbar_edit = false
 		compare_open = false
 		weapon_inspect = false
+		stats_summary_open = false
 		inventory_open = not inventory_open
 		if inventory_open and game.tutorial_step == 2:
 			inventory_page = InventoryPage.PACK
@@ -1918,7 +1921,7 @@ func draw_gear_details() -> void:
 		label_at(Vector2(254, 562), "Снимается в убежище", 14, 194)
 
 func tree_is_open() -> bool:
-	return inventory_open and inventory_page == InventoryPage.DEVELOPMENT and not attribute_tab
+	return inventory_open and inventory_page == InventoryPage.DEVELOPMENT and not attribute_tab and not stats_summary_open
 
 func tree_pointer_input(event: InputEvent) -> bool:
 	if event is InputEventMouseMotion and tree_pressed:
@@ -1998,6 +2001,12 @@ func development_tap(at: Vector2) -> void:
 		inventory_open = false
 		open_subclass()
 		return
+	if stats_summary_open or attribute_tab:
+		if STAT_SUMMARY.has_point(at):
+			stats_summary_open = not stats_summary_open
+			return
+		if stats_summary_open:
+			return
 	if not attribute_tab:
 		if TREE_ATTRIBUTES.has_point(at):
 			attribute_tab = true
@@ -2167,11 +2176,50 @@ func draw_development_subclass() -> void:
 	panel(SUBCLASS_BUTTON)
 	label_at(SUBCLASS_BUTTON.position + Vector2(8, 24), "Подкласс", 13, 86)
 
+func combat_summary_rows() -> Array:
+	var weapon: Dictionary = game.weapon_preview((game.banked_hands if game.base else game.hands)[0], game.worn_traits().get(0, {}))
+	var leech: int = game.equipment_effect_chance("leech")
+	var dodge: int = game.equipment_effect_chance("dodge")
+	var recovery: int = game.talent_bonus("regen")
+	return [
+		["Удар вблизи", str(weapon.melee)],
+		["Выстрел", "%d · %d кл." % [weapon.ranged, weapon.range] if weapon.ranged > 0 else "—"],
+		["Здоровье", str(game.max_hp())],
+		["Мана", str(game.max_mana())],
+		["Броня", str(game.passive_armor())],
+		["Защита талантами", "%d%s" % [game.talent_bonus("guard"), " · +%d при низком HP" % game.talent_bonus("low_guard") if game.talent_bonus("low_guard") > 0 else ""]],
+		["Шанс крита", "%d%%" % game.talent_bonus("crit")],
+		["Урон крита", "%d%% от удара" % game.critical_multiplier()],
+		["Уклонение", "%d%%" % dodge],
+		["Вампиризм", "%d%% · до %d HP" % [leech, Balance.campaign_leech_limit(game.max_hp())] if leech > 0 and game.campaign_mode else "%d%%" % leech],
+		["Восстановление", "+%d HP за 5 тихих ходов" % recovery if recovery > 0 else "—"],
+		["Темп вне боя", "+%d%%" % game.talent_bonus("speed")],
+		["Зелье лечения", "+%d HP" % game.potion_healing()],
+		["Обзор", "%d кл." % game.sight_radius()],
+	]
+
+func draw_combat_summary() -> void:
+	panel(STAT_SUMMARY)
+	label_at(STAT_SUMMARY.position + Vector2(8, 24), "‹ Характеристики", 14, 156)
+	label_at(Vector2(243, 181), "Итоги сборки", 17, 214, Color("f1d29a"))
+	var rows := combat_summary_rows()
+	for index in rows.size():
+		var card := Rect2(47 + (index % 2) * 211, 207 + index / 2 * 51, 205, 47)
+		panel(card)
+		label_at(card.position + Vector2(8, 17), rows[index][0], 12, 187, Color("ccb390"))
+		label_at(card.position + Vector2(8, 37), rows[index][1], 16, 187)
+	draw_fitted_note(Vector2(48, 583), "Броня и защита талантов имеют отдельные пределы. Оберег и блок применяются после них.", 13, 410, 30)
+
 func draw_development() -> void:
+	if stats_summary_open:
+		draw_combat_summary()
+		return
 	if not attribute_tab:
 		draw_talent_tree()
 		return
 	draw_development_subclass()
+	panel(STAT_SUMMARY)
+	label_at(STAT_SUMMARY.position + Vector2(8, 24), "Итоги сборки", 14, 155)
 	for index in range(2):
 		var bounds := Rect2(49 + index * 139, 199, 136, 38)
 		panel(bounds)
@@ -2184,7 +2232,7 @@ func draw_development() -> void:
 			var bounds := attribute_bounds(index)
 			panel(bounds)
 			label_at(bounds.position + Vector2(7, 20), "%s %d" % [locale.text(Progression.ATTRIBUTES[index]), game.attributes[index]], 14, 130)
-			label_at(bounds.position + Vector2(139, 20), Progression.ATTRIBUTE_TIPS[index], 12, 246)
+			label_at(bounds.position + Vector2(139, 20), "Ослабление короче на 1 ход (до 2)" if index == 2 and not game.campaign_mode else Progression.ATTRIBUTE_TIPS[index], 12, 246)
 			if game.can_raise_attribute(index):
 				label_at(bounds.position + Vector2(392, 20), "+", 18)
 		label_at(Vector2(49, 497), "Новый уровень даёт очко. Дома нажмите «+» у характеристики.", 13, 414)

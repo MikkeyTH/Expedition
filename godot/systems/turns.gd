@@ -263,11 +263,8 @@ static func incoming(game, power: int) -> int:
 	if game.roll_equipment_effect("dodge"):
 		return 0
 	var block := (int(game.ward_block()) if game.ward_turns > 0 else 0) + (int(game.brace_block()) if game.bracing else 0)
-	var armor: int = game.relic_guard() + game.accessory_defense() + int(game.companion_active and game.companion == 1) + game.talent_bonus("guard")
-	if game.hp * 3 <= game.max_hp():
-		armor += game.talent_bonus("low_guard")
 	if game.campaign_mode:
-		var passive: int = armor + int(game.worn[1]) + game.perks[2] + Balance.class_bonus(game.hero_class, "guard")
-		return Balance.campaign_incoming_damage(power, game.floor_no, passive, block)
+		return game.defended_damage(power, block)
+	var armor: int = game.relic_guard() + game.accessory_defense() + int(game.companion_active and game.companion == 1) + game.trained_guard()
 	var damage: int = Balance.incoming_damage(power, game.worn[1], game.hero_class, game.perks[2], armor + block)
 	return maxi(damage, maxi(1, (game.floor_no - 2) / 3 + power / 5 - block) if game.floor_no >= 6 else 1)

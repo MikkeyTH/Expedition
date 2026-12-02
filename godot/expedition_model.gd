@@ -758,7 +758,8 @@ func relic_guard() -> int:
 	return bonus
 
 func max_hp():
-	return talent_bonus("hp") + specialization_bonus("hp") + Balance.max_hp(level, perks[1], hero_class) + 3 * rebirths + base_equipment_bonus(3)
+	var core_hp := Balance.campaign_max_hp(level, perks[1], hero_class) if campaign_mode else Balance.max_hp(level, perks[1], hero_class)
+	return talent_bonus("hp") + specialization_bonus("hp") + core_hp + 3 * rebirths + base_equipment_bonus(3)
 func generate(seed_value = null):
 	if seed_value != null:
 		rng.seed = seed_value
@@ -1407,7 +1408,7 @@ func change_item_count(item: int, amount: int) -> void:
 func extra_loadout() -> Dictionary:
 	return banked_accessory_slots if base else accessory_slots
 
-func roll_equipment_effect(effect: String) -> bool:
+func equipment_effect_chance(effect: String) -> int:
 	var chance := talent_bonus(effect)
 	for profile in worn_traits().values():
 		var gem: Array = profile.get("gem", [])
@@ -1421,6 +1422,10 @@ func roll_equipment_effect(effect: String) -> bool:
 		chance += int(Equipment.PROC_CHANCES.get(item, {}).get(effect, 0))
 	if campaign_mode:
 		chance = mini(chance, Balance.CAMPAIGN_PROC_CAPS.get(effect, 100))
+	return chance
+
+func roll_equipment_effect(effect: String) -> bool:
+	var chance := equipment_effect_chance(effect)
 	return chance > 0 and rng.randi_range(1, 100) <= chance
 
 
@@ -1798,13 +1803,15 @@ func apply_clouds_at(cell: Vector2i) -> void:
 		elif enemies.has(cell):
 			cleanse_status(enemies[cell])
 
-func status_damage(actor: Dictionary) -> int:
+func status_damage(actor: Dictionary, hero_actor := false) -> int:
 	var depth_bonus := int(floor_no) / 40 if campaign_mode else 0
 	var damage := (2 + depth_bonus) * int(actor.get("poison", 0) > 0)
 	damage += (3 + depth_bonus) * int(actor.get("fire", 0) > 0)
 	for effect in ["poison", "fire", "frost", "invisible", "ward", "might", "dull"]:
 		if actor.get(effect, 0) > 0:
 			actor[effect] -= 1
+	if hero_actor and damage > 0 and campaign_mode:
+		damage = maxi(1, damage - int(attributes[2]))
 	return damage
 
 func skip_chilled_action() -> bool:
@@ -1861,6 +1868,23 @@ func attack(target: Vector2i, ranged := false, thrown := 0) -> void:
 	var damage := thrown if thrown else normal_attack_damage(attack_power(), style)
 	resolve_attack(target, damage, 1 if thrown else style, false, thrown > 0, hands[0] if ranged and not thrown else -1)
 
+func critical_multiplier() -> int:
+	return 150 + talent_bonus("crit_power")
+
+func vampirism_heal(damage: int, target_health: int) -> int:
+	var amount := maxi(1, mini(damage, target_health) * (100 + 3 * talent_bonus("leech_power")) / 300)
+	return mini(amount, Balance.campaign_leech_limit(max_hp())) if campaign_mode else amount
+
+func passive_armor() -> int:
+	var equipped: Array = equipment if base else worn
+	return relic_guard() + accessory_defense() + int(companion_active and companion == 1) + int(equipped[1]) + perks[2] + Balance.class_bonus(hero_class, "guard")
+
+func trained_guard() -> int:
+	return talent_bonus("guard") + (talent_bonus("low_guard") if hp * 3 <= max_hp() else 0)
+
+func defended_damage(power: int, block: int) -> int:
+	return Balance.campaign_incoming_damage(power, floor_no, passive_armor(), block, trained_guard())
+
 func resolve_attack(target: Vector2i, damage: int, style: int, interrupts := false, thrown := false, source_item := -1) -> void:
 	combat.clear()
 	var enemy: Dictionary = enemies[target]
@@ -1894,13 +1918,13 @@ func resolve_attack(target: Vector2i, damage: int, style: int, interrupts := fal
 		enemy.erase("frozen_turns")
 	var critical := not thrown and talent_bonus("crit") > 0 and rng.randi_range(1, 100) <= talent_bonus("crit")
 	if critical:
-		damage = maxi(damage + 1, damage * (150 + talent_bonus("crit_power")) / 100)
+		damage = maxi(damage + 1, damage * critical_multiplier() / 100)
 	combat.append({"from": hero, "to": target, "damage": damage, "style": style, "hero_hit": false, "thrown": thrown, "source_item": source_item, "surprise": surprise, "interrupts": interrupts,
 		"target_id": enemy.get("uid", enemy.id), "target_kind": enemy.kind, "target_species": enemy.get("boss_art", enemy.get("species", -1)), "target_facing": enemy.get("facing", Vector2i.RIGHT).x, "boss_name": enemy.get("boss_name", ""), "defeated": enemy.hp <= damage})
 	combat[0].critical = critical
 	if not thrown:
 		if hp < max_hp() and roll_equipment_effect("leech"):
-			var restored := mini(max_hp() - hp, maxi(1, mini(damage, int(enemy.hp)) * (100 + 3 * talent_bonus("leech_power")) / 300))
+			var restored := mini(max_hp() - hp, vampirism_heal(damage, enemy.hp))
 			hp += restored
 			combat[0].proc = "Вампиризм +%d" % restored
 		if enemy.hp > damage:
@@ -2024,7 +2048,7 @@ func turn(reset_combat := true):
 	apply_clouds_at(hero)
 	chill_skip = not chill_skip if hero_status.get("frost", 0) > 0 else false
 	var before_health: int = hp
-	hp -= status_damage(hero_status)
+	hp -= status_damage(hero_status, true)
 	var survived: bool = hp > 0 and Turns.resolve(self)
 	for center in potion_clouds.keys():
 		potion_clouds[center].turns -= 1
@@ -2619,7 +2643,7 @@ func spend_perk(index: int):
 		return
 	perks[index] += 1
 	if index == 1:
-		hp += 5
+		hp = mini(max_hp(), hp + (3 if campaign_mode and perks[1] > 5 else 5))
 	save_game()
 
 

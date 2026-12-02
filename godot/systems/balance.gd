@@ -99,23 +99,31 @@ static func attack_damage(power: int, ranged: bool, hero_class: int, ranged_rank
 static func incoming_damage(power: int, mail: bool, hero_class: int, defense: int, armor: int) -> int:
 	return maxi(1, power - int(mail) - defense - class_bonus(hero_class, "guard") - armor)
 
-# Passive armor can absorb up to 55% of a blow. A timed block is applied afterwards.
-static func campaign_incoming_damage(power: int, floor_no: int, armor: int, block: int) -> int:
+# Gear absorbs up to 55%. Talent guarding has its own budget, and timed blocks apply last.
+static func campaign_incoming_damage(power: int, floor_no: int, armor: int, block: int, training := 0) -> int:
 	var force := power + (2 if floor_no < 6 else 3)
 	var absorbed := mini(maxi(0, armor), force * 55 / 100)
-	var depth_pressure := maxi(2, force * 38 / 100)
-	return maxi(1, maxi(force - absorbed, depth_pressure) - block)
+	var trained := mini(maxi(0, training), maxi(1, force * 22 / 100))
+	var pressure := maxi(2, ceili(force * 0.35))
+	return maxi(1, maxi(force - absorbed - trained, pressure) - block)
 
+static func campaign_max_hp(level: int, vitality: int, hero_class: int) -> int:
+	var ranks := maxi(0, level - 1)
+	var growth := mini(14, ranks) * 4 + clampi(ranks - 14, 0, 35) * 3 + maxi(0, ranks - 49) * 2
+	return START_HP + growth + mini(vitality, 5) * 5 + maxi(0, vitality - 5) * 3 + class_bonus(hero_class, "hp")
+
+static func campaign_leech_limit(max_health: int) -> int:
+	return maxi(4, max_health * 8 / 100)
 
 # Campaign enemies scale with depth so gaining levels still makes a floor easier.
-const CAMPAIGN_BALANCE_REVISION := 2
-const CAMPAIGN_PROC_CAPS := {"dodge": 32, "leech": 38, "stun": 25, "freeze": 26}
+const CAMPAIGN_BALANCE_REVISION := 3
+const CAMPAIGN_PROC_CAPS := {"dodge": 32, "leech": 38, "stun": 22, "freeze": 20}
 
 static func campaign_enemy_stats(kind: int, floor_no: int, elite: bool, vault_guard: bool) -> Vector2i:
 	if kind == 3:
-		return Vector2i(55 + 4 * floor_no, 6 + floor_no / 6)
-	var health := 13 + floor_no * 6 / 5 + kind * 2
-	var damage := 2 + floor_no / 7 + int(kind != 1)
+		return Vector2i(55 + 4 * floor_no + floor_no / 8, 6 + floor_no / 6 + floor_no / 24)
+	var health := 13 + floor_no * 6 / 5 + kind * 2 + floor_no / 10
+	var damage := 2 + floor_no / 7 + int(kind != 1) + floor_no / 24
 	if elite:
 		health += 5 + health / 4
 		damage += 1
@@ -124,7 +132,8 @@ static func campaign_enemy_stats(kind: int, floor_no: int, elite: bool, vault_gu
 	return Vector2i(health, damage)
 
 static func campaign_attack_growth(level: int) -> int:
-	return maxi(0, level - 1)
+	var ranks := maxi(0, level - 1)
+	return mini(12, ranks) * 3 / 4 + maxi(0, ranks - 12) / 2
 
 static func campaign_spell_power(base_power: int, level: int, weapon_power: int) -> int:
 	return base_power + campaign_attack_growth(level) + maxi(0, weapon_power - START_WEAPON) / 3

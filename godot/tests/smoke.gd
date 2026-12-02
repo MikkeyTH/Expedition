@@ -1184,7 +1184,7 @@ func check_talent_tree() -> void:
 	var points := game.free_perks()
 	verify(game.learn_talent("force_0") and game.learn_talent("force_1") and game.learn_talent("force_2"), "Could not learn connected talents")
 	verify(game.free_perks() == points - 3 and not game.learn_talent("force_2"), "Talent points were duplicated")
-	verify(game.normal_attack_damage(game.attack_power(), 0) == previous_damage + 1 and game.talent_bonus("crit") == 3 and game.talent_bonus("crit_power") == 15, "Combat bonuses did not reach the model")
+	verify(game.normal_attack_damage(game.attack_power(), 0) == previous_damage + 2 and game.talent_bonus("crit") == 8 and game.talent_bonus("crit_power") == 15, "Combat bonuses did not reach the model")
 	verify(game.learn_talent("heal_0") and game.learn_talent("blood_0") and game.learn_talent("speed_0"), "Could not learn recovery, leech and speed")
 	game.start_run()
 	game.enemies.clear()
@@ -1194,7 +1194,7 @@ func check_talent_tree() -> void:
 		game.turn()
 	verify(game.hp == injured, "Recovery healed too early")
 	game.turn()
-	verify(game.hp == injured + 1 and game.movement_speed_bonus() == 6, "Recovery or travel speed did not apply")
+	verify(game.hp == injured + 2 and game.movement_speed_bonus() == 10, "Recovery or travel speed did not apply")
 	var target: Vector2i = game.hero + Vector2i.RIGHT
 	game.tiles[target] = true
 	game.enemies[target] = {"id": 88, "kind": 0, "hp": 900, "max_hp": 900, "damage": 1, "alert": true, "facing": Vector2i.LEFT}
@@ -1202,7 +1202,7 @@ func check_talent_tree() -> void:
 	var dice := RandomNumberGenerator.new()
 	for seed_value in range(300):
 		dice.seed = seed_value
-		if dice.randi_range(1, 100) <= 3:
+		if dice.randi_range(1, 100) <= 8:
 			game.rng.seed = seed_value
 			break
 	game.resolve_attack(target, 20, 0)
@@ -1211,9 +1211,29 @@ func check_talent_tree() -> void:
 	loaded.campaign_mode = true
 	loaded.save_path = game.save_path
 	loaded.load_game()
-	verify(loaded.learned_talents.size() == 6 and loaded.talent_bonus("leech") == 4 and loaded.perks[game.Balance.CLEAR_VISION_PERK] == 1, "Reload lost learned or legacy talents")
+	verify(loaded.learned_talents.size() == 6 and loaded.talent_bonus("leech") == 10 and loaded.perks[game.Balance.CLEAR_VISION_PERK] == 1, "Reload lost learned or legacy talents")
+
+func check_campaign_build_balance() -> void:
+	for example in [[12, 10], [30, 50], [50, 100]]:
+		var depth: int = example[1]
+		var enemy := Balance.campaign_enemy_stats(0, depth, false, false)
+		var hp := Balance.campaign_max_hp(example[0], 0, 0)
+		var untrained := Balance.campaign_incoming_damage(enemy.y, depth, 40, 0)
+		var trained := Balance.campaign_incoming_damage(enemy.y, depth, 40, 0, 3)
+		verify(trained < untrained and trained >= 1, "Armor erased the trained defense, or defense erased damage")
+		verify(Balance.campaign_incoming_damage(enemy.y, depth, 40, 3, 3) < trained or trained == 1, "Timed block did not stack after passive guard")
+		verify(Balance.campaign_leech_limit(hp) <= maxi(4, hp / 10), "Vampirism allowed a full heal from a large critical hit")
+	var game := Model.new()
+	game.campaign_mode = true
+	game.base = false
+	game.attributes[2] = 2
+	verify(game.status_damage({"poison": 1, "fire": 1}, true) == 3 and game.status_damage({"poison": 1, "fire": 1}) == 5, "Endurance did not reduce hazardous damage for the hero only")
+	game.talent_totals = {"leech": 90, "leech_power": 24}
+	verify(game.equipment_effect_chance("leech") == 38, "Equipment and talents exceeded the leech chance cap")
+	verify(game.vampirism_heal(1000, 1000) == Balance.campaign_leech_limit(game.max_hp()) and game.vampirism_heal(1000, 3) < 3, "Vampirism ignored healing or remaining HP caps")
 
 func _initialize():
+	check_campaign_build_balance()
 	check_talent_tree()
 	check_optional_hunts()
 	check_audio_streams()
