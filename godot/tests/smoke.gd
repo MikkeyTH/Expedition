@@ -948,7 +948,7 @@ func check_campaign() -> void:
 			for cell in game.enemies:
 				verify(game.special_room.has_point(cell) == (game.enemies[cell].kind == 3), "Non-boss appeared in the boss arena")
 	verify(found_bosses.size() == 15, "Campaign bosses reused names")
-	verify(layouts.size() == 10, "Campaign did not exercise all ten layouts")
+	verify(layouts.size() == Model.Dungeon.CAMPAIGN_LAYOUTS.size(), "Campaign did not exercise every layout")
 	verify(vault_floors > 75 and keyed_chest_floors > 40, "Locks were absent from most scheduled floors")
 	for floor_number in [10, 50, 100, 150]:
 		game.floor_no = floor_number
@@ -1274,7 +1274,7 @@ func check_campaign_floor_variety() -> void:
 		var themes := {}
 		var footprints := {}
 		for floor_number in range(1, 151):
-			var theme: int = dungeon.floor_variant(run_id, floor_number, dungeon.MATERIAL_COUNT, "materials")
+			var theme: int = dungeon.campaign_material(run_id, floor_number)
 			verify(theme != previous_theme, "Adjacent floors reused a visual set")
 			previous_theme = theme
 			themes[theme] = true
@@ -2328,7 +2328,20 @@ func check_scene():
 	journal_model.enemies[bandit_cell] = {"id": 1, "kind": 2, "hp": 1}
 	journal_model.defeat_enemy(bandit_cell)
 	verify(journal_model.bestiary.get("2") == 1, "A sentinel victory failed to open the sentinel entry")
-	verify(scene.stride_frame(0.0, 0) == 1 and scene.stride_frame(1.0, 0) == 4 and scene.stride_frame(0.0, 1) == 5 and scene.stride_frame(1.0, 1) == 8, "Walking poses jumped backwards between steps")
+	var walking := {}
+	for foot in 2:
+		for sample in 12:
+			var frame: int = scene.stride_frame((sample + 0.5) / 12.0, foot)
+			walking[frame] = true
+			verify(scene.pose_key(frame) == 1 + foot * 4 + sample / 3, "Walking skipped its key poses")
+	verify(walking.size() == 24, "Walking did not use all 24 poses")
+	for sequence in [[9, 8], [17, 4]]:
+		var samples := {}
+		for sample in sequence[1] * 3:
+			var pose: int = scene.motion_frame((sample + 0.5) / (sequence[1] * 3), sequence[0], sequence[1])
+			samples[pose] = true
+			verify(scene.pose_key(pose) == sequence[0] + sample / 3, "Combat pose left its source atlas range")
+		verify(samples.size() == sequence[1] * 3, "Combat animation did not triple its pose count")
 	# Check the pixels selected by the real renderer, including non-inventory materials.
 	var icons := {}
 	var textures := {}

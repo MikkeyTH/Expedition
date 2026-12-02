@@ -25,6 +25,12 @@ const CAMPAIGN_LAYOUTS := [
 	{"name": "Дворы с колоннами", "centers": [Vector2i(5, 6), Vector2i(11, 13), Vector2i(13, 22), Vector2i(25, 6), Vector2i(25, 15), Vector2i(31, 22)], "edges": [[0,1],[1,2],[1,4],[2,4],[3,4],[4,5]]},
 	{"name": "Двойная спираль", "centers": [Vector2i(4, 5), Vector2i(13, 5), Vector2i(27, 5), Vector2i(31, 13), Vector2i(26, 23), Vector2i(13, 23), Vector2i(5, 19), Vector2i(13, 14), Vector2i(22, 13)], "edges": [[0,1],[1,2],[2,3],[3,4],[4,5],[5,6],[6,7],[7,8],[8,3]]},
 	{"name": "Каменные острова", "centers": [Vector2i(5, 6), Vector2i(18, 6), Vector2i(30, 7), Vector2i(5, 19), Vector2i(17, 20), Vector2i(30, 21)], "edges": [[0,1],[0,3],[1,2],[2,5],[3,4],[4,5]]},
+	{"name": "Параллельные штольни", "centers": [Vector2i(5, 6), Vector2i(14, 6), Vector2i(23, 6), Vector2i(32, 6), Vector2i(5, 21), Vector2i(14, 21), Vector2i(23, 21), Vector2i(32, 21)], "edges": [[0,1],[1,2],[2,3],[0,4],[1,5],[2,6],[3,7],[4,5],[5,6],[6,7]]},
+	{"name": "Разлом с карманами", "centers": [Vector2i(5, 5), Vector2i(7, 17), Vector2i(15, 11), Vector2i(19, 22), Vector2i(22, 5), Vector2i(29, 13), Vector2i(32, 22)], "edges": [[0,2],[1,2],[2,3],[2,4],[4,5],[5,6]]},
+	{"name": "Четыре святилища", "centers": [Vector2i(5, 5), Vector2i(19, 6), Vector2i(31, 5), Vector2i(7, 13), Vector2i(19, 15), Vector2i(31, 14), Vector2i(5, 22), Vector2i(19, 22), Vector2i(31, 22)], "edges": [[0,1],[1,2],[0,3],[2,5],[3,4],[4,5],[3,6],[5,8],[6,7],[7,8]]},
+	{"name": "Серпантин дозора", "centers": [Vector2i(5, 5), Vector2i(15, 5), Vector2i(26, 5), Vector2i(32, 12), Vector2i(23, 13), Vector2i(12, 14), Vector2i(5, 21), Vector2i(16, 22), Vector2i(30, 22)], "edges": [[0,1],[1,2],[2,3],[3,4],[4,5],[5,6],[6,7],[7,8]]},
+	{"name": "Галереи с обходом", "centers": [Vector2i(6, 6), Vector2i(17, 5), Vector2i(30, 6), Vector2i(15, 14), Vector2i(26, 14), Vector2i(5, 22), Vector2i(17, 23), Vector2i(30, 22)], "edges": [[0,1],[1,2],[0,3],[2,4],[3,4],[3,5],[4,7],[5,6],[6,7]]},
+	{"name": "Веер гротов", "centers": [Vector2i(4, 13), Vector2i(11, 5), Vector2i(11, 22), Vector2i(20, 13), Vector2i(28, 5), Vector2i(31, 13), Vector2i(28, 22)], "edges": [[0,1],[0,2],[1,3],[2,3],[3,4],[3,5],[3,6],[4,5],[5,6]]},
 ]
 
 const STREAM_SHAPE := [Vector2i(-3, -1), Vector2i(-2, -1), Vector2i(-1, -1), Vector2i(-1, 0),
@@ -59,6 +65,32 @@ static func floor_variant(run_id: String, floor_no: int, count: int, salt: Strin
 				break
 	return order[step % count]
 
+
+static func campaign_variant(run_id: String, depth: int, count: int, legacy_count: int, salt: String) -> int:
+	if depth <= 5:
+		return floor_variant(run_id, depth, legacy_count, salt)
+	var block := (depth - 6) / 5
+	var slot := (depth - 6) % 5
+	var rng := RandomNumberGenerator.new()
+	rng.seed = ("%s/%s/short/%d" % [run_id, salt, block]).hash()
+	var candidates := range(count)
+	var selected := []
+	for index in 5:
+		var eligible := candidates
+		if index == 0:
+			eligible = candidates.filter(func(value): return value % 2 == 0 and value != floor_variant(run_id, 5, legacy_count, salt))
+		elif index == 4:
+			eligible = candidates.filter(func(value): return value % 2 == 1)
+		var choice: int = eligible[rng.randi_range(0, eligible.size() - 1)]
+		selected.append(choice)
+		candidates.erase(choice)
+	return selected[slot]
+
+static func campaign_layout(run_id: String, depth: int) -> int:
+	return campaign_variant(run_id, depth, CAMPAIGN_LAYOUTS.size(), 10, "layout")
+
+static func campaign_material(run_id: String, depth: int) -> int:
+	return campaign_variant(run_id, depth, MATERIAL_COUNT, MATERIAL_COUNT, "materials")
 
 static func add_water(tiles: Dictionary, features: Dictionary, anchors: Array, reserved: Array, depth: int, kinds := []) -> void:
 	if kinds.is_empty():
@@ -97,7 +129,7 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 	var centers := [Vector2i(4, 4), Vector2i(12, 4), Vector2i(20, 4), Vector2i(4, 13), Vector2i(12, 13), Vector2i(20, 14)]
 	var layout_index := -1
 	if campaign:
-		layout_index = floor_variant(run_id, floor_no, CAMPAIGN_LAYOUTS.size(), "layout")
+		layout_index = campaign_layout(run_id, floor_no)
 		var layout: Dictionary = CAMPAIGN_LAYOUTS[layout_index]
 		centers = layout.centers.duplicate()
 		neighbors = layout.edges.duplicate()
@@ -173,7 +205,7 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 		elif layout_index == 7 and index in [1, 4]:
 			for offset in [Vector2i(-2, -2), Vector2i(2, -2), Vector2i(-2, 2), Vector2i(2, 2)]:
 				courtyard_columns.append(center + offset)
-	if campaign and layout_index not in [3, 6, 9]:
+	if campaign and layout_index not in [3, 6, 9, 13]:
 		# Short optional connections give repeat visits different loops and shortcuts.
 		for from_index in centers.size():
 			for to_index in range(from_index + 1, centers.size()):
@@ -182,8 +214,17 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 	for link in neighbors:
 		var start: Vector2i = centers[link[0]]
 		var end: Vector2i = centers[link[1]]
-		var wide := campaign and layout_index in [5, 7] and terrain_rng.randf() < 0.72
+		var wide := campaign and layout_index in [5, 7, 10, 12, 14] and terrain_rng.randf() < 0.72
 		connect_cells(tiles, start, end, terrain_rng.randi_range(0, 1) == 0, wide)
+	if campaign and floor_no > 5 and not Campaign.is_boss(floor_no):
+		var side := Vector2i.RIGHT if terrain_rng.randi_range(0, 1) == 0 else Vector2i.DOWN
+		var anchor: Vector2i = centers[terrain_rng.randi_range(0, centers.size() - 1)]
+		var pocket := anchor + side * (4 + terrain_rng.randi_range(0, 2))
+		if Rect2i(3, 3, W - 6, H - 6).has_point(pocket) and not special.has_point(pocket):
+			for y in range(-1, 2):
+				for x in range(-1, 2):
+					carve(tiles, pocket + Vector2i(x, y))
+			connect_cells(tiles, anchor, pocket, true)
 	if campaign:
 		connect_cells(tiles, exit_pos, nearest_room(centers, exit_pos), true)
 		connect_cells(tiles, stairs, nearest_room(centers, stairs), false)
@@ -366,7 +407,7 @@ static func generate(rng: RandomNumberGenerator, exit_pos: Vector2i, stairs: Vec
 	if campaign:
 		FirstDescent.place(floor_no, tiles, features, exit_pos, stairs, [enemies, loot, ground, traps, doors, chests, grass])
 		Hunts.place(floor_no, tiles, features, exit_pos, stairs, [enemies, loot, ground, traps, doors, chests, grass, arena])
-		var wet_theme := floor_variant(run_id, floor_no, MATERIAL_COUNT, "materials")
+		var wet_theme := campaign_material(run_id, floor_no)
 		var water: Array
 		match wet_theme:
 			1: water = ["water_stream", "water_pool", "water_pool"]
