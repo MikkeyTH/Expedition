@@ -1987,7 +1987,7 @@ func use_alchemical_potion(item: int, thrown: bool, target: Vector2i) -> bool:
 		combat.append({"from": hero, "to": target, "damage": 0, "style": 1, "hero_hit": false,
 			"thrown": true, "potion": item, "proc": potion[3]})
 		if potion[1] in ["frost", "fire"]:
-			potion_clouds[target] = {"item": item, "turns": int(potion[2]) + 1}
+			potion_clouds[target] = {"item": item, "turns": int(Equipment.POTION_CLOUDS[item].turns) + 1}
 	else:
 		potion_visual_tick += 1
 		last_potion_visual = item
@@ -2040,13 +2040,11 @@ func release_spores(center: Vector2i) -> void:
 	if not potion_clouds.has(center):
 		potion_clouds[center] = {"item": SPORE_POTION, "turns": 4, "spores": true}
 
-func apply_clouds_at(cell: Vector2i) -> void:
-	for center in potion_clouds:
-		if center.distance_squared_to(cell) <= 2 and clear_sight(center, cell):
-			if potion_clouds[center].get("spores", false) and cell != hero and enemies.get(cell, {}).get("species", -1) in [2, 3]:
-				continue
-			var potion: Array = Equipment.POTIONS[potion_clouds[center].item]
-			apply_potion_to_cell(potion, cell, 2)
+func cloud_reaches(center: Vector2i, cell: Vector2i, item: int) -> bool:
+	var radius: int = Equipment.POTION_CLOUDS.get(item, {}).get("radius_squared", 2)
+	return center.distance_squared_to(cell) <= radius and sight_open(center) and sight_open(cell) and clear_sight(center, cell)
+
+func apply_clouds_at(cell: Vector2i) -> Dictionary:
 	if is_water(cell):
 		if cell == hero:
 			if ["poison", "fire", "frost"].any(func(effect): return hero_status.get(effect, 0) > 0) or weakened_turns > 0:
@@ -2055,6 +2053,25 @@ func apply_clouds_at(cell: Vector2i) -> void:
 			weakened_turns = 0
 		elif enemies.has(cell):
 			cleanse_status(enemies[cell])
+		return {}
+	var applied := {}
+	var damage := 0
+	var source := ""
+	for center in potion_clouds:
+		var cloud: Dictionary = potion_clouds[center]
+		var item: int = cloud.item
+		if not cloud_reaches(center, cell, item) or applied.has(item):
+			continue
+		if cloud.get("spores", false) and cell != hero and enemies.get(cell, {}).get("species", -1) in [2, 3]:
+			continue
+		var potion: Array = Equipment.POTIONS[item]
+		var strength: Dictionary = Equipment.POTION_CLOUDS.get(item, {})
+		apply_potion_to_cell(potion, cell, strength.get("status", 2))
+		applied[item] = true
+		if not strength.is_empty():
+			damage += int(strength.damage) + (floor_no / 45 if campaign_mode else 0)
+			source = potion[3] if source.is_empty() else "Огонь и мороз"
+	return {"damage": damage, "proc": source} if damage > 0 else {}
 
 func apply_chapter_hazard() -> void:
 	var chapter := Campaign.chapter(floor_no)
@@ -2238,19 +2255,19 @@ func resolve_attack(target: Vector2i, damage: int, style: int, interrupts := fal
 					break
 	turn(false)
 
-func damage_dungeon_enemy(cell: Vector2i, amount: int, from: Vector2i, style: int, cause: String) -> void:
+func damage_dungeon_enemy(cell: Vector2i, amount: int, from: Vector2i, style: int, cause: String, hazard := false) -> void:
 	var enemy: Dictionary = enemies[cell]
 	enemy.hp -= amount
 	combat.append({"from": from, "to": cell, "damage": amount, "style": style, "hero_hit": false,
 		"boss_name": enemy.get("boss_name", ""), "target_id": enemy.get("uid", enemy.id), "target_kind": enemy.kind,
-		"target_species": enemy.get("boss_art", enemy.get("species", -1)), "defeated": enemy.hp <= 0, "proc": cause})
+		"target_species": enemy.get("boss_art", enemy.get("species", -1)), "target_facing": enemy.get("facing", Vector2i.RIGHT).x, "defeated": enemy.hp <= 0, "proc": cause, "hazard": hazard})
 	if enemy.hp <= 0:
 		defeat_enemy(cell, style)
 
 func trigger_enemy_plate(cell: Vector2i) -> void:
 	if campaign_mode and Campaign.local_floor(floor_no) <= 10 and traps.get(cell, false):
 		traps[cell] = false
-		damage_dungeon_enemy(cell, Balance.TRAP_DAMAGE[mini(3, floor_no) - 1], cell, 0, "Враг наступил на плиту")
+		damage_dungeon_enemy(cell, Balance.TRAP_DAMAGE[mini(3, floor_no) - 1], cell, 0, "Враг наступил на плиту", true)
 
 func defeat_enemy(target: Vector2i, style := -1) -> void:
 	var enemy: Dictionary = enemies[target]
@@ -2324,6 +2341,26 @@ func award_experience(amount: int) -> void:
 		level += 1
 		hp = mini(max_hp(), hp + 5)
 
+func combat_holds_door(event: Dictionary, cell: Vector2i) -> bool:
+	var target: Vector2i = event.to
+	if event.get("defeated", false) and target.distance_squared_to(cell) <= 2:
+		return true
+	var origin: Vector2i = event.from
+	if event.style == 0 or origin == target:
+		return false
+	var path := Geometry2D.get_closest_point_to_segment(Vector2(cell), Vector2(origin), Vector2(target))
+	return path.distance_squared_to(Vector2(cell)) <= 0.5
+
+func close_unoccupied_doors() -> void:
+	for cell: Vector2i in doors:
+		if not doors[cell] or hero.distance_squared_to(cell) <= 2:
+			continue
+		if enemies.keys().any(func(pos): return Vector2i(pos).distance_squared_to(cell) <= 2):
+			continue
+		if combat.any(func(event): return combat_holds_door(event, cell)):
+			continue
+		doors[cell] = false
+
 func turn(reset_combat := true):
 	if base:
 		return
@@ -2331,22 +2368,23 @@ func turn(reset_combat := true):
 	if reset_combat:
 		combat.clear()
 	resolve_spore_trial()
-	apply_clouds_at(hero)
+	var cloud_hit := apply_clouds_at(hero)
 	chill_skip = not chill_skip if hero_status.get("frost", 0) > 0 else false
 	var before_health: int = hp
 	var status_source := "Яд и горение" if hero_status.get("poison", 0) > 0 and hero_status.get("fire", 0) > 0 else ("Горение" if hero_status.get("fire", 0) > 0 else "Яд")
-	var status_hit := status_damage(hero_status, true)
+	var status_hit := status_damage(hero_status, true) + int(cloud_hit.get("damage", 0))
 	hp -= status_hit
-	if hp <= 0 and status_hit > 0:
-		combat.append({"from": hero, "to": hero, "damage": status_hit, "style": 0, "hero_hit": true, "proc": status_source, "fatal": true})
+	if not cloud_hit.is_empty():
+		status_source = cloud_hit.proc
+	if status_hit > 0:
+		combat.append({"from": hero, "to": hero, "damage": status_hit, "style": 0, "hero_hit": true, "proc": status_source, "hazard": true, "fatal": hp <= 0})
 	var survived: bool = hp > 0 and Turns.resolve(self)
 	for center in potion_clouds.keys():
 		potion_clouds[center].turns -= 1
 		if potion_clouds[center].turns <= 0:
 			potion_clouds.erase(center)
-	for cell in doors:
-		if doors[cell] and hero.distance_squared_to(cell) > 2 and not enemies.keys().any(func(pos): return Vector2i(pos).distance_squared_to(cell) <= 2):
-			doors[cell] = false
+	if survived:
+		close_unoccupied_doors()
 	concealed_step = false
 	bracing = false
 	if not survived:

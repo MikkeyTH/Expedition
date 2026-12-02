@@ -37,15 +37,16 @@ static func resolve(game) -> bool:
 		if not game.enemies.has(p) or game.enemies[p].get("uid", game.enemies[p].id) != ids[p]:
 			continue
 		var e: Dictionary = game.enemies[p]
-		game.apply_clouds_at(p)
+		var cloud_hit: Dictionary = game.apply_clouds_at(p)
 		var chilled: bool = e.get("frost", 0) > 0
 		var attack_modifier := 3 * int(e.get("might", 0) > 0) - 2 * int(e.get("dull", 0) > 0) + fungal_support_bonus(game, p, e)
-		e.hp -= game.status_damage(e)
-		if e.hp <= 0:
-			game.combat.append({"from": p, "to": p, "damage": 0, "style": 0, "hero_hit": false, "defeated": true,
-				"target_kind": e.kind, "boss_name": e.get("boss_name", ""), "target_species": e.get("boss_art", e.get("species", -1))})
-			game.defeat_enemy(p)
-			continue
+		var burn: bool = e.get("fire", 0) > 0
+		var hazard_damage: int = game.status_damage(e) + int(cloud_hit.get("damage", 0))
+		if hazard_damage > 0:
+			var cause: String = cloud_hit.get("proc", "Горение" if burn else "Яд")
+			game.damage_dungeon_enemy(p, hazard_damage, p, 0, cause, true)
+			if not game.enemies.has(p):
+				continue
 		if chilled:
 			e.chill_skip = not e.get("chill_skip", false)
 			if e.chill_skip:

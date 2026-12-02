@@ -66,6 +66,45 @@ func check_dungeon_lighting() -> void:
 		mobile_lighting.update(model)
 	verify(mobile_lighting.texture == mobile_texture, "Mobile lighting replaced its GPU texture while moving")
 
+func check_cloud_combat_and_doors() -> void:
+	var game := Model.new()
+	game.save_path = "user://cloud-combat-doors.dat"
+	game.base = false
+	game.hero = Vector2i(1, 4)
+	for x in range(1, 9):
+		game.tiles[Vector2i(x, 4)] = true
+	var portal := Vector2i(4, 4)
+	var target := Vector2i(5, 4)
+	game.doors[portal] = true
+	game.enemies[target] = {"id": 8, "kind": 0, "hp": 5, "damage": 2, "facing": Vector2i.RIGHT}
+	game.potion_clouds[Vector2i(3, 4)] = {"item": 51, "turns": 8}
+	verify(game.cloud_reaches(Vector2i(3, 4), target, 51), "Open doorway blocked the enlarged cloud")
+	game.doors[portal] = false
+	verify(not game.cloud_reaches(Vector2i(3, 4), target, 51), "Closed doorway leaked a cloud")
+	game.doors[portal] = true
+	game.turn()
+	verify(not game.enemies.has(target) and game.doors[portal], "A lethal cloud hit closed the door before the victim died")
+	verify(game.combat.any(func(event): return event.get("defeated", false) and event.get("hazard", false) and event.damage == 8), "Cloud kill lacked actual damage and cause")
+	game.potion_clouds.clear()
+	game.turn()
+	verify(not game.doors[portal], "Door did not close on the next safe turn")
+	game.give_pack_item(43, {})
+	var aim := Vector2i(2, 4)
+	verify(game.use_alchemical_potion(43, true, aim), "Could not cast a frost cloud")
+	verify(game.potion_clouds.get(aim, {}).get("turns", 0) == 9, "Frost cloud did not retain nine turns after the throw")
+	verify(game.hero_status.get("frost", 0) == 2, "Standing in the frost cloud did not slow the thrower")
+	var restored := Model.new()
+	restored.save_path = game.save_path
+	restored.load_game()
+	verify(restored.potion_clouds.get(aim, {}).get("turns", 0) == 9, "Cloud duration did not survive reload")
+	restored.features[restored.hero] = "water_pool"
+	verify(restored.apply_clouds_at(restored.hero).is_empty() and not restored.hero_status.has("frost"), "Water failed to protect against cloud effects")
+	restored.features.erase(restored.hero)
+	restored.doors[portal] = true
+	restored.hp = 1
+	restored.turn()
+	verify(restored.base and restored.doors[portal], "Door closed during hero death")
+
 func check_patrol_and_doors() -> void:
 	var game := Model.new()
 	game.save_path = "user://doors-patrol-smoke.dat"
@@ -1561,6 +1600,7 @@ func _initialize():
 	check_defeat_event()
 	check_contracts()
 	check_patrol_and_doors()
+	check_cloud_combat_and_doors()
 	check_dungeon_lighting()
 	check_dungeon_decor()
 	check_save_upgrade()
@@ -2383,6 +2423,16 @@ func check_scene():
 	for item in Balance.ITEM_POWER:
 		verify(scene.weapon_sprite_index(item) >= 0, "Missing weapon sprite for %d" % item)
 	verify(scene.weapon_sprite_index(1) >= 0, "Weapon atlas omitted the throwing knife")
+	var stage_door := Vector2i(4, 1)
+	scene.game.doors[stage_door] = false
+	scene.previous_doors[stage_door] = true
+	scene.effects.append({"to": Vector2i(5, 1), "defeated": true, "impact": scene.clock + 0.2})
+	scene.delay_closing_doors(scene.clock + 0.3)
+	verify(scene.door_open_for_draw(stage_door) and is_equal_approx(scene.door_close_at[stage_door], scene.clock + 0.66), "Door rendering ignored the death animation deadline")
+	scene.effects.clear()
+	scene.game.doors.erase(stage_door)
+	scene.door_close_at.clear()
+	scene.previous_doors.clear()
 	verify(scene.cloud_opacity(10.0, -1, 10.0) == 0.0 and scene.cloud_opacity(10.0, -1, 10.2) > 0.0 and scene.cloud_opacity(10.0, -1, 11.0) == 1.0, "Potion cloud had no growth phase")
 	verify(scene.cloud_opacity(10.0, 12.0, 12.0) == 1.0 and scene.cloud_opacity(10.0, 12.0, 12.4) < 1.0 and scene.cloud_opacity(10.0, 12.0, 13.0) == 0.0, "Potion cloud had no fade phase")
 	var original_model = scene.game

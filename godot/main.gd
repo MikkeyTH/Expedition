@@ -242,6 +242,9 @@ var bell_run := ""
 var clock := 0.0
 const CLOUD_GROW_TIME := 0.49
 const CLOUD_FADE_TIME := 0.86
+var door_vfx_floor := []
+var previous_doors := {}
+var door_close_at := {}
 var cloud_vfx := {}
 var cloud_floor := []
 
@@ -408,6 +411,8 @@ func _ready():
 	refresh()
 
 func refresh():
+	sync_door_floor()
+	previous_doors = game.doors.duplicate()
 	sync_cloud_vfx()
 	if observed_level >= 0 and game.level > observed_level:
 		sync_particle_floor()
@@ -5157,6 +5162,7 @@ func draw_class_info(index: int) -> void:
 		draw_wrapped(row.at, row.text, row.size, row.width, row.color)
 
 func play_combat():
+	sync_door_floor()
 	sync_particle_floor()
 	if class_potion_tick != game.potion_visual_tick:
 		class_potion_tick = game.potion_visual_tick
@@ -5194,9 +5200,10 @@ func play_combat():
 		if not event.hero_hit and not game.visible(event.from) and not (event.get("defeated", false) and not event.get("boss_name", "").is_empty()):
 			continue
 		var item: Dictionary = event.duplicate()
-		item.start = clock + delay
-		item.flight = [0.0, 0.20, 0.28][clampi(event.style, 0, 2)]
-		item.impact = item.start + (0.10 if event.style == 0 else item.flight)
+		var hazard: bool = event.get("hazard", false)
+		item.start = clock + (maxf(0.0, delay - 0.04) if hazard else delay)
+		item.flight = 0.0 if hazard else [0.0, 0.20, 0.28][clampi(event.style, 0, 2)]
+		item.impact = item.start + (0.0 if hazard else (0.10 if event.style == 0 else item.flight))
 		if new_combat:
 			add_combat_particles(item)
 		if event.has("potion") and game.potion_clouds.has(event.to):
@@ -5215,8 +5222,10 @@ func play_combat():
 		if event.has("target_id"):
 			impacts[event.target_id] = item.impact
 		effects.append(item)
-		turn_end = maxf(turn_end, item.impact + (0.23 if item.get("defeated", false) else 0.13))
-		delay = item.impact - clock + 0.04
+		var collapse: bool = item.get("fatal", false) or (item.get("defeated", false) and game.doors.keys().any(func(cell): return Vector2i(cell).distance_squared_to(item.to) <= 2))
+		turn_end = maxf(turn_end, item.impact + (0.46 if collapse else (0.23 if item.get("defeated", false) else 0.13)))
+		if not hazard:
+			delay = item.impact - clock + 0.04
 	for pos in game.enemies:
 		var enemy: Dictionary = game.enemies[pos]
 		var id = enemy.get("uid", enemy.id)
@@ -5240,7 +5249,30 @@ func play_combat():
 				motion_bursts += 1
 		elif previous_motion.has(pos) and previous_motion[pos].size() > 3 and previous_motion[pos][3] == id and enemy_motion_progress(previous_motion[pos]) < 1.0:
 			enemy_motion[pos] = previous_motion[pos]
+	delay_closing_doors(turn_end)
 	effects_until = maxf(effects_until, turn_end)
+
+func sync_door_floor() -> void:
+	var key := [game.run_id, game.floor_no]
+	if key != door_vfx_floor:
+		door_vfx_floor = key
+		previous_doors.clear()
+		door_close_at.clear()
+
+func delay_closing_doors(turn_end: float) -> void:
+	for cell: Vector2i in game.doors:
+		if game.doors[cell]:
+			door_close_at.erase(cell)
+		elif previous_doors.get(cell, false):
+			var close_at := turn_end
+			for event in effects:
+				if event.get("defeated", false) and Vector2i(event.to).distance_squared_to(cell) <= 2:
+					var collapse := 0.92 if not event.get("boss_name", "").is_empty() else 0.46
+					close_at = maxf(close_at, float(event.impact) + collapse)
+			door_close_at[cell] = close_at
+
+func door_open_for_draw(cell: Vector2i) -> bool:
+	return game.doors.get(cell, true) or clock < float(door_close_at.get(cell, 0))
 
 func combat_pose(cell: Vector2i, is_hero: bool, enemy_id = null) -> int:
 	for effect in effects:
@@ -5251,7 +5283,7 @@ func combat_pose(cell: Vector2i, is_hero: bool, enemy_id = null) -> int:
 		var same_target: bool = effect.get("target_id") == enemy_id if effect.has("target_id") else effect.to == cell
 		if same_target and effect.hero_hit == is_hero and since_hit >= 0.0 and since_hit < 0.15:
 			return 4
-		if effect.from == cell and effect.hero_hit != is_hero and elapsed < 0.13:
+		if effect.from == cell and not effect.get("hazard", false) and effect.from != effect.to and effect.hero_hit != is_hero and elapsed < 0.13:
 			return 3
 	return 0
 
@@ -5262,7 +5294,7 @@ func retro_combat_frame(cell: Vector2i, is_hero: bool, enemy_id = null) -> int:
 		if effect.hero_hit == is_hero and target_matches and after_impact >= 0.0 and after_impact < 0.16:
 			return motion_frame(after_impact / 0.16, 17, 4)
 		var elapsed: float = clock - effect.start
-		if effect.from == cell and effect.hero_hit != is_hero and elapsed >= 0.0 and elapsed < 0.18:
+		if effect.from == cell and not effect.get("hazard", false) and effect.from != effect.to and effect.hero_hit != is_hero and elapsed >= 0.0 and elapsed < 0.18:
 			return motion_frame(elapsed / 0.18, 9, 8)
 	return 0
 
@@ -5405,7 +5437,7 @@ func draw_combat():
 					item_sprite(point - Vector2(8, 8), event.potion, Vector2(16, 16))
 				else:
 					draw_projectile(point, axis, progress, event.style, event.get("thrown", false), event.get("source_item", -1))
-		if event.style == 0 and elapsed < 0.18 and world_rect().grow(-16).has_point(target):
+		if event.style == 0 and not event.get("hazard", false) and event.from != event.to and elapsed < 0.18 and world_rect().grow(-16).has_point(target):
 			var origin := tile_position(event.from) + Vector2(16, 15)
 			var direction := (tile_position(event.to) + Vector2(16, 15) - origin).normalized()
 			var sweep := smoothstep(0.045, 0.18, elapsed)
@@ -5816,11 +5848,12 @@ func draw_dungeon_prop(at: Vector2, cell: Vector2i, theme: int) -> void:
 		draw_texture_rect_region(DUNGEON_DETAILS, Rect2(at, Vector2.ONE * TILE), source)
 
 func sync_cloud_vfx() -> void:
-	var floor_key := [game.run_id, game.floor_no, game.base]
+	var viewing_town: bool = game.base and not death_replay()
+	var floor_key := [game.run_id, game.floor_no, viewing_town]
 	if floor_key != cloud_floor:
 		cloud_vfx.clear()
 		cloud_floor = floor_key
-	if game.base:
+	if viewing_town:
 		return
 	for center in game.potion_clouds:
 		var state: Dictionary = game.potion_clouds[center]
@@ -5837,22 +5870,23 @@ func cloud_opacity(started: float, fading: float, now: float, delay := 0.0) -> f
 
 func draw_potion_mist(at: Vector2, cell: Vector2i, terrain_hash: int) -> void:
 	for center: Vector2i in cloud_vfx:
-		var range_steps := center.distance_squared_to(cell)
-		if range_steps > 2 or not game.clear_sight(center, cell):
-			continue
 		var state: Dictionary = cloud_vfx[center]
+		var range_steps := center.distance_squared_to(cell)
+		if not game.cloud_reaches(center, cell, state.item):
+			continue
 		var presence := cloud_opacity(state.started, state.fading, clock, sqrt(range_steps) * 0.08)
 		if presence <= 0:
 			continue
 		var color := Color(Equipment.POTIONS[state.item][0])
 		var heat: bool = state.item == 51
+		var strength := 0.58 if Equipment.POTION_CLOUDS.has(state.item) else 0.48
 		var age: float = clock - state.started
 		for mote in 5:
 			var phase := age * (2.2 if heat else 1.5) + mote * 1.7 + terrain_hash * 0.1
 			var drift := Vector2(7 + posmod(terrain_hash + mote * 13, 19), 8 + posmod(terrain_hash + mote * 7, 15))
 			drift += Vector2(sin(phase) * 3, -fposmod(phase, TAU) * 1.25) if heat else Vector2(sin(phase) * 3, cos(phase) * 3)
 			var radius := lerpf(3.0, 9.0, presence) + mote % 3
-			draw_texture_rect(SOFT_LIGHT, Rect2(at + drift - Vector2.ONE * radius, Vector2.ONE * radius * 2), false, Color(color, presence * 0.48))
+			draw_texture_rect(SOFT_LIGHT, Rect2(at + drift - Vector2.ONE * radius, Vector2.ONE * radius * 2), false, Color(color, presence * strength))
 
 func draw_dungeon():
 	draw_set_transform(map_origin() * (1.0 - dungeon_scale), 0, Vector2.ONE * dungeon_scale)
@@ -5929,9 +5963,9 @@ func draw_dungeon():
 				var right_post := Vector2(13, 28) if across else Vector2(28, 13)
 				draw_rect(Rect2(at + left_post, Vector2(5, 4)), Color("a2a19e"))
 				draw_rect(Rect2(at + right_post, Vector2(5, 4)), Color("a2a19e"))
-				if not game.doors[pos] and mossy_caves:
+				if not door_open_for_draw(pos) and mossy_caves:
 					pixel_a_tile(at, 0 if across else 1, 2)
-				elif not game.doors[pos]:
+				elif not door_open_for_draw(pos):
 					draw_rect(Rect2(at + (Vector2(13, 3) if across else Vector2(3, 13)), Vector2(5, 26) if across else Vector2(26, 5)), Color("b1815c"))
 					draw_rect(Rect2(at + Vector2(15, 15), Vector2(3, 3)), Color("f6ca83"))
 			if pos == game.exit_pos or pos == game.stairs:
