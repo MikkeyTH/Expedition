@@ -2723,7 +2723,7 @@ func check_scene():
 		var pos := Vector2i(x, 2)
 		scene.game.tiles[pos] = true
 		scene.game.seen[pos] = true
-	tap.position = Vector2(scene.MAP_ORIGIN) + (Vector2(5.5, 2.5) - scene.camera_cell) * scene.TILE * scene.dungeon_scale
+	tap.position = scene.map_origin() + (Vector2(5.5, 2.5) - scene.camera_cell) * scene.TILE * scene.dungeon_scale
 	scene._unhandled_input(tap)
 	scene._process(1.0)
 	verify(not scene.route_paused and scene.game.doors[Vector2i(3, 2)] and not scene.route.is_empty(), "Door interrupted the automatic route")
@@ -2755,7 +2755,7 @@ func check_scene():
 	scene._unhandled_input(tap)
 	tap.position = scene.inventory_transform() * scene.pack_action_bounds(2).get_center()
 	scene._unhandled_input(tap)
-	tap.position = Vector2(scene.MAP_ORIGIN) + (Vector2(3.5, 2.5) - scene.camera_cell) * scene.TILE * scene.dungeon_scale
+	tap.position = scene.map_origin() + (Vector2(3.5, 2.5) - scene.camera_cell) * scene.TILE * scene.dungeon_scale
 	scene._unhandled_input(tap)
 	verify(scene.game.knives == 1 and scene.game.ground[Vector2i(3, 2)][1] == 1, "Throwing did not place a knife on the selected tile")
 	var zoom_before: float = scene.dungeon_scale
@@ -2904,7 +2904,7 @@ func check_scene():
 	scene.effects_until = scene.clock + 0.1
 	scene.next_step = scene.clock
 	scene.enemy_motion = {enemy_cell: [Vector2i(7, 4), scene.clock]}
-	tap.position = Vector2(scene.MAP_ORIGIN) + (Vector2(7.5, 4.5) - scene.camera_cell) * scene.TILE
+	tap.position = scene.map_origin() + (Vector2(7.5, 4.5) - scene.camera_cell) * scene.TILE
 	scene._unhandled_input(tap)
 	verify(scene.attack_target == "queued-target", "Enemy tap during animation was dropped")
 	scene._process(0.11)
@@ -2951,7 +2951,7 @@ func check_scene():
 	scene.game.tiles[knife_target] = true
 	scene.game.enemies[knife_target] = {"id": 78, "kind": 0, "hp": 1, "damage": 1}
 	scene.camera_cell = Vector2(0, 2)
-	tap.position = Vector2(scene.MAP_ORIGIN) + (Vector2(knife_target) + Vector2(0.5, 0.5) - scene.camera_cell) * scene.TILE
+	tap.position = scene.map_origin() + (Vector2(knife_target) + Vector2(0.5, 0.5) - scene.camera_cell) * scene.TILE
 	scene._unhandled_input(tap)
 	verify(scene.throw_item == -1 and scene.game.knives == 2 and not scene.game.enemies.has(knife_target), "Quick knife did not resolve as one targeted throw")
 	scene.clock += 2.0
@@ -3179,11 +3179,13 @@ func check_scene():
 	scene.game.workshop = old_workshop
 	scene.game.studied = old_studied
 	scene.game.wood = old_wood
-	for width in [142.0, 202.0]:
-		for sample in [[0, 999], [742, 999], [9999, 9999]]:
-			var label: String = scene.health_label(sample[0], sample[1], width)
-			verify(label.ends_with("%d / %d" % sample), "Health label cropped one of its values")
-			verify(scene.font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, scene.HEALTH_LABEL_SIZE).x <= width, "Health label overflowed its bar")
+	for width in [142.0, 202.0, 304.0]:
+		for sample in ["HP 0 / 999", "HP 742 / 999", "HP 9999 / 9999"]:
+			var size: int = scene.hud_text_size(sample, 20, width)
+			verify(size >= 12 and scene.font.get_string_size(sample, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x <= width, "Full HUD text did not fit at a readable size")
+	var title := "50/50 · Расколотый базальт"
+	var title_size: int = scene.hud_text_size(title, 20, 202)
+	verify(title_size >= 14 and scene.font.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, title_size).x <= 202, "Long floor title did not fit")
 	for screen_size in [Vector2i(560, 1008), Vector2i(1008, 560)]:
 		root.size = screen_size
 		scene.update_screen()

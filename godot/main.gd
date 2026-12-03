@@ -529,7 +529,10 @@ func update_safe_area() -> bool:
 	return true
 
 func map_origin() -> Vector2:
-	return Vector2(MAP_ORIGIN) + Vector2(0, safe_insets.y)
+	var header_height := MAP_ORIGIN.y
+	if is_portrait():
+		header_height = 116 if game.base or game.run_contract < 0 else 137
+	return Vector2(MAP_ORIGIN.x, header_height + safe_insets.y)
 
 func overlay_offset() -> Vector2:
 	return (get_viewport_rect().size - Vector2(LANDSCAPE_SIZE)) / 2.0 + Vector2(248, -72)
@@ -3379,52 +3382,57 @@ func draw_chest_card() -> void:
 		panel(button)
 		label_at(button.position + Vector2(7, 29), captions[index], 14, button.size.x - 14)
 
-const HEALTH_LABEL_SIZE := 17
+func hud_text_size(text: String, preferred: int, width: float) -> int:
+	var size := preferred
+	while size > 1 and font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x > width:
+		size -= 1
+	return size
 
-func health_label(current: int, maximum: int, width: float) -> String:
-	var values := "%d / %d" % [current, maximum]
-	var full := locale.text("Здоровье %d / %d") % [current, maximum]
-	if font.get_string_size(full, HORIZONTAL_ALIGNMENT_LEFT, -1, HEALTH_LABEL_SIZE).x <= width:
-		return full
-	var short := "HP " + values
-	if font.get_string_size(short, HORIZONTAL_ALIGNMENT_LEFT, -1, HEALTH_LABEL_SIZE).x <= width:
-		return short
-	return values
+func hud_location_text() -> String:
+	if game.base and not death_replay():
+		return locale.text("Дом-пещера" if game.campaign_mode else "Убежище")
+	if game.campaign_mode:
+		return "%d/50 · %s" % [Campaign.local_floor(game.floor_no), locale.text(DUNGEON_BIOMES[render_theme])]
+	var biome := locale.text(World.biome(game.route_kind, game.floor_no))
+	return locale.text("Этаж %d · %s") % [game.floor_no, biome]
 
 func draw_hud():
 	var viewport := get_viewport_rect().size - Vector2(safe_insets.x + safe_insets.z, safe_insets.w)
+	var portrait := is_portrait()
 	draw_set_transform(Vector2(safe_insets.x, safe_insets.y))
 	var brass := Color("ae926a")
 	hud_frame(Rect2(10, 9, 56, 58), brass)
 	hero_sprite(Vector2(16, 12), maxi(0, game.hero_class), 0, Vector2(44, 44))
-	label_at(Vector2(20, 57), "Ур. %d" % game.level, 13, 42)
-	var location_x := 246.0 if is_portrait() else maxf(310, viewport.x - 455)
-	var health_width := minf(218, location_x - 88)
+	var rank_label := locale.text("Ур. %d") % game.level
+	draw_string(font, Vector2(13, 57), rank_label, HORIZONTAL_ALIGNMENT_CENTER, 50, hud_text_size(rank_label, 13, 50), Color("f4e6c3"))
+
+	var location_x := 12.0 if portrait else maxf(310, viewport.x - 455)
+	var location_width := viewport.x - (24.0 if portrait else location_x + 132)
+	var health_width := clampf(viewport.x - 206, 80, 320) if portrait else minf(218, location_x - 88)
 	var max_health: int = game.max_hp()
 	hud_meter(Rect2(76, 11, health_width, 25), game.hp, max_health, Color("a44956"))
+	var health := "HP %d / %d" % [game.hp, max_health]
 	var text_width := health_width - 16
-	var health := health_label(game.hp, max_health, text_width)
-	var health_size := HEALTH_LABEL_SIZE
-	while font.get_string_size(health, HORIZONTAL_ALIGNMENT_LEFT, -1, health_size).x > text_width and health_size > 1:
-		health_size -= 1
-	draw_string(font, Vector2(84, 30), health, HORIZONTAL_ALIGNMENT_CENTER, text_width, health_size, Color("f4e6c3"))
-	hud_meter(Rect2(76, 42, 158, 20), game.mana, game.max_mana(), Color("2a677c"))
-	label_at(Vector2(84, 57), "Мана %d / %d" % [game.mana, game.max_mana()], 14, 142)
+	var health_size := hud_text_size(health, 19, text_width)
+	var health_at := Vector2(84, 30)
+	draw_string_outline(font, health_at, health, HORIZONTAL_ALIGNMENT_CENTER, text_width, health_size, 3, Color("1e1620"))
+	draw_string(font, health_at, health, HORIZONTAL_ALIGNMENT_CENTER, text_width, health_size, Color("fff3dc"))
 
 	var xp_color := Color("c49951") if clock >= level_notice_until else Color("f6db81")
-	hud_meter(Rect2(76, 66, 158, 18), game.xp, game.xp_goal(), xp_color)
 	var xp_text := "Опыт %d / %d" % [game.xp, game.xp_goal()]
 	if clock < level_notice_until:
 		xp_text = "Новый уровень · %d" % game.level
-	label_at(Vector2(84, 80), xp_text, 13, 147, Color("fff0a8") if clock < level_notice_until else Color("f4e6c3"))
+	var mana_width := floorf((health_width - 6) * 0.47) if portrait else 158.0
+	var xp_bounds := Rect2(82 + mana_width, 42, health_width - mana_width - 6, 20) if portrait else Rect2(76, 66, 158, 18)
+	hud_meter(Rect2(76, 42, mana_width, 20), game.mana, game.max_mana(), Color("2a677c"))
+	label_at(Vector2(84, 57), "Мана %d / %d" % [game.mana, game.max_mana()], 14, mana_width - 14)
+	hud_meter(xp_bounds, game.xp, game.xp_goal(), xp_color)
+	label_at(xp_bounds.position + Vector2(8, 15), xp_text, 13, xp_bounds.size.x - 14, Color("fff0a8") if clock < level_notice_until else Color("f4e6c3"))
 
-	var location_width := viewport.x - location_x - 132
-	var location := "Убежище" if game.base and not death_replay() else locale.text("%s · этаж %d") % [locale.text(World.biome(game.route_kind, game.floor_no)), game.floor_no]
-	if is_portrait() and (not game.base or death_replay()):
-		location = locale.text("Этаж %d · %s") % [game.floor_no, locale.text(World.biome(game.route_kind, game.floor_no))]
-	if game.campaign_mode:
-		location = "Дом-пещера" if game.base else ("%d/50 · %s" % [Campaign.local_floor(game.floor_no), DUNGEON_BIOMES[render_theme]])
-	label_at(Vector2(location_x, 28), location, 19, location_width)
+	var location := hud_location_text()
+	var title_size := hud_text_size(location, 20 if portrait else 19, location_width)
+	draw_string(font, Vector2(location_x, 87 if portrait else 28), location, HORIZONTAL_ALIGNMENT_LEFT, -1, title_size, Color("f4e6c3"))
+
 	var status: String
 	if game.base:
 		status = locale.text("%dз · %dд · %dк · %dр" if is_portrait() else "Зол. %d  Дер. %d  Кам. %d  Руда %d") % [game.gold, game.wood, game.stone, game.ore]
@@ -3437,13 +3445,13 @@ func draw_hud():
 		var keys := int(game.has_floor_key("vault")) + int(game.has_floor_key("chest"))
 		if keys > 0:
 			status = "Ключи %d · Опыт %d" % [keys, game.run_experience]
-	label_at(Vector2(location_x, 53), status, 15, location_width)
+	label_at(Vector2(location_x, 106 if portrait else 53), status, 15, location_width)
 	if not game.base and game.run_contract >= 0:
 		var order := game.run_contract
 		var objective := locale.text(Contracts.COUNTERS[order]) % [game.contract_progress, Contracts.GOALS[order]]
 		if game.contract_progress >= Contracts.GOALS[order]:
 			objective = locale.text("Заказ готов · вернитесь")
-		label_at(Vector2(12, 86), objective, 16, viewport.x - 24, Color("e8bd76"))
+		label_at(Vector2(12, 126 if portrait else 86), objective, 16, viewport.x - 24, Color("e8bd76"))
 
 	draw_set_transform(Vector2(safe_insets.x, 0))
 	var notice: String = game.message
