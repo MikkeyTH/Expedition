@@ -26,6 +26,7 @@ const TALENT_EFFECT_ICONS := {
 	"mana": 5, "magic": 5, "kill_mana": 5, "freeze": 5, "ward_time": 5, "speed": 6, "cooldown": 6, "dodge": 6,
 	"gold": 7, "xp": 7, "sight": 7, "trap_guard": 7
 }
+const LANTERN_CAVE_ART = preload("res://art/lantern_caves_48.png")
 const DUNGEON_BIOME_ART = preload("res://art/dungeon_biomes_48.png")
 const DUNGEON_BIOMES := ["Мшистые своды", "Подземные воды", "Старая шахта", "Грибные сады", "Мозаичный храм", "Пепельные склепы", "Расколотый базальт", "Ледяные гроты", "Кирпичные руины", "Хрустальная жила", "Корневые пещеры", "Мраморные дворы"]
 const DungeonLighting = preload("res://systems/dungeon_lighting.gd")
@@ -5889,7 +5890,7 @@ func draw_lock_marker(center: Vector2) -> void:
 	draw_rect(Rect2(center - Vector2(4, 3), Vector2(8, 7)), Color("e8c279"), false, 1)
 	draw_rect(Rect2(center - Vector2(1, 0), Vector2(2, 2)), Color("ecc877"))
 
-func draw_water(at: Vector2, cell: Vector2i, seed_value: int) -> void:
+func draw_water(at: Vector2, cell: Vector2i, seed_value: int, lantern_cave := false) -> void:
 	var is_stream: bool = game.features[cell] == "water_stream"
 	var center := at + Vector2.ONE * 16
 	var radius := 11.0 if is_stream else 15.0
@@ -5905,6 +5906,8 @@ func draw_water(at: Vector2, cell: Vector2i, seed_value: int) -> void:
 				if horizontal in joins and vertical in joins and game.is_water(cell + corner) and game.seen.has(cell + corner):
 					full_corners.append(Vector2(corner))
 	var shades := [Color("152a36"), Color("48787b"), Color("255357"), Color("2c6269")]
+	if lantern_cave:
+		shades = [Color("25353c"), Color("4a676b"), Color("28454e"), Color("315661")]
 	for layer in shades.size():
 		var width := radius - layer * 1.8
 		draw_circle(center, width, shades[layer])
@@ -5922,6 +5925,17 @@ func draw_water(at: Vector2, cell: Vector2i, seed_value: int) -> void:
 		var shimmer := 0.18 + sin(drift / 19.0 * PI) * 0.35
 		draw_line(line, line + Vector2(4 + ripple, 0), Color(0.62, 0.87, 0.85, shimmer), 1)
 
+func draw_lantern_cave_tile(at: Vector2, index: int) -> void:
+	var source := Rect2(index % 4 * ART_TILE, (index / 4) * ART_TILE, ART_TILE, ART_TILE)
+	draw_texture_rect_region(LANTERN_CAVE_ART, Rect2(at, Vector2.ONE * TILE), source)
+
+func draw_cave_lantern(at: Vector2, phase: float) -> void:
+	var flicker := sin(clock * 5.0 + phase) * 0.045
+	var center := at + Vector2(16, 20)
+	draw_texture_rect(SOFT_LIGHT, Rect2(center - Vector2(52, 48), Vector2(104, 96)), false, Color(0.91, 0.59, 0.29, 0.34 + flicker))
+	draw_texture_rect(SOFT_LIGHT, Rect2(center - Vector2.ONE * 18, Vector2.ONE * 36), false, Color(1.0, 0.72, 0.38, 0.40 + flicker))
+	draw_lantern_cave_tile(at, 17)
+
 func draw_dungeon_biome(at: Vector2, theme: int, variant: int, wall := false) -> void:
 	var source := Rect2(variant * ART_TILE, (theme * 2 + int(wall)) * ART_TILE, ART_TILE, ART_TILE)
 	draw_texture_rect_region(DUNGEON_BIOME_ART, Rect2(at, Vector2.ONE * TILE), source)
@@ -5935,13 +5949,15 @@ func update_decor() -> void:
 		decor_signature = signature
 		decor_cells = DungeonDecor.plan(game.tiles, game.run_id, game.floor_no, game.exit_pos, game.stairs)
 
-func draw_dungeon_prop(at: Vector2, cell: Vector2i, theme: int) -> void:
+func draw_dungeon_prop(at: Vector2, cell: Vector2i, theme: int, lantern_cave := false) -> void:
 	if not decor_cells.has(cell) or game.features.has(cell) or game.doors.has(cell) or game.chests.has(cell) or game.trap_visible(cell) or game.ground.has(cell) or game.loot.has(cell):
 		return
 	if game.campaign_mode and Campaign.is_boss(game.floor_no) and game.special_room.has_point(cell):
 		return
 	var variant: int = decor_cells[cell]
-	if variant < 2:
+	if lantern_cave:
+		draw_lantern_cave_tile(at, 18 + variant % 2)
+	elif variant < 2:
 		var index := theme * 2 + variant
 		var source := Rect2(index % 8 * ART_TILE, (index / 8) * ART_TILE, ART_TILE, ART_TILE)
 		draw_texture_rect_region(DUNGEON_PROPS, Rect2(at, Vector2.ONE * TILE), source)
@@ -5994,6 +6010,7 @@ func draw_potion_mist(at: Vector2, cell: Vector2i, terrain_hash: int) -> void:
 
 func draw_dungeon():
 	prepare_dungeon_render()
+	var lantern_cave: bool = game.campaign_mode and game.floor_no == 1
 	draw_set_transform(map_origin() * (1.0 - dungeon_scale), 0, Vector2.ONE * dungeon_scale)
 	draw_rect(Rect2(map_origin(), view_cells() * TILE), DungeonLighting.SHADE)
 	var mossy_caves: bool = game.route_kind == World.Route.CAVERNS
@@ -6029,8 +6046,15 @@ func draw_dungeon():
 			var variant := posmod(hash(Vector3i(x, y, game.floor_no)), 12)
 			var material_variant := 0 if variant < 5 else 1 + variant % 3
 			if not game.tiles.has(pos):
-				if theme >= 0 and (game.tiles.has(pos + Vector2i.UP) or game.tiles.has(pos + Vector2i.LEFT) or game.tiles.has(pos + Vector2i.RIGHT)):
+				if not lantern_cave and theme >= 0 and (game.tiles.has(pos + Vector2i.UP) or game.tiles.has(pos + Vector2i.LEFT) or game.tiles.has(pos + Vector2i.RIGHT)):
 					draw_dungeon_biome(at, theme, material_variant, true)
+				if lantern_cave:
+					if DungeonDecor.CARDINAL.any(func(side): return game.tiles.has(pos + side)):
+						draw_lantern_cave_tile(at, 8 + material_variant)
+					if game.tiles.has(pos + Vector2i.DOWN) and render_visible(pos):
+						if pos == game.exit_pos + Vector2i.UP or posmod(terrain_hash, 17) == 1:
+							lamps.append(pos)
+					continue
 				if game.tiles.has(pos + Vector2i.DOWN):
 					if theme >= 0:
 						draw_dungeon_biome(at, theme, material_variant, true)
@@ -6052,12 +6076,16 @@ func draw_dungeon():
 					crypt_sprite(at, 5, biome, true)
 				continue
 			var floor_variant := variant + 1 if variant < 3 else 0
-			draw_dungeon_biome(at, floor_theme, floor_variant)
+			if lantern_cave:
+				var damp: bool = game.special_room.has_point(pos) or game.is_water(pos)
+				draw_lantern_cave_tile(at, floor_variant + (4 if damp else 0))
+			else:
+				draw_dungeon_biome(at, floor_theme, floor_variant)
 			if game.tall_grass.has(pos):
 				draw_grass(at, pos, false)
 				draw_grass(at, pos, true)
 			else:
-				draw_dungeon_prop(at, pos, floor_theme)
+				draw_dungeon_prop(at, pos, floor_theme, lantern_cave)
 			for edge in [Vector2i.UP, Vector2i.LEFT, Vector2i.RIGHT, Vector2i.DOWN]:
 				if not game.tiles.has(pos + edge):
 					soft_mask(Rect2(at + Vector2(edge) * 15 - Vector2(9, 9), Vector2(50, 50)))
@@ -6067,13 +6095,18 @@ func draw_dungeon():
 				var right_post := Vector2(13, 28) if across else Vector2(28, 13)
 				draw_rect(Rect2(at + left_post, Vector2(5, 4)), Color("a2a19e"))
 				draw_rect(Rect2(at + right_post, Vector2(5, 4)), Color("a2a19e"))
-				if not door_open_for_draw(pos) and mossy_caves:
+				if lantern_cave and not door_open_for_draw(pos):
+					draw_lantern_cave_tile(at, 15 if across else 16)
+				elif not door_open_for_draw(pos) and mossy_caves:
 					pixel_a_tile(at, 0 if across else 1, 2)
 				elif not door_open_for_draw(pos):
 					draw_rect(Rect2(at + (Vector2(13, 3) if across else Vector2(3, 13)), Vector2(5, 26) if across else Vector2(26, 5)), Color("b1815c"))
 					draw_rect(Rect2(at + Vector2(15, 15), Vector2(3, 3)), Color("f6ca83"))
 			if pos == game.exit_pos or pos == game.stairs:
-				world_sprite(at, 0 if pos == game.exit_pos else 1, 6)
+				if lantern_cave:
+					draw_lantern_cave_tile(at, 13 if pos == game.exit_pos else 14)
+				else:
+					world_sprite(at, 0 if pos == game.exit_pos else 1, 6)
 			if has_zone_tint and theme < 0:
 				draw_rect(Rect2(at, Vector2.ONE * TILE), zone_tint)
 			if game.campaign_mode and Campaign.is_boss(game.floor_no) and game.special_room.has_point(pos):
@@ -6098,13 +6131,16 @@ func draw_dungeon():
 				for point in [Vector2(11, 12), Vector2(20, 12), Vector2(11, 18), Vector2(20, 18)]:
 					draw_rect(Rect2(at + point, Vector2(2, 2)), Color("938686"))
 			if game.is_water(pos):
-				draw_water(at, pos, terrain_hash)
+				draw_water(at, pos, terrain_hash, lantern_cave)
 			if cloud_coverage.has(pos):
 				draw_potion_mist(at, pos, terrain_hash)
 			if game.locked_door(pos):
 				draw_lock_marker(at + Vector2(16, 16))
 			if game.chests.has(pos) and not game.chests[pos].opened:
-				world_sprite(at, 2, 6)
+				if lantern_cave:
+					draw_lantern_cave_tile(at, 12)
+				else:
+					world_sprite(at, 2, 6)
 				if game.chests[pos].get("keyed", false) and not game.chests[pos].get("unlocked", false):
 					draw_lock_marker(at + Vector2(16, 17))
 				elif game.chests[pos].get("sealed", false):
@@ -6171,8 +6207,13 @@ func draw_dungeon():
 			if game.ground.has(pos) and not game.ground[pos].is_empty():
 				var item: int = game.ground_pickup_item(pos)
 				item_sprite(at + Vector2(4, 5), item, Vector2(24, 24))
+	if lantern_cave and render_visible(game.exit_pos) and game.tiles.has(game.exit_pos + Vector2i.UP):
+		draw_cave_lantern(tile_position(game.exit_pos) + Vector2(-14, -23), 0)
 	for pos in lamps:
 		var at := tile_position(pos)
+		if lantern_cave:
+			draw_cave_lantern(at + Vector2(0, 5), pos.x + pos.y)
+			continue
 		soft_mask(Rect2(at - Vector2(46, 31), Vector2(124, 124)), true)
 		if mossy_caves:
 			var glow := 38.0 + sin(clock * 8.0 + pos.x + pos.y) * 2.0
